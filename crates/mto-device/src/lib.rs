@@ -11,4 +11,6 @@ pub mod mtp;
 #[cfg(windows)]
 pub mod storage;
 #[cfg(windows)]
+pub mod targets;
+#[cfg(windows)]
 mod wstr;

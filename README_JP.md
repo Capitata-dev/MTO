@@ -54,22 +54,32 @@ MTO はネットワークを使いません。アカウントもテレメトリ�
 
 ## ビルド
 
-Windows 11、Rust（stable、MSVC ツールチェーン）、C++ のワークロードを入れた Visual Studio Build Tools が必要です。
+Windows 11、Rust（stable、MSVC ツールチェーン）、C++ のワークロードを入れた Visual Studio Build Tools、画面のページ用の Node.js が必要です。
 
 ```powershell
+cd apps\mto-app\ui
+npm ci
+npm run build
+cd ..\..\..
 cargo build
 .\scripts\verify.ps1
 ```
 
-`verify.ps1` は、書式と lint の確認、全体のビルド、テスト、[ルール](CONTRIBUTING_JP.md#ルール)の確認をまとめて行います。
+`verify.ps1` は、画面のページのビルド、書式と lint の確認、全体のビルド、テスト、[ルール](CONTRIBUTING_JP.md#ルール)の確認をまとめて行います。編集しながら画面を動かすときは、次を実行します（ページは編集するたびに読み込み直されます）。
+
+```powershell
+cd apps\mto-app
+.\ui\node_modules\.bin\tauri.cmd dev
+```
 
 | パス | 内容 |
 | --- | --- |
 | `crates/mto-core` | 並べ方、ライブラリの読み込み、機器の目印、形式の判定、変換、同期。Windows のコードは含みません |
 | `crates/mto-device` | Windows の機器操作。ドライブと、Windows Portable Devices 経由の MTP |
 | `crates/mto-cli` | `mto` コマンド（試作） |
+| `apps/mto-app` | 画面。Tauri と、`ui/` の React + Fluent UI のページ |
 | `docs` | 設計のメモ：[機器の見分け方と登録](docs/device-registration.md)、[並べ方](docs/device-layout.md) |
-| `scripts` | `verify.ps1` |
+| `scripts` | `verify.ps1` と、サードパーティーの一覧を `third_party/` に書き出す `third-party.ps1` |
 
 ## 貢献
 

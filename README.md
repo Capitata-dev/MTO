@@ -78,24 +78,35 @@ See [the privacy notice](PRIVACY.md).
 
 ## Build
 
-You need Windows 11, Rust (stable, with the MSVC toolchain) and the Visual
-Studio Build Tools with the C++ workload.
+You need Windows 11, Rust (stable, with the MSVC toolchain), the Visual
+Studio Build Tools with the C++ workload, and Node.js for the window's page.
 
 ```powershell
+cd apps\mto-app\ui
+npm ci
+npm run build
+cd ..\..\..
 cargo build
 .\scripts\verify.ps1
 ```
 
-`verify.ps1` checks formatting and lints, builds everything, runs the tests
-and checks [the rules](CONTRIBUTING.md#rules).
+`verify.ps1` builds the window's page, checks formatting and lints, builds
+everything, runs the tests and checks [the rules](CONTRIBUTING.md#rules).
+To run the window while you work on it, with the page reloading as you edit:
+
+```powershell
+cd apps\mto-app
+.\ui\node_modules\.bin\tauri.cmd dev
+```
 
 | Path | Contents |
 | --- | --- |
 | `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion and sync. No Windows code. |
 | `crates/mto-device` | Windows devices: drives, and MTP through Windows Portable Devices. |
 | `crates/mto-cli` | The `mto` command (prototype). |
+| `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
 | `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md). |
-| `scripts` | `verify.ps1`. |
+| `scripts` | `verify.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |
 
 ## Contributing
 

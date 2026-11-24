@@ -1,0 +1,3 @@
+# The UI is reloaded by Vite; only Rust changes should restart the app.
+ui/
+gen/

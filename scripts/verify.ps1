@@ -1,5 +1,6 @@
-# Checks everything before a commit: formatting, lints, the build, the tests
-# and the rules in CONTRIBUTING.md. The same script runs in CI (.github/workflows/checks.yml).
+# Checks everything before a commit: formatting, lints, the build, the tests,
+# the window's page and the rules in CONTRIBUTING.md. The same script runs in
+# CI (.github/workflows/checks.yml).
 #
 #   .\scripts\verify.ps1             # Debug
 #   .\scripts\verify.ps1 -Release    # Release as well
@@ -8,7 +9,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location (Split-Path -Parent $PSScriptRoot)
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
 
 function Step($name, [scriptblock]$body) {
     Write-Host "== $name" -ForegroundColor Cyan
@@ -19,6 +21,17 @@ function Step($name, [scriptblock]$body) {
     }
 }
 
+# The window's page: the Rust build embeds ui/dist, so build it first.
+# A clean install (npm ci) on CI or when node_modules is missing; locally it is
+# skipped, because it deletes node_modules and fails while the dev app is open.
+Step 'Window page (type check, build)' {
+    Push-Location apps\mto-app\ui
+    try {
+        $global:LASTEXITCODE = 0
+        if ($env:CI -or -not (Test-Path node_modules)) { npm ci --no-audit --no-fund }
+        if ($LASTEXITCODE -eq 0) { npm run build }
+    } finally { Pop-Location }
+}
 Step 'Format (cargo fmt --check)' { cargo fmt --all -- --check }
 Step 'Lints (cargo clippy)' { cargo clippy --workspace --all-targets -- -D warnings }
 Step 'Build' { cargo build --workspace --all-targets }
@@ -32,30 +45,31 @@ if ($Release) {
 Write-Host '== Rules' -ForegroundColor Cyan
 $failed = $false
 
-# No GPL code: only dependencies whose license allows it (see THIRD_PARTY_NOTICES.md).
-$meta = cargo metadata --format-version 1 --locked 2>$null | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { Write-Host 'cargo metadata failed' -ForegroundColor Red; exit 1 }
-foreach ($p in $meta.packages) {
-    if ($p.source -eq $null) { continue }  # our own crates
-    $lic = "$($p.license)"
-    # A dependency is fine when at least one choice it offers is not GPL / AGPL.
-    $choices = $lic -split '\s+OR\s+|/' | ForEach-Object { $_.Trim('() ') }
+# No GPL code: every component offers at least one license that is not GPL / AGPL / LGPL.
+function Test-License($what, $name, $lic) {
+    $choices = "$lic" -split '\s+OR\s+|/' | ForEach-Object { $_.Trim('() ') }
     $ok = $choices | Where-Object { $_ -and $_ -notmatch '^(A?GPL|LGPL)' }
     if (-not $lic -or -not $ok) {
-        Write-Host "  dependency $($p.name) $($p.version): license '$lic' is not allowed" -ForegroundColor Red
-        $failed = $true
+        Write-Host "  $what $name`: license '$lic' is not allowed" -ForegroundColor Red
+        return $false
     }
+    return $true
+}
+$meta = cargo metadata --format-version 1 --locked 2>$null | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { Write-Host 'cargo metadata failed' -ForegroundColor Red; exit 1 }
+foreach ($p in $meta.packages | Where-Object { $_.source }) {
+    if (-not (Test-License 'crate' "$($p.name) $($p.version)" $p.license)) { $failed = $true }
+}
+$lock = Get-Content apps\mto-app\ui\package-lock.json -Raw | ConvertFrom-Json -AsHashTable
+foreach ($key in $lock['packages'].Keys) {
+    $v = $lock['packages'][$key]
+    if (-not $key.StartsWith('node_modules/') -or $v['dev'] -or $v['devOptional']) { continue }
+    if (-not (Test-License 'npm package' "$key $($v['version'])" $v['license'])) { $failed = $true }
 }
 
-# Every dependency is listed in THIRD_PARTY_NOTICES.md.
-$notices = Get-Content THIRD_PARTY_NOTICES.md -Raw
-foreach ($p in $meta.packages) {
-    if ($p.source -eq $null) { continue }
-    if ($notices -notmatch "\b$([regex]::Escape($p.name))\b") {
-        Write-Host "  dependency $($p.name) is missing from THIRD_PARTY_NOTICES.md" -ForegroundColor Red
-        $failed = $true
-    }
-}
+# The inventory in third_party/ matches the lock files.
+& (Join-Path $PSScriptRoot 'third-party.ps1') -Check
+if ($LASTEXITCODE -ne 0) { $failed = $true }
 
 if ($failed) { Write-Host 'FAILED: Rules' -ForegroundColor Red; exit 1 }
 Write-Host 'All checks passed.' -ForegroundColor Green

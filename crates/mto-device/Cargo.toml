@@ -10,3 +10,4 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Co
 
 [dependencies]
 mto-core = { version = "0.1.0", path = "../mto-core" }
+serde = { version = "1.0.229", features = ["derive"] }
