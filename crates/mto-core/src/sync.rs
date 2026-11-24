@@ -359,9 +359,9 @@ pub fn execute(
                 Decision::Copy => {
                     send(storage, &track.path, track.size, &item.dest).map(|()| track.size)
                 }
-                Decision::Retag => {
+                Decision::Retag(info) => {
                     let work = std::env::temp_dir().join("MusicTakeOut-retag");
-                    crate::retag::retagged_copy(track, &work).and_then(|tmp| {
+                    crate::retag::retagged_copy(track, &work, *info).and_then(|tmp| {
                         let r = std::fs::metadata(&tmp)
                             .map(|m| m.len())
                             .and_then(|size| send(storage, &tmp, size, &item.dest).map(|()| size));

@@ -59,6 +59,9 @@ pub struct DeviceSettings {
     pub preset: PresetName,
     /// 機器の中の音楽フォルダ（`/` 区切り。空ならいちばん上）。
     pub music_dir: String,
+    /// WAV の RIFF INFO の文字コード（既定は UTF-8）。
+    #[serde(default)]
+    pub info_encoding: crate::retag::InfoEncoding,
     /// 最後に同期した日時（UNIX 秒）と結果。
     #[serde(default)]
     pub last_sync: Option<LastSync>,
@@ -146,6 +149,7 @@ mod tests {
                 kind: DeviceKind::Android,
                 preset: PresetName::Original,
                 music_dir: "Music".into(),
+                info_encoding: Default::default(),
                 last_sync: None,
             },
         );

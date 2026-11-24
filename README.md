@@ -68,6 +68,11 @@ Windows, so Linux and macOS can follow.
 - `--device android|dap|dap-dsd|mp3` sets what the player plays (MTP
   devices default to `android`, drives to `dap`), and
   `--preset original|flac|mp3|opus` how to convert.
+- `--info-encoding utf-8|source|shift-jis|none` sets how the RIFF INFO tags
+  of WAV files are written when their tags are rewritten (UTF-8 by default).
+  Windows Explorer reads INFO in the PC's own encoding, so on Japanese Windows
+  `shift-jis` or `source` shows Japanese correctly there. The ID3 tags that
+  players read are UTF-8 either way.
 - Conversion uses an **LGPL build of FFmpeg**, such as the `win64-lgpl` builds
   from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases).
   Point to it with `--ffmpeg` or the `MTO_FFMPEG` environment variable.

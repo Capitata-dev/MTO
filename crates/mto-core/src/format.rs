@@ -8,6 +8,7 @@
 //! - DSD を鳴らせない機器には、FLAC 24bit / 176.4kHz（上限がそれより低ければその範囲で最大）にする。
 
 use crate::library::{AudioFormat, Track};
+pub use crate::retag::InfoEncoding;
 
 /// 音声の種類（コーデック）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -178,9 +179,10 @@ impl Encode {
 pub enum Decision {
     /// そのまま送る。
     Copy,
-    /// 形式はそのままで、タグだけ標準の形（UTF-8）に書き直したコピーを送る。
+    /// 形式はそのままで、タグだけ標準の形に書き直したコピーを送る（ID3 などは UTF-8）。
     /// 文字化けや独自の項目から直して読んだ曲（`Track::tags_repaired`）に使う。
-    Retag,
+    /// 中身は、WAV の RIFF INFO をどの文字コードで書くか。
+    Retag(InfoEncoding),
     /// 変換して送る。
     Encode(Encode),
 }
@@ -189,7 +191,7 @@ impl Decision {
     /// 機器に置くファイルの拡張子。
     pub fn extension(&self, track: &Track) -> &'static str {
         match self {
-            Self::Copy | Self::Retag => track.format.extension(),
+            Self::Copy | Self::Retag(_) => track.format.extension(),
             Self::Encode(e) => e.extension(),
         }
     }
@@ -198,7 +200,7 @@ impl Decision {
     pub fn tag(&self) -> String {
         match self {
             Self::Copy => "copy".into(),
-            Self::Retag => "copy-retag1".into(),
+            Self::Retag(info) => format!("copy-retag2-info-{}", info.slug()),
             // タグを直して読んだ曲は、変換するときも直したタグを渡すので、印を変える。
             Self::Encode(e) => e.tag(),
         }
@@ -225,9 +227,20 @@ fn fit_rate(rate: u32, max: u32) -> u32 {
 }
 
 /// 1曲の送り方を決める。タグを直して読んだ曲で、そのまま送るはずのものは、タグを書き直して送る。
+/// WAV の RIFF INFO は UTF-8 で書く（`decide_with` で変えられる）。
 pub fn decide(track: &Track, preset: Preset, cap: &Capability) -> Decision {
+    decide_with(track, preset, cap, InfoEncoding::default())
+}
+
+/// `decide` の、WAV の RIFF INFO の文字コードを指定できる版。
+pub fn decide_with(
+    track: &Track,
+    preset: Preset,
+    cap: &Capability,
+    info: InfoEncoding,
+) -> Decision {
     match decide_format(track, preset, cap) {
-        Decision::Copy if track.tags_repaired => Decision::Retag,
+        Decision::Copy if track.tags_repaired => Decision::Retag(info),
         d => d,
     }
 }
@@ -366,7 +379,7 @@ fn lossy_fallback(cap: &Capability) -> Encode {
 pub fn estimate_size(track: &Track, d: &Decision) -> u64 {
     let secs = track.duration_ms as f64 / 1000.0;
     match d {
-        Decision::Copy | Decision::Retag => track.size,
+        Decision::Copy | Decision::Retag(_) => track.size,
         Decision::Encode(e) => match e.bitrate_kbps {
             Some(k) => (k as f64 * 1000.0 / 8.0 * secs) as u64,
             None => {
@@ -622,7 +635,7 @@ mod tests {
         t.tags_repaired = true;
         assert_eq!(
             decide(&t, Preset::Original, &Capability::android()),
-            Decision::Retag
+            Decision::Retag(InfoEncoding::Utf8)
         );
         // 変換するときは、変換の中でタグを書くので Retag にはしない。
         assert!(matches!(

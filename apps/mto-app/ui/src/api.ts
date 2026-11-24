@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type DeviceKind = "android" | "dap" | "dap-dsd" | "mp3-player";
 export type PresetName = "original" | "flac" | "mp3" | "opus";
+export type InfoEncoding = "utf8" | "source" | "shift-jis" | "none";
 
 export interface TargetInfo {
   target: string;
@@ -25,6 +26,7 @@ export interface DeviceSettings {
   kind: DeviceKind;
   preset: PresetName;
   music_dir: string;
+  info_encoding: InfoEncoding;
   last_sync?: LastSync | null;
 }
 

@@ -36,13 +36,14 @@ import {
   type DeviceKind,
   type DeviceSettings,
   type DeviceView,
+  type InfoEncoding,
   type MusicDirCandidate,
   type OutcomeView,
   type PlanView,
   type PresetName,
   type Settings,
 } from "./api";
-import { kindLabel, presetLabel, t } from "./text";
+import { infoEncodingLabel, kindLabel, presetLabel, t } from "./text";
 
 const useStyles = makeStyles({
   root: { display: "flex", height: "100%", fontFamily: tokens.fontFamilyBase },
@@ -261,6 +262,8 @@ function DeviceDetail({ device, settings, onRegister }: { device: DeviceView; se
             <Text>{presetLabel[device.settings.preset]}</Text>
             <Text className={s.label}>{t.musicDir}</Text>
             <Text>{device.settings.music_dir || t.topLevel}</Text>
+            <Text className={s.label}>{t.infoEncoding}</Text>
+            <Text>{infoEncodingLabel[device.settings.info_encoding ?? "utf8"]}</Text>
             <Text className={s.label}>{t.lastSync}</Text>
             <Text>{lastText}</Text>
           </>
@@ -348,6 +351,7 @@ function RegisterDialog({ device, onClose, onSaved }: { device: DeviceView; onCl
   const [name, setName] = useState(existing?.name ?? device.info.device_name);
   const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? defaultKind);
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
+  const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
   const [candidates, setCandidates] = useState<MusicDirCandidate[] | null>(null);
   const [choice, setChoice] = useState<string>("__other");
   const [other, setOther] = useState(existing?.music_dir ?? "");
@@ -376,11 +380,19 @@ function RegisterDialog({ device, onClose, onSaved }: { device: DeviceView; onCl
   const musicDir = choice === "__other" ? other.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") : choice;
   const kinds: DeviceKind[] = useMemo(() => ["android", "dap", "dap-dsd", "mp3-player"], []);
   const presets: PresetName[] = useMemo(() => ["original", "flac", "mp3", "opus"], []);
+  const infoEncodings: InfoEncoding[] = useMemo(() => ["utf8", "source", "shift-jis", "none"], []);
 
   const save = async () => {
     setSaving(true);
     setError(null);
-    const settings: DeviceSettings = { name: name.trim() || device.info.device_name, kind, preset, music_dir: musicDir, last_sync: existing?.last_sync ?? null };
+    const settings: DeviceSettings = {
+      name: name.trim() || device.info.device_name,
+      kind,
+      preset,
+      music_dir: musicDir,
+      info_encoding: infoEncoding,
+      last_sync: existing?.last_sync ?? null,
+    };
     try {
       await api.registerDevice(device.info.target, settings);
       onSaved();
@@ -427,6 +439,17 @@ function RegisterDialog({ device, onClose, onSaved }: { device: DeviceView; onCl
               {choice === "__other" && (
                 <Input value={other} placeholder={t.otherFolderHint} onChange={(_, d) => setOther(d.value)} style={{ marginTop: 6 }} />
               )}
+            </Field>
+            <Field label={t.infoEncoding} hint={t.infoEncodingHint}>
+              <Dropdown
+                value={infoEncodingLabel[infoEncoding]}
+                selectedOptions={[infoEncoding]}
+                onOptionSelect={(_, d) => setInfoEncoding(d.optionValue as InfoEncoding)}
+              >
+                {infoEncodings.map((e) => (
+                  <Option key={e} value={e}>{infoEncodingLabel[e]}</Option>
+                ))}
+              </Dropdown>
             </Field>
             {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
           </DialogContent>

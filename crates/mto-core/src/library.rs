@@ -98,6 +98,8 @@ pub struct ExtraTags {
     pub date: Option<String>,
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// 元の WAV の RIFF INFO の文字コード（UTF-8 以外のとき。`Shift_JIS` など）。
+    pub info_encoding: Option<&'static str>,
 }
 
 impl Track {
@@ -236,6 +238,7 @@ fn read_tags(track: &mut Track) {
             ),
             genre: s(tag.genre()),
             composer: clean(tag.get_string(ItemKey::Composer).map(str::to_string)),
+            info_encoding: None,
         };
     }
 
@@ -264,6 +267,7 @@ fn read_tags(track: &mut Track) {
 /// RIFF INFO の値で、足りないところを埋める。
 /// lofty が読めた値（ID3 チャンクなど UTF-8 で書けるもの）を優先し、INFO で補う。
 fn merge_riff_info(track: &mut Track, info: crate::riff::RiffInfo) {
+    track.extra.info_encoding = info.legacy_encoding;
     let t = &mut track.tags;
     let e = &mut track.extra;
     let mut filled = false;

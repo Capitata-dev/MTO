@@ -1,5 +1,5 @@
 // 画面の文言（日本語と英語）。OS の言語が日本語なら日本語、それ以外は英語。
-import type { DeviceKind, PresetName } from "./api";
+import type { DeviceKind, InfoEncoding, PresetName } from "./api";
 
 const ja = {
   library: "ライブラリ",
@@ -15,6 +15,8 @@ const ja = {
   name: "名前",
   kind: "機器の種類",
   preset: "形式",
+  infoEncoding: "WAV の INFO タグの文字コード",
+  infoEncodingHint: "タグを直して送る WAV に使います。プレーヤーが読む ID3 タグは常に UTF-8 です。",
   musicDir: "音楽を入れるフォルダ",
   topLevel: "（いちばん上）",
   songsFound: (n: number) => `${n} 曲あり`,
@@ -73,6 +75,8 @@ const en: Text = {
   name: "Name",
   kind: "Type of player",
   preset: "Format",
+  infoEncoding: "Encoding of WAV INFO tags",
+  infoEncodingHint: "Used for WAV files whose tags are rewritten. The ID3 tags players read are always UTF-8.",
   musicDir: "Music folder",
   topLevel: "(top level)",
   songsFound: (n) => `${n} songs`,
@@ -120,6 +124,10 @@ export const t: Text = isJa ? ja : en;
 export const kindLabel: Record<DeviceKind, string> = isJa
   ? { android: "Android スマホ", dap: "DAP（ハイレゾ FLAC まで）", "dap-dsd": "DAP（DSD も鳴る）", "mp3-player": "古い MP3 プレーヤー" }
   : { android: "Android phone", dap: "DAP (hi-res FLAC)", "dap-dsd": "DAP (DSD too)", "mp3-player": "Old MP3 player" };
+
+export const infoEncodingLabel: Record<InfoEncoding, string> = isJa
+  ? { utf8: "UTF-8（標準）", source: "元の曲と同じ", "shift-jis": "Shift_JIS（日本語の Windows で正しく見える）", none: "INFO は書かない" }
+  : { utf8: "UTF-8 (default)", source: "Same as the original", "shift-jis": "Shift_JIS (reads right in Japanese Windows)", none: "Do not write INFO" };
 
 export const presetLabel: Record<PresetName, string> = isJa
   ? { original: "高音質・そのまま（鳴らないものだけ変換）", flac: "FLAC にそろえる", mp3: "MP3 320kbps", opus: "容量優先（Opus 160kbps）" }

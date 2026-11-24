@@ -82,6 +82,62 @@ pub fn read_raw(path: &Path) -> io::Result<Vec<([u8; 4], Vec<u8>)>> {
     Ok(out)
 }
 
+/// INFO を書き直す。今ある `LIST` / `INFO` チャンクは消し、新しいものを最後に足す。
+/// 値は `enc` で書き、その文字コードで書けない文字があれば、その値だけ UTF-8 で書く。
+pub fn write_info(
+    path: &Path,
+    items: &[([u8; 4], String)],
+    enc: &'static encoding_rs::Encoding,
+) -> io::Result<()> {
+    let data = std::fs::read(path)?;
+    if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "WAV ではありません",
+        ));
+    }
+    let mut out = Vec::with_capacity(data.len() + 512);
+    out.extend_from_slice(&data[0..12]);
+    let mut pos = 12usize;
+    while pos + 8 <= data.len() {
+        let id = &data[pos..pos + 4];
+        let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let end = (pos + 8 + size + (size & 1)).min(data.len());
+        let is_info = id == b"LIST"
+            && size >= 4
+            && pos + 12 <= data.len()
+            && &data[pos + 8..pos + 12] == b"INFO";
+        if !is_info {
+            out.extend_from_slice(&data[pos..end]);
+        }
+        pos = end;
+    }
+    if !items.is_empty() {
+        let mut body = b"INFO".to_vec();
+        for (id, v) in items {
+            let (b, _, had_errors) = enc.encode(v);
+            let mut b = if had_errors {
+                v.as_bytes().to_vec()
+            } else {
+                b.into_owned()
+            };
+            b.push(0);
+            body.extend_from_slice(id);
+            body.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            body.extend_from_slice(&b);
+            if b.len() % 2 == 1 {
+                body.push(0);
+            }
+        }
+        out.extend_from_slice(b"LIST");
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+    }
+    let riff_size = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    std::fs::write(path, out)
+}
+
 /// INFO を読み、文字コードを推定して値にする。INFO がなければ None。
 pub fn read_info(path: &Path) -> io::Result<Option<RiffInfo>> {
     let raw = read_raw(path)?;

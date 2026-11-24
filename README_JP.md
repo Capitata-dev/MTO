@@ -46,6 +46,7 @@ Music Take-Out（MTO）は、PC の曲を、つないだプレーヤーにコピ
 - 送り先は、ドライブ（`F:`）か、`mtp:` に続けて機器の名前の一部です。
 - `--dry-run` を付けると、計画を表示するだけで、機器には何も書きません。
 - `--device android|dap|dap-dsd|mp3` で機器が鳴らせる形式を（MTP の機器は `android`、ドライブは `dap` が既定）、`--preset original|flac|mp3|opus` で変換の方針を選びます。
+- `--info-encoding utf-8|source|shift-jis|none` で、タグを書き直す WAV の RIFF INFO をどの文字コードで書くかを選びます（既定は UTF-8）。Windows のエクスプローラーは INFO をパソコンの文字コードで読むので、日本語の Windows では `shift-jis` か `source` にするとエクスプローラーでも日本語が正しく見えます。プレーヤーが読む ID3 タグは、どれを選んでも UTF-8 です。
 - 変換には **LGPL 版の FFmpeg** を使います。[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) の `win64-lgpl` 版などです。`--ffmpeg` か、環境変数 `MTO_FFMPEG` で場所を指定します。
 - 書き込むのは取り外せるドライブだけで、内蔵ドライブには書きません。
 

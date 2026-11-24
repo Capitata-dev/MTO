@@ -3,7 +3,8 @@
 //! ```text
 //! mto devices
 //! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
-//!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <ffmpeg.exe>]
+//!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus]
+//!          [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <ffmpeg.exe>] [--list]
 //! mto dev-make-library <フォルダ>          … 試験用のライブラリ（タグ付きの短い WAV）を作る
 //! mto dev-cleanup <送り先> <音楽フォルダ>   … 試験で作った音楽フォルダと .mto を消す
 //! ```
@@ -32,9 +33,10 @@ fn main() -> ExitCode {
             None => Err("フォルダを指定してください".into()),
         },
         Some("dev-cleanup") => cleanup(&args[1..]),
+        Some("dev-retag") => dev_retag(&args[1..]),
         _ => {
             eprintln!(
-                "使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <パス>]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
+                "使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
             );
             return ExitCode::from(2);
         }
@@ -178,6 +180,12 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     let preset_name = flag_value(args, "--preset").unwrap_or("original");
     let preset = Preset::parse(preset_name)
         .ok_or("--preset は original / flac / mp3 / opus のどれかです")?;
+    // WAV の RIFF INFO の文字コード（タグを書き直す曲だけ）。既定は UTF-8。
+    let info = match flag_value(args, "--info-encoding") {
+        None => format::InfoEncoding::default(),
+        Some(s) => format::InfoEncoding::parse(s)
+            .ok_or("--info-encoding は utf-8 / source / shift-jis / none のどれかです")?,
+    };
 
     let t = Instant::now();
     let lib = library::scan(Path::new(library_dir));
@@ -232,7 +240,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         &manifest,
         &music_dir,
         &LayoutOptions::default(),
-        |t| format::decide(t, preset, &cap),
+        |t| format::decide_with(t, preset, &cap, info),
     )?;
     println!(
         "計画: 送る {} / 送り直す {} / 記録だけ足す {} / 入っている {} / 手で入れたファイルがあるので飛ばす {}  （{:.1} 秒）",
@@ -399,6 +407,41 @@ fn sync_cmd(_: &[String]) -> Res<()> {
 #[cfg(not(windows))]
 fn cleanup(_: &[String]) -> Res<()> {
     Err("今のところ Windows 専用です".into())
+}
+
+/// 試験用: 1曲を読み、タグを書き直したコピーを `<出力先フォルダ>` に作る。
+/// `mto dev-retag <曲> <出力先フォルダ> [utf-8|source|shift-jis|none]`
+fn dev_retag(args: &[String]) -> Res<()> {
+    let src = Path::new(args.first().ok_or("曲を指定してください")?);
+    let out_dir = Path::new(args.get(1).ok_or("出力先フォルダを指定してください")?);
+    let info = match args.get(2) {
+        None => format::InfoEncoding::default(),
+        Some(s) => format::InfoEncoding::parse(s)
+            .ok_or("utf-8 / source / shift-jis / none のどれかです")?,
+    };
+    let lib = library::scan(src.parent().ok_or("曲のフォルダがありません")?);
+    let track = lib
+        .tracks
+        .iter()
+        .find(|t| t.path == src)
+        .ok_or("その曲を読めませんでした")?;
+    println!(
+        "読んだタグ: {:?} / {:?} / {:?}  直したか: {}  元の INFO: {:?}",
+        track.tags.title,
+        track.tags.album,
+        track.extra.genre,
+        track.tags_repaired,
+        track.extra.info_encoding
+    );
+    let tmp = mto_core::retag::retagged_copy(track, out_dir, info)?;
+    let dest = out_dir.join(format!(
+        "{}-{}.wav",
+        src.file_stem().unwrap_or_default().to_string_lossy(),
+        info.slug()
+    ));
+    std::fs::rename(&tmp, &dest)?;
+    println!("作成: {}", dest.display());
+    Ok(())
 }
 
 /// 試験用のライブラリを作る。2枚組のアルバム、普通のアルバム、タグのない曲、使えない文字を含む曲。

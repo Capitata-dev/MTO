@@ -179,7 +179,7 @@ fn prepare(settings: &Settings, target: &str, id: &str) -> Res<Prepared> {
         &manifest,
         &split_path(&dev.music_dir),
         &LayoutOptions::default(),
-        |t| format::decide(t, preset, &cap),
+        |t| format::decide_with(t, preset, &cap, dev.info_encoding),
     )
     .map_err(err)?;
     Ok(Prepared {
@@ -233,7 +233,7 @@ async fn plan_sync(state: State<'_, AppState>, target: String, id: String) -> Re
                             .replace('\\', "/"),
                         e.tag(),
                     )),
-                    Decision::Copy | Decision::Retag => None,
+                    Decision::Copy | Decision::Retag(_) => None,
                 })
                 .take(50)
                 .collect(),
