@@ -1,0 +1,9 @@
+[package]
+name = "mto-device"
+description = "Music Take-Out: 接続された機器（USB ストレージ / MTP）を見つけて読み書きする"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Devices_PortableDevices", "Win32_Storage_FileSystem", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Com_StructuredStorage"] }
