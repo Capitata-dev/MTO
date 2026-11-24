@@ -1,0 +1,33 @@
+# Checks formatting and lints, builds Music Take-Out, runs the tests and checks
+# the rules (scripts\verify.ps1) on every pull request and push to main, on
+# GitHub's Windows runner, in Debug and in Release. Tests that need a player
+# or FFmpeg are not run here. Actions are pinned by commit.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Build, tests and rules
+        shell: pwsh
+        run: .\scripts\verify.ps1 -Release

@@ -1,0 +1,31 @@
+name: Bug / 不具合
+description: Music Take-Out did something wrong, other than with a particular player. / 機器の問題以外の、動作の問題。
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Remove anything private before you submit.
+        Issue は公開されます。送る前に、知られたくない内容は消してください。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 起きたこと
+      placeholder: A second sync sent every song again.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / 手順
+      description: What you did, in order. / 操作を順番に。
+  - type: input
+    id: version
+    attributes:
+      label: Music Take-Out version / バージョン
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Windows のバージョン
+      placeholder: Windows 11 24H2

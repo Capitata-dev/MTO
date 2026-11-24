@@ -1,0 +1,44 @@
+name: Player problem / 機器の問題
+description: A phone or player that is not found, or that gets songs it cannot play or in the wrong place. / スマホやプレーヤーが見つからない、鳴らせない形式で送られた、違う場所に入ったとき。
+title: "Player: "
+labels: ["player"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Remove anything private before you submit.
+        Issue は公開されます。送る前に、知られたくない内容は消してください。
+  - type: input
+    id: player
+    attributes:
+      label: Player / 機器
+      placeholder: Pixel 7a, FiiO M11, an SD card
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection / つながり方
+      options:
+        - MTP (no drive letter) / MTP（ドライブ文字なし）
+        - USB storage (a drive letter) / USB ストレージ（ドライブ文字あり）
+        - Not sure / 分からない
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 起きたこと
+      placeholder: The player was not in `mto devices`. / FLAC 24bit/192kHz の曲が鳴らなかった。
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of `mto devices` and `mto sync --dry-run` / 出力
+      description: Remove song names you do not want to share. / 公開したくない曲名は消してください。
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Music Take-Out version / バージョン

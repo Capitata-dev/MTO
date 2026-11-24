@@ -207,7 +207,11 @@ fn fit_rate(rate: u32, max: u32) -> u32 {
     if rate <= max {
         return rate;
     }
-    let base = if rate.is_multiple_of(44_100) { 44_100 } else { 48_000 };
+    let base = if rate.is_multiple_of(44_100) {
+        44_100
+    } else {
+        48_000
+    };
     let mut r = base;
     while r * 2 <= max {
         r *= 2;

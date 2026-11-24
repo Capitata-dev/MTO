@@ -298,12 +298,10 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     } else {
         None
     };
-    if let Some(free) = storage.free_bytes() {
-        if bytes > free {
-            return Err(
-                format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into(),
-            );
-        }
+    if let Some(free) = storage.free_bytes()
+        && bytes > free
+    {
+        return Err(format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into());
     }
     if dry_run {
         println!("--dry-run なので、ここで止めます。");
@@ -392,8 +390,11 @@ fn make_library(dir: &str) -> Res<()> {
     use lofty::config::WriteOptions;
     use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
 
+    /// (アーティスト, アルバム, 曲名, 曲番号, ディスク番号)
+    type Tags<'a> = (&'a str, &'a str, &'a str, u32, u32);
+
     let root = Path::new(dir);
-    let songs: &[(&str, Option<(&str, &str, &str, u32, u32)>)] = &[
+    let songs: &[(&str, Option<Tags>)] = &[
         (
             "Artist A/Album One/a1.wav",
             Some(("テスト アーティスト", "最初のアルバム", "はじまり", 1, 1)),

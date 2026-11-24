@@ -68,10 +68,12 @@ pub mod memory {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
+    /// キーは小文字にしたパス（FAT / MTP と同じく大文字小文字を区別しない）。値は (表示名のパス, 中身)。
+    type Files = BTreeMap<String, (Vec<String>, Vec<u8>)>;
+
     #[derive(Default)]
     pub struct MemoryStorage {
-        /// キーは小文字にしたパス（FAT / MTP と同じく大文字小文字を区別しない）。値は (表示名のパス, 中身)。
-        files: RefCell<BTreeMap<String, (Vec<String>, Vec<u8>)>>,
+        files: RefCell<Files>,
         dirs: RefCell<BTreeMap<String, Vec<String>>>,
     }
 

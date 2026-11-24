@@ -1,118 +1,114 @@
-# Music Take-Out (MTO)
+<h1 align="center">Music Take-Out</h1>
 
-PC の音楽ライブラリを、どんな機器にも持ち出せるようにするユーティリティです。
-USB ストレージとして見える DAP や SD カードにも、MTP でつながる Android スマホにも送れます。
+<p align="center">
+  Take your PC's music library to any player.<br>
+  Plug in an Android phone or a music player, and the songs it is missing go over USB,<br>
+  in a format it can play. No server, no cloud, no account.
+</p>
 
-- 中心部分: Rust
-- 画面: Tauri（HTML / CSS / TypeScript）を予定
-- オフラインで動きます。オンライン機能は設定でオンにしたときだけ使います。
+<p align="center">
+  <a href="README_JP.md">日本語</a> ·
+  <a href="#build">Build</a> ·
+  <a href="#status">Status</a> ·
+  <a href="https://capitata.dev">capitata.dev</a>
+</p>
 
-## 今の状態
+Music Take-Out (MTO) copies music from your PC to the players you plug in:
+Android phones over MTP, and music players (DAPs), SD cards and USB drives
+that show up as a drive. It sends only the songs that are missing, lays them
+out by artist and album, and converts what a player cannot play. Your
+library on the PC is never changed. Everything runs on your PC.
 
-試作の段階です。コマンドラインから「足りない曲だけ送る」同期ができます（形式の変換はまだしません）。
+## What it does
 
-| crate | 内容 |
-|---|---|
-| `crates/mto-core` | OS に依存しない中心部分。曲の並べ方、ライブラリの読み込み、機器の目印、同期の計画と実行 |
-| `crates/mto-device` | Windows の機器操作。ドライブ文字の機器（USB ストレージ）と WPD / MTP の機器 |
-| `crates/mto-cli` | `mto` コマンド（試作） |
+- **Any player.** MTP (most Android phones) and USB storage (most DAPs, SD
+  cards) are handled the same way. Each player is recognized by a small
+  marker file it carries, not by its drive letter.
+- **Only what is missing.** A second sync sends nothing. When a song changes
+  on the PC, it is sent again.
+- **Tidy folders.** `Album Artist/Album/01 Title.flac`; multi-disc albums as
+  `1-01 Title.flac`; songs without tags under `Unknown Artist/Unknown Album`.
+  See [the layout](docs/device-layout.md).
+- **A format the player can play.** Each player has a list of what it plays
+  and a preset (original, FLAC, MP3 320 kbps, Opus). ALAC becomes FLAC for
+  Android, DSD becomes 24-bit / 176.4 kHz FLAC where DSD does not play, and
+  32-bit becomes 24-bit. Lossy songs are never converted to another lossy
+  format when the player can play them. Converted files are cached on the PC.
+- **Careful with your files.** MTO only overwrites or deletes files it put on
+  the player itself, as recorded on the player in `.mto/manifest.json`.
+  Songs you copied by hand are left alone, and songs removed from the library
+  are not deleted from the player.
 
-方針は `docs/` にまとめています。
+## Status
 
-- [docs/device-registration.md](docs/device-registration.md): 機器の見分け方と登録
-- [docs/device-layout.md](docs/device-layout.md): 機器の中での曲の並べ方
+An early prototype, with a command-line tool. The window (Tauri, HTML, CSS
+and TypeScript) is next. It runs on Windows; the core does not depend on
+Windows, so Linux and macOS can follow.
 
-## 使い方（Windows・試作）
+| Tried on | Result |
+| --- | --- |
+| Pixel 7a (MTP) | Detect, write, read back, delete, sync and re-sync. About 30 MB/s writing. |
+| A DAP as USB storage (exFAT, 256 GB) | The same, plus conversion with FFmpeg 9.0 (LGPL): ALAC to FLAC with the cover kept, 32-bit 352.8 kHz to 24-bit 176.4 kHz, switching to Opus and back. |
 
-```powershell
-cargo build -p mto-cli
-```
-
-つながっている送り先の一覧:
+## Using the prototype
 
 ```powershell
 .\target\debug\mto.exe devices
 ```
 
-同期（`--dry-run` を付けると、計画だけ出して機器には何も書きません）:
-
 ```powershell
-.\target\debug\mto.exe sync D:\Music F: --music-dir Music --dry-run
+.\target\debug\mto.exe sync D:\Music "mtp:Pixel 7a" --music-dir Music --dry-run
 ```
 
-```powershell
-.\target\debug\mto.exe sync D:\Music "mtp:Pixel 7a" --music-dir Music
-```
+- The target is a drive (`F:`) or `mtp:` followed by part of the device name.
+- `--dry-run` shows the plan and writes nothing to the player.
+- `--device android|dap|dap-dsd|mp3` sets what the player plays (MTP
+  devices default to `android`, drives to `dap`), and
+  `--preset original|flac|mp3|opus` how to convert.
+- Conversion uses an **LGPL build of FFmpeg**, such as the `win64-lgpl` builds
+  from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases).
+  Point to it with `--ffmpeg` or the `MTO_FFMPEG` environment variable.
+- MTO writes only to removable drives, never to internal ones.
 
-- 送り先は `F:` のようなドライブか、`mtp:` に続けて MTP 機器の名前（一部でよい）。
-- 取り外せるドライブにだけ送ります。内蔵ドライブには送りません。
-- MTO が入れた曲は、機器の `.mto/manifest.json` に記録します。**記録にないファイル（手で入れた曲など）は上書きも削除もしません。**
-- 形式や並べ方を変えたときは、MTO が前に入れた同じ曲を新しいファイルに置き換えます（古いほうは消します）。
+## Privacy
 
-### 形式の変換
+MTO does not use the network. It has no account and no telemetry. What it
+keeps is the conversion cache on the PC and two small files on each player.
+See [the privacy notice](PRIVACY.md).
 
-`--device` で機器の種類（鳴らせる形式）、`--preset` で変換の方針を選びます。
+## Build
 
-| `--device` | 鳴らせる形式 | 上限 |
-|---|---|---|
-| `android`（MTP の既定） | FLAC / MP3 / AAC / Opus / Vorbis / WAV | 192kHz / 24bit |
-| `dap`（ドライブの既定） | FLAC / MP3 / AAC / ALAC / Vorbis / WAV / AIFF | 192kHz / 24bit |
-| `dap-dsd` | 上に加えて WavPack / APE / DSD | 384kHz / 32bit |
-| `mp3` | MP3 | 48kHz / 16bit |
-
-| `--preset` | 中身 |
-|---|---|
-| `original`（既定） | 鳴らせるものはそのまま。鳴らせないものだけ変換 |
-| `flac` | 可逆の曲を FLAC にそろえる |
-| `mp3` | 可逆の曲を MP3 320kbps にする |
-| `opus` | 可逆の曲を Opus 160kbps にする |
-
-- MP3 / AAC などの非可逆の曲は、機器が鳴らせるならどのプリセットでもそのまま送ります。
-- DSD を鳴らせない機器には FLAC 24bit / 176.4kHz、32bit は 24bit、上限を超えるサンプルレートは同じ系列（44.1k 系 / 48k 系）で下げます。
-- 変換には **LGPL 版の FFmpeg** を使います（GPL 版は同梱しません）。[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) の `win64-lgpl` 版を使い、`--ffmpeg` か環境変数 `MTO_FFMPEG` で場所を指定します。
-- 変換した曲は `%LOCALAPPDATA%\MusicTakeOut\cache\transcode` に置いて使い回します。
-- ライブラリから消えた曲も、今は機器から消しません（数を表示するだけ）。
-
-### 試験用のコマンド
+You need Windows 11, Rust (stable, with the MSVC toolchain) and the Visual
+Studio Build Tools with the C++ workload.
 
 ```powershell
-.\target\debug\mto.exe dev-make-library <フォルダ>
+cargo build
+.\scripts\verify.ps1
 ```
 
-タグ付きの短い無音 WAV（2枚組、普通のアルバム、タグのない曲、使えない文字を含む曲）を作ります。
+`verify.ps1` checks formatting and lints, builds everything, runs the tests
+and checks [the rules](CONTRIBUTING.md#rules).
 
-```powershell
-.\target\debug\mto.exe dev-cleanup F: MTO-test
-```
+| Path | Contents |
+| --- | --- |
+| `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion and sync. No Windows code. |
+| `crates/mto-device` | Windows devices: drives, and MTP through Windows Portable Devices. |
+| `crates/mto-cli` | The `mto` command (prototype). |
+| `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md). |
+| `scripts` | `verify.ps1`. |
 
-試験で作った音楽フォルダと `.mto` を機器から消します。
+## Contributing
 
-`mto-probe`（機器の一覧と、MTP / ドライブの書き込み試験）も残しています。
+Bug reports, ideas and pull requests are welcome. See
+[Contributing](CONTRIBUTING.md).
 
-```powershell
-cargo run -p mto-device --bin mto-probe
-```
+## License
 
-```powershell
-cargo run -p mto-device --bin mto-probe -- push-test "Pixel 7a"
-```
+The source code is available under the
+[Functional Source License 1.1](LICENSE.md) (FSL-1.1-ALv2): use it, change it
+and share it for anything except a competing commercial product. Each release
+becomes Apache 2.0 two years after it is published. The details are in
+[Licensing](LICENSING.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
-```powershell
-cargo run -p mto-device --bin mto-probe -- drive-test F:
-```
-
-### 確認できたこと
-
-| 日付 | 機器 | 結果 |
-|---|---|---|
-| 2026-11-24 | Pixel 7a（MTP） | 一覧・保存領域・書き込み・読み戻し・削除 OK。書き込み 約30 MB/s、読み込み 約38 MB/s |
-| 2026-11-24 | DAP（USB ストレージ、exFAT 256GB、「Linux File-CD Gadget」） | 書き込み・読み戻し・削除 OK。書き込み 約10 MB/s（中の SD カードが遅いため） |
-| 2026-11-24 | DAP（同上） | `mto sync` で試験用ライブラリ 5 曲を並べ方どおりに送り、2回目は 0 曲（全部「入っている」）。`--dry-run` は何も書かない |
-| 2026-11-24 | Pixel 7a（MTP） | `mto sync` で同じ 5 曲を `Music/MTO-test` に送り、2回目は 0 曲。試験のあと `Music/MTO-test` と `.mto` を消した |
-| 2026-11-24 | DAP（`--device android` として） | FFmpeg n9.0（BtbN LGPL 版）で変換。ALAC 24/96 → FLAC 24bit/96kHz（カバーとタグも引き継ぎ）、FLAC 32bit/352.8kHz → 24bit/176.4kHz。Opus に切り替えると 4 曲とも置き換わり、元に戻すとキャッシュを使って変換 0 曲 |
-
-## ライセンス
-
-[FSL-1.1-ALv2](LICENSE.md)（Functional Source License 1.1、Apache 2.0 への移行付き）。
-ソースは公開しますが、競合する商用利用はできません。各リリースは公開から2年後に Apache License 2.0 で使えるようになります。
-文面は [fsl.software](https://fsl.software/) の公式テンプレートのままで、著作権表示の行だけを埋めています。
+Music Take-Out is made by [Capitata](https://capitata.dev) and
+[its contributors](CONTRIBUTORS.md).

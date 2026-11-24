@@ -167,12 +167,12 @@ pub fn scan(root: &Path) -> Library {
 fn read_tags(track: &mut Track) {
     // DSF / DFF は lofty が読めないので、サンプルレートだけ自分で読み、並べ方はファイル名で行う。
     if matches!(track.format, AudioFormat::Dsf | AudioFormat::Dff) {
-        if track.format == AudioFormat::Dsf {
-            if let Some((rate, ch)) = read_dsf_header(&track.path) {
-                track.sample_rate = Some(rate);
-                track.channels = Some(ch);
-                track.bit_depth = Some(1);
-            }
+        if track.format == AudioFormat::Dsf
+            && let Some((rate, ch)) = read_dsf_header(&track.path)
+        {
+            track.sample_rate = Some(rate);
+            track.channels = Some(ch);
+            track.bit_depth = Some(1);
         }
         track.tag_error = Some("DSD のタグ読み取りは未対応".into());
         return;
