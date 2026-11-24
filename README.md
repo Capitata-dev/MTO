@@ -84,6 +84,7 @@ cargo run -p mto-device --bin mto-probe -- drive-test F:
 | 2026-11-24 | Pixel 7a（MTP） | 一覧・保存領域・書き込み・読み戻し・削除 OK。書き込み 約30 MB/s、読み込み 約38 MB/s |
 | 2026-11-24 | DAP（USB ストレージ、exFAT 256GB、「Linux File-CD Gadget」） | 書き込み・読み戻し・削除 OK。書き込み 約10 MB/s（中の SD カードが遅いため） |
 | 2026-11-24 | DAP（同上） | `mto sync` で試験用ライブラリ 5 曲を並べ方どおりに送り、2回目は 0 曲（全部「入っている」）。`--dry-run` は何も書かない |
+| 2026-11-24 | Pixel 7a（MTP） | `mto sync` で同じ 5 曲を `Music/MTO-test` に送り、2回目は 0 曲。試験のあと `Music/MTO-test` と `.mto` を消した |
 
 ## ライセンス
 
