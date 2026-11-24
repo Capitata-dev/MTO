@@ -29,6 +29,9 @@ library on the PC is never changed. Everything runs on your PC.
 - **Tidy folders.** `Album Artist/Album/01 Title.flac`; multi-disc albums as
   `1-01 Title.flac`; songs without tags under `Unknown Artist/Unknown Album`.
   See [the layout](docs/device-layout.md).
+- **Tags that read right.** Tags in older encodings (such as Shift_JIS) and
+  in fields only some software uses (such as Music Center's WAV tags) are
+  read correctly, and the copy sent to the player gets standard UTF-8 tags.
 - **A format the player can play.** Each player has a list of what it plays
   and a preset (original, FLAC, MP3 320 kbps, Opus). ALAC becomes FLAC for
   Android, DSD becomes 24-bit / 176.4 kHz FLAC where DSD does not play, and

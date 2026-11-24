@@ -359,6 +359,16 @@ pub fn execute(
                 Decision::Copy => {
                     send(storage, &track.path, track.size, &item.dest).map(|()| track.size)
                 }
+                Decision::Retag => {
+                    let work = std::env::temp_dir().join("MusicTakeOut-retag");
+                    crate::retag::retagged_copy(track, &work).and_then(|tmp| {
+                        let r = std::fs::metadata(&tmp)
+                            .map(|m| m.len())
+                            .and_then(|size| send(storage, &tmp, size, &item.dest).map(|()| size));
+                        let _ = std::fs::remove_file(&tmp);
+                        r
+                    })
+                }
                 Decision::Encode(e) => match cache {
                     None => Err(io::Error::new(
                         io::ErrorKind::NotFound,
@@ -489,6 +499,8 @@ mod tests {
                 bit_depth: None,
                 channels: None,
                 tag_error: None,
+                extra: Default::default(),
+                tags_repaired: false,
             });
         }
         (

@@ -246,6 +246,22 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     for i in plan.items.iter().filter(|i| i.action == Action::Conflict) {
         println!("  飛ばす: {}", i.dest.join("/"));
     }
+    if args.iter().any(|a| a == "--list") {
+        for i in &plan.items {
+            let t = &lib.tracks[i.track];
+            println!(
+                "  {:?}{}  {}  ← {}",
+                i.action,
+                if t.tags_repaired {
+                    "（タグを直す）"
+                } else {
+                    ""
+                },
+                i.dest.join("/"),
+                t.rel_path.display()
+            );
+        }
+    }
     let replacing: usize = plan.items.iter().map(|i| i.replaces.len()).sum();
     if replacing > 0 {
         println!(

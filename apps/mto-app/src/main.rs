@@ -233,7 +233,7 @@ async fn plan_sync(state: State<'_, AppState>, target: String, id: String) -> Re
                             .replace('\\', "/"),
                         e.tag(),
                     )),
-                    Decision::Copy => None,
+                    Decision::Copy | Decision::Retag => None,
                 })
                 .take(50)
                 .collect(),

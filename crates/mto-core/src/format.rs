@@ -178,6 +178,9 @@ impl Encode {
 pub enum Decision {
     /// そのまま送る。
     Copy,
+    /// 形式はそのままで、タグだけ標準の形（UTF-8）に書き直したコピーを送る。
+    /// 文字化けや独自の項目から直して読んだ曲（`Track::tags_repaired`）に使う。
+    Retag,
     /// 変換して送る。
     Encode(Encode),
 }
@@ -186,7 +189,7 @@ impl Decision {
     /// 機器に置くファイルの拡張子。
     pub fn extension(&self, track: &Track) -> &'static str {
         match self {
-            Self::Copy => track.format.extension(),
+            Self::Copy | Self::Retag => track.format.extension(),
             Self::Encode(e) => e.extension(),
         }
     }
@@ -195,6 +198,8 @@ impl Decision {
     pub fn tag(&self) -> String {
         match self {
             Self::Copy => "copy".into(),
+            Self::Retag => "copy-retag1".into(),
+            // タグを直して読んだ曲は、変換するときも直したタグを渡すので、印を変える。
             Self::Encode(e) => e.tag(),
         }
     }
@@ -219,8 +224,15 @@ fn fit_rate(rate: u32, max: u32) -> u32 {
     if r > max { max } else { r }
 }
 
-/// 1曲の送り方を決める。
+/// 1曲の送り方を決める。タグを直して読んだ曲で、そのまま送るはずのものは、タグを書き直して送る。
 pub fn decide(track: &Track, preset: Preset, cap: &Capability) -> Decision {
+    match decide_format(track, preset, cap) {
+        Decision::Copy if track.tags_repaired => Decision::Retag,
+        d => d,
+    }
+}
+
+fn decide_format(track: &Track, preset: Preset, cap: &Capability) -> Decision {
     let codec = Codec::of(track.format);
     let rate = track.sample_rate.unwrap_or(44_100);
     let depth = track.bit_depth.unwrap_or(16);
@@ -354,7 +366,7 @@ fn lossy_fallback(cap: &Capability) -> Encode {
 pub fn estimate_size(track: &Track, d: &Decision) -> u64 {
     let secs = track.duration_ms as f64 / 1000.0;
     match d {
-        Decision::Copy => track.size,
+        Decision::Copy | Decision::Retag => track.size,
         Decision::Encode(e) => match e.bitrate_kbps {
             Some(k) => (k as f64 * 1000.0 / 8.0 * secs) as u64,
             None => {
@@ -388,6 +400,8 @@ mod tests {
             bit_depth: Some(depth),
             channels: Some(2),
             tag_error: None,
+            extra: Default::default(),
+            tags_repaired: false,
         }
     }
 
@@ -600,6 +614,21 @@ mod tests {
             ),
             o
         );
+    }
+
+    #[test]
+    fn repaired_tags_are_rewritten_on_copies_only() {
+        let mut t = track(AudioFormat::Wav, 44_100, 16);
+        t.tags_repaired = true;
+        assert_eq!(
+            decide(&t, Preset::Original, &Capability::android()),
+            Decision::Retag
+        );
+        // 変換するときは、変換の中でタグを書くので Retag にはしない。
+        assert!(matches!(
+            decide(&t, Preset::Flac, &Capability::android()),
+            Decision::Encode(_)
+        ));
     }
 
     #[test]

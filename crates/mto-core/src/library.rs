@@ -83,6 +83,21 @@ pub struct Track {
     pub channels: Option<u8>,
     /// タグを読めなかったときの理由。曲そのものは扱う（ファイル名で並べる）。
     pub tag_error: Option<String>,
+    /// 並べ方には使わないが、機器に送るコピーへ書き直すタグ。
+    pub extra: ExtraTags,
+    /// タグを直して読んだか（文字化けを直した、独自の項目から読んだ、など）。
+    /// そのときは、機器に送るコピーに標準の形（UTF-8）でタグを書き直す。
+    pub tags_repaired: bool,
+}
+
+/// 並べ方には使わないタグ。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtraTags {
+    pub track_total: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub date: Option<String>,
+    pub genre: Option<String>,
+    pub composer: Option<String>,
 }
 
 impl Track {
@@ -156,6 +171,8 @@ pub fn scan(root: &Path) -> Library {
             bit_depth: None,
             channels: None,
             tag_error: None,
+            extra: ExtraTags::default(),
+            tags_repaired: false,
         };
         read_tags(&mut track);
         lib.tracks.push(track);
@@ -194,21 +211,89 @@ fn read_tags(track: &mut Track) {
     track.bit_depth = props.bit_depth();
     track.channels = props.channels();
 
-    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
-        return;
+    // lofty が読めたタグ。文字が壊れた値（U+FFFD を含む）は読めなかったものとして扱う。
+    let clean = |v: Option<String>| v.filter(|s| !s.trim().is_empty() && !s.contains('\u{FFFD}'));
+    let s = |v: Option<std::borrow::Cow<'_, str>>| clean(v.map(|c| c.into_owned()));
+    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        track.tags = LayoutTags {
+            album_artist: clean(tag.get_string(ItemKey::AlbumArtist).map(str::to_string)),
+            artist: s(tag.artist()),
+            album: s(tag.album()),
+            title: s(tag.title()),
+            track: tag.track(),
+            disc: tag.disk(),
+            compilation: tag
+                .get_string(ItemKey::FlagCompilation)
+                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "True" | "TRUE")),
+        };
+        track.extra = ExtraTags {
+            track_total: tag.track_total(),
+            disc_total: tag.disk_total(),
+            date: clean(
+                tag.get_string(ItemKey::RecordingDate)
+                    .or_else(|| tag.get_string(ItemKey::Year))
+                    .map(str::to_string),
+            ),
+            genre: s(tag.genre()),
+            composer: clean(tag.get_string(ItemKey::Composer).map(str::to_string)),
+        };
+    }
+
+    // WAV の RIFF INFO は自分で読む（文字コードの推定と、ソフトごとの独自の項目のため）。
+    if track.format == AudioFormat::Wav
+        && let Ok(Some(info)) = crate::riff::read_info(&track.path)
+    {
+        merge_riff_info(track, info);
+    }
+
+    // Latin-1 として読まれて文字化けした値を直す（ID3v1 や、ID3v2.3 に Shift_JIS を入れたものなど）。
+    let t = &mut track.tags;
+    let e = &mut track.extra;
+    if crate::tagtext::repair_mojibake(&mut [
+        &mut t.title,
+        &mut t.artist,
+        &mut t.album,
+        &mut t.album_artist,
+        &mut e.genre,
+        &mut e.composer,
+    ]) {
+        track.tags_repaired = true;
+    }
+}
+
+/// RIFF INFO の値で、足りないところを埋める。
+/// lofty が読めた値（ID3 チャンクなど UTF-8 で書けるもの）を優先し、INFO で補う。
+fn merge_riff_info(track: &mut Track, info: crate::riff::RiffInfo) {
+    let t = &mut track.tags;
+    let e = &mut track.extra;
+    let mut filled = false;
+    let mut fill = |dst: &mut Option<String>, src: Option<String>| {
+        if dst.is_none() && src.is_some() {
+            *dst = src;
+            filled = true;
+        }
     };
-    let s = |v: Option<std::borrow::Cow<'_, str>>| v.map(|c| c.into_owned());
-    track.tags = LayoutTags {
-        album_artist: tag.get_string(ItemKey::AlbumArtist).map(str::to_string),
-        artist: s(tag.artist()),
-        album: s(tag.album()),
-        title: s(tag.title()),
-        track: tag.track(),
-        disc: tag.disk(),
-        compilation: tag
-            .get_string(ItemKey::FlagCompilation)
-            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "True" | "TRUE")),
+    fill(&mut t.title, info.title);
+    fill(&mut t.artist, info.artist);
+    fill(&mut t.album, info.album);
+    fill(&mut t.album_artist, info.album_artist);
+    fill(&mut e.date, info.date);
+    fill(&mut e.genre, info.genre);
+    fill(&mut e.composer, info.composer);
+    let mut fill_n = |dst: &mut Option<u32>, src: Option<u32>| {
+        if dst.is_none() && src.is_some() {
+            *dst = src;
+            filled = true;
+        }
     };
+    fill_n(&mut t.track, info.track);
+    fill_n(&mut t.disc, info.disc);
+    fill_n(&mut e.track_total, info.track_total);
+    fill_n(&mut e.disc_total, info.disc_total);
+    // INFO から読んだ値があり、それが UTF-8 でない文字コードか独自の項目なら、送るコピーのタグを書き直す。
+    if filled && (info.legacy_encoding.is_some() || info.used_nonstandard) {
+        track.tags_repaired = true;
+    }
 }
 
 fn is_alac(path: &Path) -> bool {
@@ -254,7 +339,8 @@ pub fn device_paths_with(
     let mut multi: HashMap<(String, String), bool> = HashMap::new();
     for t in tracks {
         let m = multi.entry(album_key(t)).or_default();
-        *m |= t.tags.disc.is_some_and(|d| d > 1);
+        // ディスク番号が 2 以上、または「全 2 枚」のように総数が 2 以上なら複数枚組。
+        *m |= t.tags.disc.is_some_and(|d| d > 1) || t.extra.disc_total.is_some_and(|d| d > 1);
     }
     tracks
         .iter()

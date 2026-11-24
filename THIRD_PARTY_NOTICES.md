@@ -41,6 +41,13 @@ serde_json (the `.mto` files and the settings) and uuid (player IDs), each
 under the MIT License or the Apache License 2.0, or the Unlicense or the MIT
 License (walkdir).
 
+## encoding_rs and chardetng
+
+Tags written in older encodings (such as Shift_JIS) are read with encoding_rs
+(Copyright Mozilla Foundation and contributors, MIT License or Apache License
+2.0, with data under the BSD 3-Clause License) and chardetng, which guesses the
+encoding (Copyright Mozilla Foundation, MIT License or Apache License 2.0).
+
 ## React and Fluent UI
 
 The window's page bundles React and React DOM (Copyright Meta Platforms, Inc.

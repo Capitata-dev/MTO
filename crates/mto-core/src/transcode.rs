@@ -71,13 +71,27 @@ impl Ffmpeg {
     }
 
     /// FFmpeg に渡す引数を作る（テストしやすいよう分けてある）。
-    pub fn args(src: &Path, dst: &Path, e: &Encode) -> Vec<String> {
+    /// `meta` があれば、元のタグは使わずにその値を書く（直して読んだタグを渡すとき）。
+    pub fn args(
+        src: &Path,
+        dst: &Path,
+        e: &Encode,
+        meta: Option<&[(String, String)]>,
+    ) -> Vec<String> {
         let mut a: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         a.push(src.to_string_lossy().into_owned());
-        a.extend(["-map", "0:a:0", "-map_metadata", "0"].map(String::from));
+        match meta {
+            None => a.extend(["-map", "0:a:0", "-map_metadata", "0"].map(String::from)),
+            Some(m) => {
+                a.extend(["-map", "0:a:0", "-map_metadata", "-1"].map(String::from));
+                for (k, v) in m {
+                    a.extend(["-metadata".into(), format!("{k}={v}")]);
+                }
+            }
+        }
 
         // カバー画像は、入れられる形式だけ写す（Opus の ogg には FFmpeg からは入れられない）。
         let keep_cover = matches!(e.codec, Codec::Flac | Codec::Mp3 | Codec::Aac);
@@ -140,9 +154,15 @@ impl Ffmpeg {
     }
 
     /// 変換する。失敗したら、FFmpeg のエラー出力を返す。
-    pub fn encode(&self, src: &Path, dst: &Path, e: &Encode) -> io::Result<()> {
+    pub fn encode(
+        &self,
+        src: &Path,
+        dst: &Path,
+        e: &Encode,
+        meta: Option<&[(String, String)]>,
+    ) -> io::Result<()> {
         let out = Command::new(&self.path)
-            .args(Self::args(src, dst, e))
+            .args(Self::args(src, dst, e, meta))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -157,6 +177,37 @@ impl Ffmpeg {
             )))
         }
     }
+}
+
+/// FFmpeg に渡すタグ（直して読んだ値）。
+pub fn metadata_of(track: &Track) -> Vec<(String, String)> {
+    let t = &track.tags;
+    let e = &track.extra;
+    let mut m = Vec::new();
+    let mut put = |k: &str, v: Option<String>| {
+        if let Some(v) = v {
+            m.push((k.to_string(), v));
+        }
+    };
+    let pair = |n: Option<u32>, total: Option<u32>| {
+        n.map(|n| match total {
+            Some(t) => format!("{n}/{t}"),
+            None => n.to_string(),
+        })
+    };
+    put("title", t.title.clone());
+    put("artist", t.artist.clone());
+    put("album", t.album.clone());
+    put("album_artist", t.album_artist.clone());
+    put("track", pair(t.track, e.track_total));
+    put("disc", pair(t.disc, e.disc_total));
+    put("date", e.date.clone());
+    put("genre", e.genre.clone());
+    put("composer", e.composer.clone());
+    if t.compilation {
+        put("compilation", Some("1".into()));
+    }
+    m
 }
 
 /// 変換結果の置き場所。
@@ -207,7 +258,7 @@ impl TranscodeCache {
             track.size,
             mtime,
             e.tag()
-        );
+        ) + if track.tags_repaired { "|tags1" } else { "" };
         format!("{:016x}.{}", fnv1a(src.as_bytes()), e.extension())
     }
 
@@ -224,7 +275,8 @@ impl TranscodeCache {
         }
         let part = path.with_extension(format!("{}.part", e.extension()));
         let _ = std::fs::remove_file(&part);
-        match self.ffmpeg.encode(&track.path, &part, e) {
+        let meta = track.tags_repaired.then(|| metadata_of(track));
+        match self.ffmpeg.encode(&track.path, &part, e, meta.as_deref()) {
             Ok(()) => {
                 std::fs::rename(&part, &path)?;
                 Ok((path, true))
@@ -249,7 +301,7 @@ mod tests {
             bit_depth: Some(24),
             bitrate_kbps: None,
         };
-        let a = Ffmpeg::args(Path::new("in.dsf"), Path::new("out.part"), &e).join(" ");
+        let a = Ffmpeg::args(Path::new("in.dsf"), Path::new("out.part"), &e, None).join(" ");
         assert!(a.contains("-c:a flac"), "{a}");
         assert!(a.contains("-sample_fmt s32 -bits_per_raw_sample 24"), "{a}");
         assert!(a.contains("-ar 176400"), "{a}");
@@ -265,7 +317,7 @@ mod tests {
             bit_depth: None,
             bitrate_kbps: Some(160),
         };
-        let a = Ffmpeg::args(Path::new("in.flac"), Path::new("o"), &e).join(" ");
+        let a = Ffmpeg::args(Path::new("in.flac"), Path::new("o"), &e, None).join(" ");
         assert!(
             a.contains("-vn") && a.contains("-c:a libopus -b:a 160k"),
             "{a}"
@@ -286,6 +338,8 @@ mod tests {
             bit_depth: None,
             channels: None,
             tag_error: None,
+            extra: Default::default(),
+            tags_repaired: false,
         };
         let a = Encode {
             codec: Codec::Flac,
