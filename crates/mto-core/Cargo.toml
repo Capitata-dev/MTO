@@ -1,0 +1,10 @@
+[package]
+name = "mto-core"
+description = "Music Take-Out: OS に依存しない中心部分（ライブラリ・並べ方・同期の計画）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lofty = "0.25.5"
+walkdir = "2.5.1"

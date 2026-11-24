@@ -1,0 +1,295 @@
+//! PC の音楽フォルダを読む。
+
+use crate::layout::{self, LayoutOptions, LayoutTags};
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::tag::{Accessor, ItemKey};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// 音声の形式（ファイルの拡張子と中身から判断）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioFormat {
+    Flac,
+    Mp3,
+    /// MP4 コンテナ（AAC か ALAC）。中身の判別は変換を決めるときに行う。
+    M4a,
+    Aac,
+    Opus,
+    Vorbis,
+    Wav,
+    Aiff,
+    WavPack,
+    Ape,
+    Dsf,
+    Dff,
+}
+
+impl AudioFormat {
+    /// 拡張子から判断する。音声でなければ None。
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "flac" => Self::Flac,
+            "mp3" => Self::Mp3,
+            "m4a" | "mp4" | "alac" => Self::M4a,
+            "aac" => Self::Aac,
+            "opus" => Self::Opus,
+            "ogg" | "oga" => Self::Vorbis,
+            "wav" => Self::Wav,
+            "aif" | "aiff" | "aifc" => Self::Aiff,
+            "wv" => Self::WavPack,
+            "ape" => Self::Ape,
+            "dsf" => Self::Dsf,
+            "dff" => Self::Dff,
+            _ => return None,
+        })
+    }
+
+    /// 機器に置くときの拡張子（変換しない場合）。
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Flac => "flac",
+            Self::Mp3 => "mp3",
+            Self::M4a => "m4a",
+            Self::Aac => "aac",
+            Self::Opus => "opus",
+            Self::Vorbis => "ogg",
+            Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::WavPack => "wv",
+            Self::Ape => "ape",
+            Self::Dsf => "dsf",
+            Self::Dff => "dff",
+        }
+    }
+}
+
+/// ライブラリの1曲。
+#[derive(Debug, Clone)]
+pub struct Track {
+    /// PC 上の絶対パス。
+    pub path: PathBuf,
+    /// ライブラリのフォルダからの相対パス。
+    pub rel_path: PathBuf,
+    pub format: AudioFormat,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    pub tags: LayoutTags,
+    pub duration_ms: u64,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    /// タグを読めなかったときの理由。曲そのものは扱う（ファイル名で並べる）。
+    pub tag_error: Option<String>,
+}
+
+impl Track {
+    /// 元のファイル名（拡張子なし）。
+    pub fn stem(&self) -> String {
+        self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// 読み込みの結果。
+#[derive(Debug, Default)]
+pub struct Library {
+    pub root: PathBuf,
+    pub tracks: Vec<Track>,
+    /// 開けなかったフォルダやファイル。
+    pub errors: Vec<(PathBuf, String)>,
+}
+
+/// フォルダの下を全部たどって曲を集める。隠しフォルダ（名前が `.` で始まるもの）は飛ばす。
+pub fn scan(root: &Path) -> Library {
+    let mut lib = Library { root: root.to_path_buf(), ..Default::default() };
+    let walker = walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+    for entry in walker {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                let p = e.path().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
+                lib.errors.push((p, e.to_string()));
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(format) = path.extension().and_then(|e| e.to_str()).and_then(AudioFormat::from_extension) else {
+            continue;
+        };
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                lib.errors.push((path.to_path_buf(), e.to_string()));
+                continue;
+            }
+        };
+        let mut track = Track {
+            path: path.to_path_buf(),
+            rel_path: path.strip_prefix(root).unwrap_or(path).to_path_buf(),
+            format,
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            tags: LayoutTags::default(),
+            duration_ms: 0,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            tag_error: None,
+        };
+        read_tags(&mut track);
+        lib.tracks.push(track);
+    }
+    lib.tracks.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    lib
+}
+
+fn read_tags(track: &mut Track) {
+    // DSF / DFF は lofty が読めないので、今はファイル名で並べる。
+    if matches!(track.format, AudioFormat::Dsf | AudioFormat::Dff) {
+        track.tag_error = Some("DSD のタグ読み取りは未対応".into());
+        return;
+    }
+    let file = match lofty::read_from_path(&track.path) {
+        Ok(f) => f,
+        Err(e) => {
+            track.tag_error = Some(e.to_string());
+            return;
+        }
+    };
+    let props = file.properties();
+    track.duration_ms = props.duration().as_millis() as u64;
+    track.sample_rate = props.sample_rate();
+    track.bit_depth = props.bit_depth();
+    track.channels = props.channels();
+
+    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
+        return;
+    };
+    let s = |v: Option<std::borrow::Cow<'_, str>>| v.map(|c| c.into_owned());
+    track.tags = LayoutTags {
+        album_artist: tag.get_string(ItemKey::AlbumArtist).map(str::to_string),
+        artist: s(tag.artist()),
+        album: s(tag.album()),
+        title: s(tag.title()),
+        track: tag.track(),
+        disc: tag.disk(),
+        compilation: tag
+            .get_string(ItemKey::FlagCompilation)
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "True" | "TRUE")),
+    };
+}
+
+/// 曲ごとの、機器の音楽フォルダからの相対パスを決める。
+/// 複数枚組かどうかはアルバム単位で判断する（どれかの曲のディスク番号が 2 以上なら複数枚組）。
+pub fn device_paths(tracks: &[Track], opts: &LayoutOptions) -> Vec<Vec<String>> {
+    let album_key = |t: &Track| {
+        let first = layout::device_path(&t.tags, "", "", false, opts);
+        (first[0].clone(), first[1].clone())
+    };
+    let mut multi: HashMap<(String, String), bool> = HashMap::new();
+    for t in tracks {
+        let m = multi.entry(album_key(t)).or_default();
+        *m |= t.tags.disc.is_some_and(|d| d > 1);
+    }
+    tracks
+        .iter()
+        .map(|t| {
+            let m = multi.get(&album_key(t)).copied().unwrap_or(false);
+            layout::device_path(&t.tags, &t.stem(), t.format.extension(), m, opts)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::config::WriteOptions;
+    use lofty::tag::{Tag, TagExt, TagType};
+
+    /// 0.1 秒の無音 WAV を書く。
+    fn write_wav(path: &Path) {
+        let rate = 44_100u32;
+        let samples = rate / 10;
+        let data_len = samples * 4;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&2u16.to_le_bytes()); // ステレオ
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        b.resize(b.len() + data_len as usize, 0);
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn tag_wav(path: &Path, aa: &str, album: &str, title: &str, track: u32, disc: u32) {
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::AlbumArtist, aa.into());
+        tag.set_artist(aa.into());
+        tag.set_album(album.into());
+        tag.set_title(title.into());
+        tag.set_track(track);
+        tag.set_disk(disc);
+        tag.save_to_path(path, WriteOptions::default()).unwrap();
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mto-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn scans_audio_and_reads_tags() {
+        let root = temp_dir("scan");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        write_wav(&root.join("a/b/one.wav"));
+        tag_wav(&root.join("a/b/one.wav"), "アーティスト", "アルバム", "曲その1", 1, 1);
+        write_wav(&root.join("a/plain.wav"));
+        write_wav(&root.join(".hidden/skip.wav"));
+        std::fs::write(root.join("a/cover.jpg"), b"x").unwrap();
+
+        let lib = scan(&root);
+        let names: Vec<_> = lib.tracks.iter().map(|t| t.rel_path.to_string_lossy().replace('\\', "/")).collect();
+        assert_eq!(names, ["a/b/one.wav", "a/plain.wav"]);
+        let one = &lib.tracks[0];
+        assert_eq!(one.tags.album.as_deref(), Some("アルバム"));
+        assert_eq!(one.tags.track, Some(1));
+        assert_eq!(one.sample_rate, Some(44_100));
+        assert_eq!(one.duration_ms, 100);
+
+        let paths = device_paths(&lib.tracks, &LayoutOptions::default());
+        assert_eq!(paths[0].join("/"), "アーティスト/アルバム/01 曲その1.wav");
+        assert_eq!(paths[1].join("/"), "Unknown Artist/Unknown Album/plain.wav");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn multi_disc_is_decided_per_album() {
+        let root = temp_dir("multi");
+        for (f, title, disc, tr) in [("d1t1.wav", "First", 1, 1), ("d2t1.wav", "Second", 2, 1)] {
+            write_wav(&root.join(f));
+            tag_wav(&root.join(f), "A", "Box", title, tr, disc);
+        }
+        write_wav(&root.join("single.wav"));
+        tag_wav(&root.join("single.wav"), "A", "Single", "S", 1, 1);
+        let lib = scan(&root);
+        let paths: Vec<_> = device_paths(&lib.tracks, &LayoutOptions::default()).iter().map(|p| p.join("/")).collect();
+        assert_eq!(paths, ["A/Box/1-01 First.wav", "A/Box/2-01 Second.wav", "A/Single/01 S.wav"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
