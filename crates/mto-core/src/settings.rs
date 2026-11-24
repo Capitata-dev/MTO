@@ -62,9 +62,15 @@ pub struct DeviceSettings {
     /// WAV の RIFF INFO の文字コード（既定は UTF-8）。
     #[serde(default)]
     pub info_encoding: crate::retag::InfoEncoding,
+    /// 入れる範囲（既定はライブラリ全部）。
+    #[serde(default)]
+    pub scope: Scope,
     /// 最後に同期した日時（UNIX 秒）と結果。
     #[serde(default)]
     pub last_sync: Option<LastSync>,
+    /// 最後につないだときに見えた様子。つないでいないときの表示に使う。
+    #[serde(default)]
+    pub last_seen: Option<SeenInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +78,55 @@ pub struct LastSync {
     pub at: u64,
     pub copied: usize,
     pub failed: usize,
+}
+
+/// 最後につないだときの様子。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenInfo {
+    /// `drive` か `mtp`。
+    pub transport: String,
+    pub storage_name: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    /// 機器に入っている、MTO が入れた曲の数と大きさ。
+    #[serde(default)]
+    pub mto_tracks: usize,
+    #[serde(default)]
+    pub mto_bytes: u64,
+}
+
+/// 入れる範囲。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Scope {
+    /// ライブラリ全部。
+    #[default]
+    All,
+    /// 選んだアルバム（`library::album_key` の値）だけ。
+    Albums { albums: Vec<String> },
+}
+
+impl Scope {
+    pub fn includes(&self, album_key: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Albums { albums } => albums.iter().any(|a| a == album_key),
+        }
+    }
+
+    /// アルバムを範囲に入れる／外す。「全部」のときに外すと、ほかを全部入れた「選んだアルバム」になる。
+    pub fn set(&mut self, album_key: &str, include: bool, all_keys: &[String]) {
+        let mut list = match self {
+            Self::All => all_keys.to_vec(),
+            Self::Albums { albums } => std::mem::take(albums),
+        };
+        list.retain(|k| k != album_key);
+        if include {
+            list.push(album_key.to_string());
+        }
+        list.sort();
+        *self = Self::Albums { albums: list };
+    }
 }
 
 /// PC 側の設定全体。
@@ -86,6 +141,9 @@ pub struct Settings {
     /// 機器の ID → 設定。
     #[serde(default)]
     pub devices: BTreeMap<String, DeviceSettings>,
+    /// 「今後聞かない」にした機器（`TargetInfo::stable_id`）。
+    #[serde(default)]
+    pub ignored: Vec<String>,
 }
 
 impl Settings {
@@ -132,6 +190,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scope_toggles_albums() {
+        let keys: Vec<String> = ["A/x", "B/y", "C/z"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut s = Scope::All;
+        assert!(s.includes("B/y"));
+        // 「全部」から1枚外すと、残りを入れた「選んだアルバム」になる。
+        s.set("B/y", false, &keys);
+        assert_eq!(
+            s,
+            Scope::Albums {
+                albums: vec!["A/x".into(), "C/z".into()]
+            }
+        );
+        assert!(!s.includes("B/y"));
+        s.set("B/y", true, &keys);
+        assert!(s.includes("B/y"));
+        s.set("B/y", true, &keys);
+        assert_eq!(
+            s,
+            Scope::Albums {
+                albums: keys.clone()
+            },
+            "二度入れても重ならない"
+        );
+        // 古い設定ファイル（scope がない）は「全部」として読む。
+        let old = r#"{"name":"x","kind":"dap","preset":"original","music_dir":""}"#;
+        let d: DeviceSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(d.scope, Scope::All);
+    }
+
+    #[test]
     fn round_trip_and_broken_file() {
         let dir = std::env::temp_dir().join(format!("mto-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -150,7 +241,9 @@ mod tests {
                 preset: PresetName::Original,
                 music_dir: "Music".into(),
                 info_encoding: Default::default(),
+                scope: Scope::default(),
                 last_sync: None,
+                last_seen: None,
             },
         );
         s.save_to(&path).unwrap();

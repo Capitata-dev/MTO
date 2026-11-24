@@ -14,6 +14,8 @@ use std::io;
 pub struct TargetInfo {
     /// 開くときに渡す文字列。
     pub target: String,
+    /// ドライブ文字が変わっても同じになる、見分け用の文字列（ドライブはボリュームシリアル番号）。
+    pub stable_id: String,
     /// `drive` か `mtp`。
     pub transport: &'static str,
     /// 機器の名前（MTP なら「Pixel 7a」、ドライブならラベルか `F:`）。
@@ -38,6 +40,7 @@ pub fn list_targets() -> Vec<TargetInfo> {
         let letter = v.root.trim_end_matches('\\').to_string();
         out.push(TargetInfo {
             target: format!("drive:{letter}"),
+            stable_id: format!("volume:{:08X}", v.serial),
             transport: "drive",
             device_name: if v.label.is_empty() {
                 letter.clone()
@@ -61,6 +64,7 @@ pub fn list_targets() -> Vec<TargetInfo> {
             for s in storages {
                 out.push(TargetInfo {
                     target: format!("mtp:{}|{}", d.pnp_id, s.object_id),
+                    stable_id: format!("mtp:{}|{}", d.pnp_id, s.object_id),
                     transport: "mtp",
                     device_name: d.friendly_name.clone(),
                     storage_name: s.name.clone(),

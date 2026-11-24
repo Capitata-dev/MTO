@@ -1,0 +1,138 @@
+/* Music Take-Out の見た目。決まりはデザイン案の「デザインの決まり」の板と同じ。
+   - 色はジャケットに任せる。画面は黒（3段）と銀。主の差し色はホログラム、従は銀。
+   - 状態は色で区別しない（形と言葉）。例外はエラーだけ。
+   - ボタン・入力欄・パネルは角を丸めない。丸めるのは絞り込みのチップとジャケット（2px）だけ。
+   - 文字は M PLUS 1（300〜400）、数字と形式は M PLUS 1 Code（大きく細く）。 */
+
+:root {
+  --bg: #0b0b0d;
+  --surface: #16171a;
+  --raised: #1f2126;
+  --line: #2a2c31;
+  --text: #f2f3f5;
+  --text-2: #a7abb3;
+  --text-3: #8a8e96;
+  --silver: #c9ced6;
+  --silver-hi: #e8ebef;
+  --silver-lo: #8e949e;
+  --error: #e5534b;
+  --holo: linear-gradient(90deg, #e9eef3 0%, #7fd4f5 17%, #a79bf3 34%, #f39bcb 50%, #a79bf3 66%, #7fd4f5 83%, #e9eef3 100%);
+  --font: "M PLUS 1", sans-serif;
+  --num: "M PLUS 1 Code", monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-weight: 300;
+  font-size: 14px;
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.45; }
+:focus-visible { outline: 1px solid var(--silver); outline-offset: 2px; }
+
+.n { font-family: var(--num); letter-spacing: 0; }
+.label { font-size: 11px; font-weight: 400; letter-spacing: 0.32em; color: var(--text-2); text-transform: uppercase; }
+.wordmark { font-size: 13px; font-weight: 400; letter-spacing: 0.42em; }
+.sub { font-size: 12px; color: var(--text-2); }
+.weak { color: var(--text-3); }
+
+/* ホログラム。流れる虹は1画面に一か所まで。 */
+@keyframes mto-holo { 0% { background-position: 0% 50%; } 100% { background-position: 300% 50%; } }
+.holo { background: var(--holo); background-size: 300% 100%; animation: mto-holo 6s linear infinite; box-shadow: 0 0 10px rgba(167, 155, 243, 0.35); }
+.holo-still { background: var(--holo); background-size: 100% 100%; }
+.other-fill { background: repeating-linear-gradient(135deg, #8e949e 0 2px, #4f535a 2px 4px); }
+@keyframes mto-spin { to { transform: rotate(360deg); } }
+.spin { animation: mto-spin 1.6s linear infinite; transform-origin: 50% 50%; }
+@media (prefers-reduced-motion: reduce) { .holo, .spin { animation: none; } }
+
+/* ボタン。押せるものは「枠・下線・明るくなる」のどれかで分かるようにする。 */
+.btn { height: 44px; padding: 0 24px; border: 1px solid #3a3d44; background: transparent; color: var(--silver-hi); font-size: 13px; transition: border-color 0.12s, background 0.12s; }
+.btn:hover:not(:disabled) { border-color: var(--silver); background: rgba(201, 206, 214, 0.06); }
+.btn-primary { height: 48px; border: 1px solid var(--silver); background: var(--silver); color: var(--bg); font-size: 14px; font-weight: 400; letter-spacing: 0.12em; transition: background 0.12s; }
+.btn-primary:hover:not(:disabled) { background: var(--silver-hi); border-color: var(--silver-hi); }
+.btn-text { height: 44px; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 13px; text-decoration: underline; text-decoration-color: #4f535a; text-underline-offset: 5px; }
+.btn-text:hover:not(:disabled) { color: var(--text); text-decoration-color: var(--silver); }
+.btn-tool { height: 36px; padding: 0 12px; border: 1px solid transparent; background: transparent; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; }
+.btn-tool:hover:not(:disabled) { border-color: #3a3d44; color: var(--text); }
+.chip { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #3a3d44; background: transparent; color: var(--text-2); font-size: 12px; }
+.chip:hover { border-color: var(--silver-lo); color: var(--text); }
+.chip[aria-pressed="true"] { border-color: var(--silver); color: var(--bg); background: var(--silver); }
+
+.input, .select { height: 44px; padding: 0 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 0; color: var(--text); font-size: 14px; width: 100%; }
+.input:focus, .select:focus { outline: none; border-color: var(--silver-lo); }
+
+/* 画面の骨組み */
+/* 横幅で3段階に変える。
+   広い: 機器 | ライブラリ | 機器の欄
+   中くらい（1180px 未満）: 機器の一覧は上の帯に横並び、下が ライブラリ | 機器の欄
+   狭い（860px 未満）: すべて縦に積む（機器の欄が先、ライブラリが後） */
+.app { height: 100%; display: flex; flex-direction: column; --side-w: clamp(220px, 19vw, 264px); --panel-w: clamp(300px, 26vw, 360px); }
+.topbar { height: 56px; flex-shrink: 0; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--line); background: var(--surface); }
+.topbar-search { display: flex; align-items: center; gap: 10px; width: min(360px, 100%); height: 36px; padding: 0 12px; background: var(--bg); border: 1px solid #3a3d44; }
+.topbar-search:focus-within { border-color: var(--silver-lo); }
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w); grid-template-areas: "side main panel"; }
+.side { grid-area: side; background: var(--surface); border-right: 1px solid var(--line); padding: 32px 0; display: flex; flex-direction: column; overflow-y: auto; }
+.side-title { padding: 0 28px 16px; }
+.side-foot { padding: 20px 28px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.main { grid-area: main; min-width: 0; padding: 32px clamp(20px, 3vw, 40px); display: flex; flex-direction: column; gap: 28px; overflow-y: auto; }
+.panel { grid-area: panel; min-width: 0; background: var(--surface); border-left: 1px solid var(--line); padding: 32px clamp(20px, 2.4vw, 32px); display: flex; flex-direction: column; gap: 28px; overflow-y: auto; }
+
+.device-row { position: relative; display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 14px 28px 14px 18px; border: 0; background: transparent; text-align: left; }
+.device-row:hover { background: #1c1d21; }
+.device-row[aria-current="true"] { background: var(--raised); }
+.device-row[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--silver); }
+
+@media (max-width: 1179px) {
+  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .topbar .wordmark { padding-right: 24px; }
+  .body { grid-template-columns: minmax(0, 1fr) var(--panel-w); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "side side" "main panel"; }
+  .side { flex-direction: row; align-items: stretch; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  .side-title { display: none; }
+  .side-foot, .side-spacer { display: none; }
+  .device-row { width: auto; flex-shrink: 0; padding: 12px 20px 12px 14px; }
+  .device-row[aria-current="true"]::before { top: auto; right: 0; width: auto; height: 2px; }
+}
+@media (max-width: 859px) {
+  .body { display: flex; flex-direction: column; overflow-y: auto; }
+  .main, .panel { overflow: visible; }
+  .panel { border-left: 0; border-bottom: 1px solid var(--line); order: 1; }
+  .main { order: 2; }
+  .topbar .wordmark { letter-spacing: 0.28em; }
+}
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(120px, 12vw, 160px), 1fr)); gap: 28px clamp(14px, 1.8vw, 24px); }
+.cover { width: 100%; aspect-ratio: 1 / 1; border-radius: 2px; background: var(--raised); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55); object-fit: cover; display: block; }
+.cover-empty { display: grid; place-items: center; color: var(--text-3); font-size: 12px; padding: 12px; text-align: center; }
+
+/* ジャケットそのものが押せる。乗せると暗くなって、押すと何が起きるかを言葉で出す。 */
+.album-btn { position: relative; display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
+.album-btn .cover { transition: transform 0.15s, box-shadow 0.15s; }
+.album-btn:hover .cover { transform: translateY(-3px); box-shadow: 0 18px 34px rgba(0, 0, 0, 0.65); }
+.album-btn[data-out="true"] .cover { opacity: 0.42; filter: grayscale(0.6); }
+.album-btn:hover .cover { opacity: 1; filter: none; }
+.album-hover { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding: 12px; background: linear-gradient(180deg, rgba(11, 11, 13, 0) 30%, rgba(11, 11, 13, 0.88)); opacity: 0; transition: opacity 0.15s, transform 0.15s; border-radius: 2px; font-size: 12px; font-weight: 400; color: var(--text); }
+.album-btn:hover .album-hover, .album-btn:focus-visible .album-hover { opacity: 1; transform: translateY(-3px); }
+.badge { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; background: rgba(11, 11, 13, 0.82); display: grid; place-items: center; pointer-events: none; }
+.album-btn:hover .badge { transform: translateY(-3px); }
+.album-state { font-size: 11px; color: var(--text-3); display: inline-flex; align-items: center; gap: 6px; }
+.album-state[data-on="true"] { color: var(--silver-hi); }
+
+.bar { display: flex; height: 6px; background: var(--line); }
+.swatch { width: 10px; height: 10px; display: inline-block; }
+
+.dialog-backdrop { position: fixed; inset: 0; background: rgba(11, 11, 13, 0.72); display: grid; place-items: center; z-index: 10; }
+.dialog { width: min(920px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 40px 100px rgba(0, 0, 0, 0.7); }
+.choice-grid { display: grid; border: 1px solid var(--line); }
+.choice { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; cursor: pointer; border: 0; background: transparent; text-align: left; }
+.choice:hover { background: #1c1d21; }
+.choice[aria-checked="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--silver); }
+.message { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.7; }

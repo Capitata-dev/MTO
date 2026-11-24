@@ -290,6 +290,8 @@ pub enum Progress<'a> {
     Start {
         index: usize,
         total: usize,
+        /// `Library::tracks` の番号（どのアルバムの曲かを画面で引くため）。
+        track: usize,
         dest: &'a [String],
         bytes: u64,
     },
@@ -320,6 +322,8 @@ pub struct Outcome {
     pub encoded: usize,
     /// 形式や並べ方が変わって、古いファイルを消した数。
     pub replaced: usize,
+    /// 途中で中断したか。
+    pub cancelled: bool,
 }
 
 /// 何曲ごとに記録を書き出すか。途中で抜かれても、書き出した分までは覚えている。
@@ -333,6 +337,20 @@ pub fn execute(
     manifest: &mut Manifest,
     plan: &Plan,
     cache: Option<&TranscodeCache>,
+    on_progress: impl FnMut(Progress<'_>),
+) -> io::Result<Outcome> {
+    execute_cancellable(lib, storage, manifest, plan, cache, &|| false, on_progress)
+}
+
+/// `execute` の、途中で止められる版。`cancel` が true を返したら、次の曲に進まずに止める。
+/// 送り終えた曲は記録に残すので、次回は続きから送る。
+pub fn execute_cancellable(
+    lib: &Library,
+    storage: &dyn DeviceStorage,
+    manifest: &mut Manifest,
+    plan: &Plan,
+    cache: Option<&TranscodeCache>,
+    cancel: &dyn Fn() -> bool,
     mut on_progress: impl FnMut(Progress<'_>),
 ) -> io::Result<Outcome> {
     let mut out = Outcome::default();
@@ -345,10 +363,15 @@ pub fn execute(
     let mut since_save = 0;
 
     for (index, item) in work.into_iter().enumerate() {
+        if cancel() {
+            out.cancelled = true;
+            break;
+        }
         let track = &lib.tracks[item.track];
         on_progress(Progress::Start {
             index,
             total,
+            track: item.track,
             dest: &item.dest,
             bytes: track.size,
         });
@@ -680,6 +703,39 @@ mod tests {
         assert!(!s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         assert!(s.exists(&split_path("Music/A/X/01 renamed.mp3")).unwrap());
         assert_eq!(m.files.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancel_stops_before_the_next_song_and_keeps_what_was_sent() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"1"),
+            ("b.mp3", "A", "X", 2, b"2"),
+            ("c.mp3", "A", "X", 3, b"3"),
+        ]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        let sent = std::cell::Cell::new(0);
+        let out = execute_cancellable(&lib, &s, &mut m, &p, None, &|| sent.get() >= 1, |e| {
+            if let Progress::Done { .. } = e {
+                sent.set(sent.get() + 1);
+            }
+        })
+        .unwrap();
+        assert!(out.cancelled);
+        assert_eq!(out.copied, 1);
+        // 送り終えた1曲は記録に残り、次の計画では「入っている」になる。
+        let m2 = Manifest::load(&s).unwrap();
+        let p2 = plan(&lib, &s, &m2, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        assert_eq!((p2.count(&Action::Skip), p2.count(&Action::Copy)), (1, 2));
         let _ = std::fs::remove_dir_all(root);
     }
 

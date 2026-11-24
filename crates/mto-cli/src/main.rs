@@ -345,6 +345,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
                 total,
                 dest,
                 bytes,
+                ..
             } => {
                 println!(
                     "[{}/{}] {}  {}",

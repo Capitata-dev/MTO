@@ -1,5 +1,6 @@
 //! Music Take-Out (MTO) の中心部分。OS に依存しない。
 
+pub mod covers;
 pub mod format;
 pub mod layout;
 pub mod library;

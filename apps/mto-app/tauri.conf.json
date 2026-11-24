@@ -13,10 +13,12 @@
     "windows": [
       {
         "title": "Music Take-Out",
-        "width": 1040,
-        "height": 680,
-        "minWidth": 760,
-        "minHeight": 480
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "visible": false
       }
     ],
     "security": {

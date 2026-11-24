@@ -1,498 +1,283 @@
-// ホーム画面。左に機器の一覧、右に選んだ機器の情報と同期。
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Badge,
-  Body1,
-  Button,
-  Caption1,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Divider,
-  Dropdown,
-  Field,
-  Input,
-  MessageBar,
-  MessageBarBody,
-  Option,
-  ProgressBar,
-  Radio,
-  RadioGroup,
-  Spinner,
-  Subtitle1,
-  Subtitle2,
-  Text,
-  Title3,
-  makeStyles,
-  tokens,
-} from "@fluentui/react-components";
-import { open } from "@tauri-apps/plugin-dialog";
-import {
-  api,
-  formatBytes,
-  type DeviceKind,
-  type DeviceSettings,
-  type DeviceView,
-  type InfoEncoding,
-  type MusicDirCandidate,
-  type OutcomeView,
-  type PlanView,
-  type PresetName,
-  type Settings,
-} from "./api";
-import { infoEncodingLabel, kindLabel, presetLabel, t } from "./text";
+// 画面の骨組み。上に名前の帯、左に機器、中央にライブラリ（同期中は進み具合）、右に選んだ機器。
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
+import { ConnDot, HoloDefs, IconGear, IconRefresh, IconSearch } from "./icons";
+import { Library } from "./Library";
+import { DevicePanel } from "./DevicePanel";
+import { SyncMain, SyncPanel, type SyncState } from "./SyncView";
+import { RegisterDialog } from "./RegisterDialog";
+import { SettingsDialog } from "./SettingsDialog";
+import { t, whenText } from "./text";
 
-const useStyles = makeStyles({
-  root: { display: "flex", height: "100%", fontFamily: tokens.fontFamilyBase },
-  side: {
-    width: "280px",
-    flexShrink: 0,
-    display: "flex",
-    flexDirection: "column",
-    gap: tokens.spacingVerticalS,
-    padding: tokens.spacingHorizontalM,
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
-    overflowY: "auto",
-  },
-  sideHead: { display: "flex", alignItems: "center", justifyContent: "space-between" },
-  item: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: "2px",
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderRadius: tokens.borderRadiusMedium,
-    cursor: "pointer",
-    border: "none",
-    textAlign: "left",
-    backgroundColor: "transparent",
-    color: tokens.colorNeutralForeground1,
-    ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
-  },
-  itemSelected: { backgroundColor: tokens.colorSubtleBackgroundSelected },
-  main: { flexGrow: 1, padding: tokens.spacingHorizontalXXL, overflowY: "auto", display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL },
-  grid: { display: "grid", gridTemplateColumns: "max-content 1fr", columnGap: tokens.spacingHorizontalXL, rowGap: tokens.spacingVerticalS },
-  label: { color: tokens.colorNeutralForeground3 },
-  actions: { display: "flex", gap: tokens.spacingHorizontalS },
-  planGrid: { display: "grid", gridTemplateColumns: "1fr max-content", rowGap: "4px", maxWidth: "480px" },
-  list: { margin: 0, paddingLeft: "1.2em", maxHeight: "160px", overflowY: "auto" },
-  empty: { color: tokens.colorNeutralForeground3, padding: tokens.spacingVerticalM },
-});
+export const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
+export const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
 
 export function App() {
-  const s = useStyles();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [libState, setLibState] = useState<"idle" | "loading" | "error">("idle");
+  const [libError, setLibError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [registering, setRegistering] = useState<DeviceView | null>(null);
+  const [status, setStatus] = useState<DeviceStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [sync, setSync] = useState<SyncState | null>(null);
+  const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const prompted = useRef(new Set<string>());
+  const statusSeq = useRef(0);
 
-  const refresh = useCallback(async () => {
-    setDevices(null);
+  const current = devices?.find((d) => deviceKey(d) === selected) ?? null;
+  const syncing = sync !== null && !sync.outcome && !sync.error;
+
+  // ---- 読み込み ----
+  const refreshDevices = useCallback(async () => {
     try {
-      const [st, ds] = await Promise.all([api.getSettings(), api.listDevices()]);
-      setSettings(st);
+      const ds = await api.listDevices();
       setDevices(ds);
-      setSelected((cur) => (cur && ds.some((d) => d.info.target === cur) ? cur : (ds[0]?.info.target ?? null)));
+      setSelected((cur) => (cur && ds.some((d) => deviceKey(d) === cur) ? cur : ds[0] ? deviceKey(ds[0]) : null));
+      // 登録していない機器が新しくつながったら、一度だけ登録の画面を出す。
+      const fresh = ds.find((d) => d.connected && !d.settings && d.info && !prompted.current.has(d.info.stable_id));
+      if (fresh?.info) {
+        prompted.current.add(fresh.info.stable_id);
+        setRegistering((r) => r ?? { device: fresh, mode: "new" });
+      }
     } catch (e) {
-      setError(String(e));
-      setDevices([]);
+      console.error(e);
+      setDevices((d) => d ?? []);
+    }
+  }, []);
+
+  const loadLibrary = useCallback(async (force: boolean) => {
+    setLibState("loading");
+    setLibError(null);
+    try {
+      setLibrary(await api.loadLibrary(force));
+      setLibState("idle");
+    } catch (e) {
+      setLibError(String(e));
+      setLibState("error");
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    api.getSettings().then((s) => {
+      setSettings(s);
+      if (s.library) void loadLibrary(false);
+    });
+    void refreshDevices();
+  }, [loadLibrary, refreshDevices]);
 
-  const current = devices?.find((d) => d.info.target === selected) ?? null;
+  // つないだり外したりに気づくため、同期中でなければ数秒ごとに機器を見直す。
+  useEffect(() => {
+    if (syncing) return;
+    const h = window.setInterval(() => void refreshDevices(), 5000);
+    return () => window.clearInterval(h);
+  }, [syncing, refreshDevices]);
 
-  const chooseLibrary = async () => {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === "string") setSettings(await api.setLibrary(dir));
+  // 選んだ機器の様子（容量の内訳、アルバムごとの状態、次の同期）。
+  const refreshStatus = useCallback(async () => {
+    const seq = ++statusSeq.current;
+    setStatusError(null);
+    if (!current?.connected || !current.id || !current.settings || !current.info || !library) {
+      setStatus(null);
+      return;
+    }
+    try {
+      const s = await api.deviceStatus(current.info.target, current.id, current.info.total_bytes, current.info.free_bytes);
+      if (seq === statusSeq.current) setStatus(s);
+    } catch (e) {
+      if (seq === statusSeq.current) {
+        setStatus(null);
+        setStatusError(String(e));
+      }
+    }
+  }, [current?.connected, current?.id, current?.info?.target, current?.settings, library]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!syncing) void refreshStatus();
+  }, [refreshStatus, syncing]);
+
+  // ---- 操作 ----
+  const chooseLibrary = async (path: string) => {
+    setSettings(await api.setLibrary(path));
+    await loadLibrary(true);
   };
 
-  return (
-    <div className={s.root}>
-      <nav className={s.side}>
-        <Subtitle2>{t.library}</Subtitle2>
-        <Caption1 style={{ wordBreak: "break-all" }}>{settings?.library ?? t.noLibrary}</Caption1>
-        <div className={s.actions}>
-          <Button size="small" onClick={chooseLibrary}>{t.chooseLibrary}</Button>
-          <Button size="small" appearance="subtle" onClick={() => setShowSettings(true)}>{t.settings}</Button>
-        </div>
-        <Divider />
-        <div className={s.sideHead}>
-          <Subtitle2>{t.players}</Subtitle2>
-          <Button size="small" appearance="subtle" onClick={refresh}>{t.refresh}</Button>
-        </div>
-        {devices === null && <Spinner size="small" />}
-        {devices?.length === 0 && <Caption1 className={s.empty}>{t.noPlayers}</Caption1>}
-        {devices?.map((d) => (
-          <button
-            key={d.info.target}
-            className={`${s.item} ${d.info.target === selected ? s.itemSelected : ""}`}
-            onClick={() => setSelected(d.info.target)}
-          >
-            <Body1>{d.settings?.name ?? d.info.device_name}</Body1>
-            <Caption1 className={s.label}>
-              {d.info.transport === "mtp" ? t.mtp : t.drive} · {d.info.storage_name}{" "}
-              {!d.settings && <Badge size="small" appearance="tint">{t.notRegistered}</Badge>}
-            </Caption1>
-          </button>
-        ))}
-      </nav>
+  const toggleAlbum = async (key: string, include: boolean) => {
+    if (!current?.id) return;
+    const s = await api.setAlbumIncluded(current.id, key, include);
+    setSettings(s);
+    setDevices((ds) => ds?.map((d) => (d.id === current.id ? { ...d, settings: s.devices[current.id!] ?? d.settings } : d)) ?? ds);
+  };
 
-      <main className={s.main}>
-        {error && (
-          <MessageBar intent="error">
-            <MessageBarBody>{error}</MessageBarBody>
-          </MessageBar>
-        )}
-        {current ? (
-          <DeviceDetail
-            key={current.info.target}
-            device={current}
-            settings={settings}
-            onRegister={() => setRegistering(current)}
-          />
+  const startSync = async () => {
+    if (!current?.id || !current.info) return;
+    const target = current.info.target;
+    const id = current.id;
+    setSync({ deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, bytesDone: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null });
+    const un = await api.onSync((e) => {
+      setSync((s) => {
+        if (!s) return s;
+        switch (e.kind) {
+          case "started":
+            return { ...s, albums: e.albums, totalTracks: e.total_tracks, totalBytes: e.total_bytes };
+          case "track":
+            return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes };
+          case "encoding":
+            return { ...s, encoding: e.tag };
+          case "finished":
+            return {
+              ...s,
+              finished: s.finished + 1,
+              bytesDone: s.bytesDone + (e.ok ? (s.pendingBytes ?? 0) : 0),
+              doneByAlbum: { ...s.doneByAlbum, [e.album]: (s.doneByAlbum[e.album] ?? 0) + 1 },
+            };
+        }
+      });
+    });
+    try {
+      const outcome = await api.startSync(target, id);
+      setSync((s) => (s ? { ...s, outcome } : s));
+    } catch (err) {
+      setSync((s) => (s ? { ...s, error: String(err) } : s));
+    } finally {
+      un();
+      setSettings(await api.getSettings());
+    }
+  };
+
+  const closeSync = () => {
+    setSync(null);
+    void refreshDevices();
+    void refreshStatus();
+  };
+
+  const sortedDevices = useMemo(() => devices ?? [], [devices]);
+
+  return (
+    <div className="app">
+      <HoloDefs />
+      <header className="topbar">
+        <span className="wordmark" style={{ paddingLeft: 28 }}>MUSIC TAKE-OUT</span>
+        <div style={{ display: "flex", alignItems: "center", minWidth: 0, padding: "0 clamp(12px, 2.4vw, 32px)" }}>
+          <label className="topbar-search">
+            <IconSearch />
+            <input
+              type="search"
+              aria-label={t.search}
+              placeholder={t.search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              style={{ flex: 1, minWidth: 0, background: "transparent", border: 0, outline: "none", fontSize: 13 }}
+            />
+          </label>
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 4, paddingRight: 16 }}>
+          <button className="btn-tool" title={t.rescan} onClick={() => void loadLibrary(true)} disabled={syncing || !settings?.library}>
+            <IconRefresh />
+            {t.rescanShort}
+          </button>
+          <button className="btn-tool" onClick={() => setShowSettings(true)}>
+            <IconGear />
+            {t.settings}
+          </button>
+        </div>
+      </header>
+
+      <div className="body">
+        <nav className="side" aria-label="DEVICES">
+          <span className="label side-title">DEVICES</span>
+          {devices === null && <span className="sub" style={{ padding: "0 28px" }}>…</span>}
+          {devices?.length === 0 && <span className="sub" style={{ padding: "14px 28px", lineHeight: 1.7 }}>{t.noPlayers}</span>}
+          {sortedDevices.map((d) => {
+            const key = deviceKey(d);
+            const isSyncing = syncing && current && deviceKey(current) === key;
+            const state = isSyncing ? "syncing" : d.connected ? "on" : "off";
+            const sub = isSyncing
+              ? t.syncingShort
+              : !d.settings
+                ? `${t.connected} · ${t.notRegistered}`
+                : d.connected
+                  ? `${t.connected} · ${d.info?.storage_name ?? ""}`
+                  : `${t.disconnected} · ${d.settings.last_sync ? t.lastSyncedAgo(whenText(d.settings.last_sync.at)) : t.neverSynced}`;
+            return (
+              <button key={key} className="device-row" aria-current={key === selected} onClick={() => !syncing && setSelected(key)}>
+                <span style={{ width: 20, display: "grid", placeItems: "center", paddingTop: 6 }}>
+                  <ConnDot state={state} label={d.connected ? t.connected : t.disconnected} />
+                </span>
+                <span style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                  <span style={{ fontSize: 15, fontWeight: 400 }}>{deviceName(d)}</span>
+                  <span className={d.connected ? "sub" : "sub weak"}>{sub}</span>
+                </span>
+              </button>
+            );
+          })}
+          <div className="side-spacer" style={{ flex: 1 }} />
+          <div className="side-foot">
+            <span className="sub">{t.libraryFolder}</span>
+            <span style={{ fontSize: 12, wordBreak: "break-all" }}>{settings?.library ?? t.noLibrary}</span>
+          </div>
+        </nav>
+
+        {sync ? (
+          <SyncMain sync={sync} />
         ) : (
-          devices && devices.length > 0 && <Text className={s.empty}>{t.noPlayers}</Text>
+          <Library
+            library={library}
+            libState={libState}
+            libError={libError}
+            query={query}
+            device={current}
+            status={status}
+            onChooseLibrary={chooseLibrary}
+            onToggle={toggleAlbum}
+            hasLibraryFolder={!!settings?.library}
+          />
         )}
-      </main>
+
+        {sync ? (
+          <SyncPanel sync={sync} onCancel={() => void api.cancelSync()} onClose={closeSync} />
+        ) : (
+          <DevicePanel
+            device={current}
+            status={status}
+            statusError={statusError}
+            library={library}
+            onSync={startSync}
+            onEdit={() => current && setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
+          />
+        )}
+      </div>
 
       {registering && (
         <RegisterDialog
-          device={registering}
+          device={registering.device}
+          mode={registering.mode}
+          librarySongs={library?.songs ?? 0}
           onClose={() => setRegistering(null)}
-          onSaved={async () => {
+          onIgnore={async (stableId) => {
+            setSettings(await api.ignoreDevice(stableId));
             setRegistering(null);
-            await refresh();
+            await refreshDevices();
+          }}
+          onSaved={async (id) => {
+            setRegistering(null);
+            setSettings(await api.getSettings());
+            await refreshDevices();
+            if (id) setSelected(id);
           }}
         />
       )}
       {showSettings && settings && (
-        <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />
+        <SettingsDialog
+          settings={settings}
+          onChange={setSettings}
+          onChooseLibrary={chooseLibrary}
+          onClose={() => setShowSettings(false)}
+        />
       )}
     </div>
-  );
-}
-
-function DeviceDetail({ device, settings, onRegister }: { device: DeviceView; settings: Settings | null; onRegister: () => void }) {
-  const s = useStyles();
-  const { info } = device;
-  const used = info.total_bytes - info.free_bytes;
-  const [plan, setPlan] = useState<PlanView | null>(null);
-  const [busy, setBusy] = useState<"plan" | "sync" | null>(null);
-  const [progress, setProgress] = useState<{ index: number; total: number; dest: string; note?: string } | null>(null);
-  const [outcome, setOutcome] = useState<OutcomeView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const last = device.settings?.last_sync;
-  const lastText = last
-    ? t.lastSyncValue(new Date(last.at * 1000).toLocaleString(), last.copied, last.failed)
-    : t.never;
-
-  const check = async () => {
-    if (!device.id) return;
-    setBusy("plan");
-    setError(null);
-    setOutcome(null);
-    try {
-      setPlan(await api.planSync(info.target, device.id));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const sync = async () => {
-    if (!device.id) return;
-    setBusy("sync");
-    setError(null);
-    setOutcome(null);
-    const unlisten = await api.onProgress((e) => {
-      if (e.kind === "start") setProgress({ index: e.index, total: e.total, dest: e.dest });
-      if (e.kind === "encoding") setProgress((p) => (p ? { ...p, note: t.encoding(e.tag) } : p));
-    });
-    try {
-      setOutcome(await api.startSync(info.target, device.id));
-      setPlan(null);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      unlisten();
-      setProgress(null);
-      setBusy(null);
-    }
-  };
-
-  const notEnough = plan && plan.free_bytes !== null && plan.bytes > plan.free_bytes;
-  const nothing = plan && plan.copy + plan.update + plan.adopt === 0;
-
-  return (
-    <>
-      <div>
-        <Title3>{device.settings?.name ?? info.device_name}</Title3>
-        {!device.settings && (
-          <Body1 block style={{ marginTop: 4 }}>
-            <Badge appearance="tint">{t.notRegistered}</Badge>
-          </Body1>
-        )}
-      </div>
-
-      <div className={s.grid}>
-        <Text className={s.label}>{t.connection}</Text>
-        <Text>{info.transport === "mtp" ? `${t.mtp} · ${info.device_name}` : t.drive}</Text>
-        <Text className={s.label}>{t.storage}</Text>
-        <div>
-          <Text>{info.storage_name} — {t.free(formatBytes(info.free_bytes), formatBytes(info.total_bytes))}</Text>
-          <ProgressBar value={info.total_bytes ? used / info.total_bytes : 0} thickness="large" style={{ maxWidth: 360, marginTop: 6 }} />
-        </div>
-        {device.settings && (
-          <>
-            <Text className={s.label}>{t.kind}</Text>
-            <Text>{kindLabel[device.settings.kind]}</Text>
-            <Text className={s.label}>{t.preset}</Text>
-            <Text>{presetLabel[device.settings.preset]}</Text>
-            <Text className={s.label}>{t.musicDir}</Text>
-            <Text>{device.settings.music_dir || t.topLevel}</Text>
-            <Text className={s.label}>{t.infoEncoding}</Text>
-            <Text>{infoEncodingLabel[device.settings.info_encoding ?? "utf8"]}</Text>
-            <Text className={s.label}>{t.lastSync}</Text>
-            <Text>{lastText}</Text>
-          </>
-        )}
-      </div>
-
-      <div className={s.actions}>
-        {device.settings ? (
-          <>
-            <Button appearance="primary" disabled={!!busy || !settings?.library} onClick={sync}>
-              {busy === "sync" ? t.syncing : t.sync}
-            </Button>
-            <Button disabled={!!busy || !settings?.library} onClick={check}>{t.check}</Button>
-            <Button appearance="subtle" disabled={!!busy} onClick={onRegister}>{t.edit}</Button>
-          </>
-        ) : (
-          <Button appearance="primary" onClick={onRegister}>{t.register}</Button>
-        )}
-      </div>
-
-      {!settings?.library && device.settings && (
-        <MessageBar intent="warning"><MessageBarBody>{t.noLibrary}</MessageBarBody></MessageBar>
-      )}
-      {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
-      {busy === "plan" && <Spinner size="small" />}
-
-      {progress && (
-        <div>
-          <ProgressBar value={progress.total ? progress.index / progress.total : 0} />
-          <Caption1 block style={{ marginTop: 4 }}>
-            {progress.index + 1} / {progress.total} — {progress.dest}
-          </Caption1>
-          {progress.note && <Caption1 block>{progress.note}</Caption1>}
-        </div>
-      )}
-
-      {outcome && (
-        <MessageBar intent={outcome.failed.length ? "warning" : "success"}>
-          <MessageBarBody>
-            {t.done(outcome.copied, outcome.encoded)}
-            {outcome.failed.length > 0 && <> {t.failed(outcome.failed.length)}</>}
-          </MessageBarBody>
-        </MessageBar>
-      )}
-
-      {plan && (
-        <div>
-          <Subtitle1>{t.plan}</Subtitle1>
-          <div className={s.planGrid} style={{ marginTop: 8 }}>
-            <Text>{t.planCopy}</Text><Text>{plan.copy}</Text>
-            <Text>{t.planUpdate}</Text><Text>{plan.update}</Text>
-            <Text>{t.planEncode}</Text><Text>{plan.to_encode}</Text>
-            <Text>{t.planSkip}</Text><Text>{plan.skip}</Text>
-            {plan.adopt > 0 && (<><Text>{t.planAdopt}</Text><Text>{plan.adopt}</Text></>)}
-            {plan.conflict > 0 && (<><Text>{t.planConflict}</Text><Text>{plan.conflict}</Text></>)}
-            {plan.orphans > 0 && (<><Text>{t.planOrphans}</Text><Text>{plan.orphans}</Text></>)}
-            <Text>{t.planBytes}</Text><Text>{formatBytes(plan.bytes)}</Text>
-          </div>
-          {nothing && <Body1 block style={{ marginTop: 8 }}>{t.nothingToDo}</Body1>}
-          {notEnough && <MessageBar intent="error" style={{ marginTop: 8 }}><MessageBarBody>{t.notEnoughSpace}</MessageBarBody></MessageBar>}
-          {plan.ffmpeg_missing && <MessageBar intent="warning" style={{ marginTop: 8 }}><MessageBarBody>{t.ffmpegMissing}</MessageBarBody></MessageBar>}
-          {plan.encodes.length > 0 && (
-            <ul className={s.list}>
-              {plan.encodes.map(([src, tag]) => (
-                <li key={src}><Caption1>{src} → {tag}</Caption1></li>
-              ))}
-            </ul>
-          )}
-          {plan.conflicts.length > 0 && (
-            <ul className={s.list}>
-              {plan.conflicts.map((c) => (
-                <li key={c}><Caption1>{c}</Caption1></li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
-function RegisterDialog({ device, onClose, onSaved }: { device: DeviceView; onClose: () => void; onSaved: () => void }) {
-  const existing = device.settings;
-  const defaultKind: DeviceKind = device.info.transport === "mtp" ? "android" : "dap";
-  const [name, setName] = useState(existing?.name ?? device.info.device_name);
-  const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? defaultKind);
-  const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
-  const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
-  const [candidates, setCandidates] = useState<MusicDirCandidate[] | null>(null);
-  const [choice, setChoice] = useState<string>("__other");
-  const [other, setOther] = useState(existing?.music_dir ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.musicDirs(device.info.target).then(
-      (c) => {
-        setCandidates(c);
-        if (existing) {
-          const hit = c.find((x) => x.path === existing.music_dir);
-          setChoice(hit ? hit.path : "__other");
-        } else {
-          const pref = c.find((x) => x.preferred);
-          setChoice(pref ? pref.path : "__other");
-        }
-      },
-      (e) => {
-        setCandidates([]);
-        setError(String(e));
-      },
-    );
-  }, [device.info.target, existing]);
-
-  const musicDir = choice === "__other" ? other.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") : choice;
-  const kinds: DeviceKind[] = useMemo(() => ["android", "dap", "dap-dsd", "mp3-player"], []);
-  const presets: PresetName[] = useMemo(() => ["original", "flac", "mp3", "opus"], []);
-  const infoEncodings: InfoEncoding[] = useMemo(() => ["utf8", "source", "shift-jis", "none"], []);
-
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    const settings: DeviceSettings = {
-      name: name.trim() || device.info.device_name,
-      kind,
-      preset,
-      music_dir: musicDir,
-      info_encoding: infoEncoding,
-      last_sync: existing?.last_sync ?? null,
-    };
-    try {
-      await api.registerDevice(device.info.target, settings);
-      onSaved();
-    } catch (e) {
-      setError(String(e));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>{existing ? t.edit : t.registerTitle}</DialogTitle>
-          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <Field label={t.name}>
-              <Input value={name} onChange={(_, d) => setName(d.value)} />
-            </Field>
-            <Field label={t.kind}>
-              <Dropdown value={kindLabel[kind]} selectedOptions={[kind]} onOptionSelect={(_, d) => setKind(d.optionValue as DeviceKind)}>
-                {kinds.map((k) => (
-                  <Option key={k} value={k}>{kindLabel[k]}</Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field label={t.preset}>
-              <Dropdown value={presetLabel[preset]} selectedOptions={[preset]} onOptionSelect={(_, d) => setPreset(d.optionValue as PresetName)}>
-                {presets.map((p) => (
-                  <Option key={p} value={p}>{presetLabel[p]}</Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field label={t.musicDir}>
-              {candidates === null ? (
-                <Spinner size="tiny" />
-              ) : (
-                <RadioGroup value={choice} onChange={(_, d) => setChoice(d.value)}>
-                  {candidates.map((c) => (
-                    <Radio key={c.path || "__top"} value={c.path} label={`${c.path || t.topLevel} — ${t.songsFound(c.songs)}`} />
-                  ))}
-                  <Radio value="__other" label={t.otherFolder} />
-                </RadioGroup>
-              )}
-              {choice === "__other" && (
-                <Input value={other} placeholder={t.otherFolderHint} onChange={(_, d) => setOther(d.value)} style={{ marginTop: 6 }} />
-              )}
-            </Field>
-            <Field label={t.infoEncoding} hint={t.infoEncodingHint}>
-              <Dropdown
-                value={infoEncodingLabel[infoEncoding]}
-                selectedOptions={[infoEncoding]}
-                onOptionSelect={(_, d) => setInfoEncoding(d.optionValue as InfoEncoding)}
-              >
-                {infoEncodings.map((e) => (
-                  <Option key={e} value={e}>{infoEncodingLabel[e]}</Option>
-                ))}
-              </Dropdown>
-            </Field>
-            {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={onClose}>{t.cancel}</Button>
-            <Button appearance="primary" disabled={saving || (choice === "__other" && !musicDir)} onClick={save}>
-              {t.save}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
-  );
-}
-
-function SettingsDialog({ settings, onChange, onClose }: { settings: Settings; onChange: (s: Settings) => void; onClose: () => void }) {
-  const pick = async () => {
-    const f = await open({ multiple: false, directory: false, filters: [{ name: "ffmpeg", extensions: ["exe"] }] });
-    if (typeof f === "string") onChange(await api.setFfmpeg(f));
-  };
-  return (
-    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>{t.settings}</DialogTitle>
-          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <Field label={t.ffmpeg}>
-              <Caption1 style={{ wordBreak: "break-all" }}>{settings.ffmpeg ?? t.ffmpegAuto}</Caption1>
-              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                <Button size="small" onClick={pick}>{t.chooseFile}</Button>
-                {settings.ffmpeg && (
-                  <Button size="small" appearance="subtle" onClick={async () => onChange(await api.setFfmpeg(null))}>
-                    {t.ffmpegAuto}
-                  </Button>
-                )}
-              </div>
-            </Field>
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="primary" onClick={onClose}>{t.close}</Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
   );
 }

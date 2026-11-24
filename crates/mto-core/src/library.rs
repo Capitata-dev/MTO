@@ -323,6 +323,69 @@ fn read_dsf_header(path: &Path) -> Option<(u32, u8)> {
     Some((rate, ch.min(255) as u8))
 }
 
+/// アルバムを見分ける鍵。機器の中のフォルダ名と同じ「アルバムアーティスト/アルバム」。
+pub fn album_key(t: &Track) -> String {
+    let p = layout::device_path(&t.tags, "", "", false, &LayoutOptions::default());
+    format!("{}/{}", p[0], p[1])
+}
+
+/// アルバム1枚分のまとめ。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AlbumInfo {
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<String>,
+    pub tracks: usize,
+    pub bytes: u64,
+    /// 曲の番号（`Library::tracks` の添え字）。ジャケットを探すのに使う。
+    #[serde(skip)]
+    pub track_indexes: Vec<usize>,
+}
+
+impl Library {
+    /// アルバムごとにまとめる。アーティスト、アルバム名の順に並べる。
+    pub fn albums(&self) -> Vec<AlbumInfo> {
+        let mut map: HashMap<String, AlbumInfo> = HashMap::new();
+        for (i, t) in self.tracks.iter().enumerate() {
+            let key = album_key(t);
+            let e = map.entry(key.clone()).or_insert_with(|| {
+                let (artist, title) = key.split_once('/').unwrap_or((&key, ""));
+                AlbumInfo {
+                    key: key.clone(),
+                    title: title.to_string(),
+                    artist: artist.to_string(),
+                    year: None,
+                    tracks: 0,
+                    bytes: 0,
+                    track_indexes: Vec::new(),
+                }
+            });
+            e.tracks += 1;
+            e.bytes += t.size;
+            e.track_indexes.push(i);
+            if e.year.is_none() {
+                e.year = t.extra.date.as_ref().map(|d| d.chars().take(4).collect());
+            }
+        }
+        let mut v: Vec<AlbumInfo> = map.into_values().collect();
+        v.sort_by(|a, b| {
+            (a.artist.to_lowercase(), a.title.to_lowercase())
+                .cmp(&(b.artist.to_lowercase(), b.title.to_lowercase()))
+        });
+        v
+    }
+
+    /// 条件に合う曲だけの `Library` を作る（入れる範囲で絞るとき）。
+    pub fn subset(&self, keep: impl Fn(&Track) -> bool) -> Library {
+        Library {
+            root: self.root.clone(),
+            tracks: self.tracks.iter().filter(|t| keep(t)).cloned().collect(),
+            errors: Vec::new(),
+        }
+    }
+}
+
 /// 曲ごとの、機器の音楽フォルダからの相対パスを決める。
 /// 複数枚組かどうかはアルバム単位で判断する（どれかの曲のディスク番号が 2 以上なら複数枚組）。
 pub fn device_paths(tracks: &[Track], opts: &LayoutOptions) -> Vec<Vec<String>> {

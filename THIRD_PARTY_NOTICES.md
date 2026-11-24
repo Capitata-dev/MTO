@@ -48,16 +48,27 @@ Tags written in older encodings (such as Shift_JIS) are read with encoding_rs
 2.0, with data under the BSD 3-Clause License) and chardetng, which guesses the
 encoding (Copyright Mozilla Foundation, MIT License or Apache License 2.0).
 
-## React and Fluent UI
+## image
+
+Album covers are read and shrunk with the image crate (Copyright The image-rs
+Developers, MIT License or Apache License 2.0) and the JPEG, PNG and WebP
+decoders it uses (zune-jpeg, png, image-webp and others under the MIT License,
+the Apache License 2.0 or the zlib License).
+
+## React, fonts and icons
 
 The window's page bundles React and React DOM (Copyright Meta Platforms, Inc.
-and affiliates, MIT License), Fluent UI React v9 (`@fluentui/react-components`,
-Copyright Microsoft Corporation, MIT License) and the libraries it uses
-(Griffel, Tabster, Floating UI, keyborg and others under the MIT License,
-`@swc/helpers` under the Apache License 2.0, `tslib` under the 0BSD license),
-and `@tauri-apps/api` and `@tauri-apps/plugin-dialog` (MIT License or Apache
-License 2.0). Vite, TypeScript and the Tauri CLI are used only to build it and
-are not shipped.
+and affiliates, MIT License) and `@tauri-apps/api` and
+`@tauri-apps/plugin-dialog` (MIT License or Apache License 2.0). Vite,
+TypeScript and the Tauri CLI are used only to build it and are not shipped.
+
+The page uses the M PLUS 1 and M PLUS 1 Code fonts (Copyright The M+ FONTS
+Project Authors, SIL Open Font License 1.1), packaged by Fontsource
+(`@fontsource/m-plus-1`, `@fontsource/m-plus-1-code`).
+
+Its icons are shapes from Material Symbols (Copyright Google LLC, Apache
+License 2.0, https://fonts.google.com/icons), kept in
+`apps/mto-app/ui/src/symbols.ts`.
 
 ## FFmpeg
 
