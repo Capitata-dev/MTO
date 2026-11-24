@@ -102,6 +102,8 @@ pub struct PlannedTrack {
     pub action: Action,
     /// そのまま送るか、何に変換するか。
     pub decision: Decision,
+    /// 同じ曲を MTO が前に別の名前で入れていたもの（形式や並べ方が変わった）。送ったあと消す。
+    pub replaces: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -159,6 +161,11 @@ pub fn plan(
     let rel_paths = library::device_paths_with(&lib.tracks, opts, &exts);
     let mut used = HashSet::new();
     let mut plan = Plan::default();
+    // 元の曲 → MTO が前に入れた場所（小文字のパス）。
+    let mut by_source: std::collections::HashMap<&str, Vec<&String>> = std::collections::HashMap::new();
+    for (k, e) in &manifest.files {
+        by_source.entry(e.source.as_str()).or_default().push(k);
+    }
 
     for (i, ((track, rel), decision)) in lib.tracks.iter().zip(rel_paths).zip(decisions.iter().cloned()).enumerate() {
         let mut dest: Vec<String> = music_dir.iter().cloned().chain(rel).collect();
@@ -178,11 +185,22 @@ pub fn plan(
             }
         }
 
+        // 同じ曲が前に別の場所（別の拡張子など）に入っていれば、それを置き換える。
+        let dest_key = key(&dest);
+        let replaces: Vec<String> = by_source
+            .get(source_rel(track).as_str())
+            .map(|ks| ks.iter().filter(|k| ***k != dest_key).map(|k| manifest.files[*k].path.clone()).collect())
+            .unwrap_or_default();
+
         let action = match manifest.get(&dest) {
             Some(e) if e.source_size == track.size && e.source_mtime == mtime_secs(track) && e.variant == decision.tag() => {
                 if storage.exists(&dest)? { Action::Skip } else { Action::Copy }
             }
             Some(_) => Action::Update,
+            None if !replaces.is_empty() => match file_size(storage, &dest)? {
+                None => Action::Update,
+                Some(_) => Action::Conflict,
+            },
             None => match file_size(storage, &dest)? {
                 None => Action::Copy,
                 // 記録だけ抜けた曲を引き取るのは、そのまま送る曲で大きさが同じときだけ。
@@ -190,10 +208,16 @@ pub fn plan(
                 Some(_) => Action::Conflict,
             },
         };
-        plan.items.push(PlannedTrack { track: i, dest, action, decision });
+        plan.items.push(PlannedTrack { track: i, dest, action, decision, replaces });
     }
 
-    let planned: HashSet<String> = plan.items.iter().map(|p| key(&p.dest)).collect();
+    let mut planned: HashSet<String> = plan.items.iter().map(|p| key(&p.dest)).collect();
+    // 置き換える予定の古いファイルは「ライブラリに無くなった曲」に数えない。
+    for p in &plan.items {
+        for r in &p.replaces {
+            planned.insert(r.to_lowercase());
+        }
+    }
     plan.orphans = manifest.files.iter().filter(|(k, _)| !planned.contains(*k)).map(|(_, e)| e.clone()).collect();
     Ok(plan)
 }
@@ -225,6 +249,8 @@ pub struct Outcome {
     pub bytes: u64,
     /// 今回変換した曲の数（キャッシュから使ったものは数えない）。
     pub encoded: usize,
+    /// 形式や並べ方が変わって、古いファイルを消した数。
+    pub replaced: usize,
 }
 
 /// 何曲ごとに記録を書き出すか。途中で抜かれても、書き出した分までは覚えている。
@@ -287,6 +313,16 @@ pub fn execute(
                         variant: item.decision.tag(),
                     },
                 );
+                // 前に別の名前で入れていた同じ曲を消す（MTO が入れたものだけ）。
+                for old in &item.replaces {
+                    let old_path = crate::storage::split_path(old);
+                    match storage.remove(&old_path) {
+                        Ok(()) => out.replaced += 1,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => out.failed.push((old_path.clone(), format!("古いファイルを消せませんでした: {e}"))),
+                    }
+                    manifest.files.remove(&old.to_lowercase());
+                }
                 if item.action == Action::Adopt {
                     out.adopted += 1;
                 } else {
@@ -440,6 +476,31 @@ mod tests {
         assert_eq!(p3.orphans.len(), 1);
         assert!(s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         let _ = std::fs::remove_dir_all(root2);
+    }
+
+    #[test]
+    fn changing_format_replaces_the_old_file() {
+        let (lib, root) = lib_with(&[("a.mp3", "A", "X", 1, b"data")]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+        assert!(s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
+
+        // 拡張子だけ違う置き場所になったつもりで、並べ方を変える（ここでは曲名を変える）。
+        let mut lib2 = Library { root: lib.root.clone(), tracks: lib.tracks.clone(), errors: vec![] };
+        lib2.tracks[0].tags.title = Some("renamed".into());
+        let p2 = plan(&lib2, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
+        assert_eq!(p2.items[0].action, Action::Update);
+        assert_eq!(p2.items[0].replaces, ["Music/A/X/01 a.mp3"]);
+        assert!(p2.orphans.is_empty());
+        let out = execute(&lib2, &s, &mut m, &p2, None, |_| {}).unwrap();
+        assert_eq!(out.replaced, 1);
+        assert!(!s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
+        assert!(s.exists(&split_path("Music/A/X/01 renamed.mp3")).unwrap());
+        assert_eq!(m.files.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

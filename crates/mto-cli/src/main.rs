@@ -167,6 +167,10 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     for i in plan.items.iter().filter(|i| i.action == Action::Conflict) {
         println!("  飛ばす: {}", i.dest.join("/"));
     }
+    let replacing: usize = plan.items.iter().map(|i| i.replaces.len()).sum();
+    if replacing > 0 {
+        println!("形式や並べ方が変わったので、MTO が前に入れた {replacing} 個のファイルを新しいものに置き換えます");
+    }
     if !plan.orphans.is_empty() {
         println!("ライブラリに無くなった曲（消していません）: {} 曲", plan.orphans.len());
     }
@@ -217,9 +221,10 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     })?;
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "完了: 送った {} 曲（うち今回変換 {} 曲、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
+        "完了: 送った {} 曲（うち今回変換 {} 曲、置き換えて消した古いファイル {}、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
         out.copied,
         out.encoded,
+        out.replaced,
         mb(out.bytes),
         secs,
         out.bytes as f64 / 1_048_576.0 / secs.max(0.001),
