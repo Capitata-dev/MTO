@@ -9,4 +9,6 @@ pub mod msc;
 #[cfg(windows)]
 pub mod mtp;
 #[cfg(windows)]
+pub mod storage;
+#[cfg(windows)]
 mod wstr;

@@ -186,6 +186,19 @@ use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantCle
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::core::Interface;
 
+fn io_to_win(e: std::io::Error) -> windows::core::Error {
+    windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
+}
+
+/// オブジェクトの名前・種類・大きさ。
+#[derive(Debug, Clone)]
+pub struct ObjectInfo {
+    pub id: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
 fn take_pwstr(p: PWSTR) -> String {
     let s = unsafe { p.to_string() }.unwrap_or_default();
     unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
@@ -203,6 +216,36 @@ impl Device {
                 Err(_) => Ok(take_pwstr(v.GetStringValue(&WPD_OBJECT_NAME)?)),
             }
         }
+    }
+
+    /// オブジェクトの名前・種類・大きさを、必要なプロパティだけ取って返す。
+    pub fn object_info(&self, object_id: &str) -> Result<ObjectInfo> {
+        use windows::Win32::Devices::PortableDevices::{
+            IPortableDeviceKeyCollection, PortableDeviceKeyCollection, WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT,
+        };
+        let wid = crate::wstr::to_wide(object_id);
+        unsafe {
+            let keys: IPortableDeviceKeyCollection =
+                CoCreateInstance(&PortableDeviceKeyCollection, None, CLSCTX_INPROC_SERVER)?;
+            keys.Add(&WPD_OBJECT_ORIGINAL_FILE_NAME)?;
+            keys.Add(&WPD_OBJECT_NAME)?;
+            keys.Add(&WPD_OBJECT_CONTENT_TYPE)?;
+            keys.Add(&WPD_OBJECT_SIZE)?;
+            let v = self.props.GetValues(PCWSTR(wid.as_ptr()), &keys)?;
+            let name = match v.GetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME) {
+                Ok(p) => take_pwstr(p),
+                Err(_) => v.GetStringValue(&WPD_OBJECT_NAME).map(take_pwstr).unwrap_or_default(),
+            };
+            let ct = v.GetGuidValue(&WPD_OBJECT_CONTENT_TYPE).unwrap_or_default();
+            let is_dir = ct == WPD_CONTENT_TYPE_FOLDER || ct == WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT;
+            let size = v.GetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE).unwrap_or(0);
+            Ok(ObjectInfo { id: object_id.to_string(), name, is_dir, size })
+        }
+    }
+
+    /// 親の直下の子を、名前・種類・大きさ付きで返す。
+    pub fn list_children(&self, parent_id: &str) -> Result<Vec<ObjectInfo>> {
+        self.children(parent_id)?.iter().map(|id| self.object_info(id)).collect()
     }
 
     /// 親の直下から、名前が一致する子を探す（大文字小文字は区別しない）。
@@ -238,6 +281,18 @@ impl Device {
 
     /// バイト列をファイルとして書き込み、できたオブジェクトの ID を返す。
     pub fn write_file(&self, parent_id: &str, name: &str, data: &[u8]) -> Result<String> {
+        self.write_stream(parent_id, name, &mut &data[..], data.len() as u64)
+    }
+
+    /// 読み手から `size` バイトを読みながら書き込み、できたオブジェクトの ID を返す。
+    /// 途中で失敗したときは Commit しないので、機器には残らない。
+    pub fn write_stream(
+        &self,
+        parent_id: &str,
+        name: &str,
+        src: &mut dyn std::io::Read,
+        size: u64,
+    ) -> Result<String> {
         let parent = crate::wstr::to_wide(parent_id);
         let wname = crate::wstr::to_wide(name);
         unsafe {
@@ -246,7 +301,7 @@ impl Device {
             v.SetStringValue(&WPD_OBJECT_PARENT_ID, PCWSTR(parent.as_ptr()))?;
             v.SetStringValue(&WPD_OBJECT_NAME, PCWSTR(wname.as_ptr()))?;
             v.SetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME, PCWSTR(wname.as_ptr()))?;
-            v.SetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE, data.len() as u64)?;
+            v.SetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE, size)?;
             v.SetGuidValue(&WPD_OBJECT_CONTENT_TYPE, &WPD_CONTENT_TYPE_GENERIC_FILE)?;
             v.SetGuidValue(&WPD_OBJECT_FORMAT, &WPD_OBJECT_FORMAT_UNSPECIFIED)?;
             let mut stream: Option<IStream> = None;
@@ -258,12 +313,30 @@ impl Device {
                 std::ptr::null_mut(),
             )?;
             let stream = stream.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))?;
-            let chunk = (chunk as usize).max(64 * 1024);
-            for part in data.chunks(chunk) {
-                let mut written = 0u32;
-                stream
-                    .Write(part.as_ptr() as *const _, part.len() as u32, Some(&mut written))
-                    .ok()?;
+            let mut buf = vec![0u8; (chunk as usize).max(256 * 1024)];
+            let mut left = size;
+            while left > 0 {
+                let want = buf.len().min(left as usize);
+                let n = src.read(&mut buf[..want]).map_err(io_to_win)?;
+                if n == 0 {
+                    // 予告した大きさより短い。Commit せずに捨てる。
+                    let _ = stream.Revert();
+                    return Err(windows::core::Error::new(
+                        windows::Win32::Foundation::E_UNEXPECTED,
+                        "読み元が予告した大きさより短い",
+                    ));
+                }
+                let mut off = 0;
+                while off < n {
+                    let mut written = 0u32;
+                    let hr = stream.Write(buf[off..n].as_ptr() as *const _, (n - off) as u32, Some(&mut written));
+                    if let Err(e) = hr.ok() {
+                        let _ = stream.Revert();
+                        return Err(e);
+                    }
+                    off += written as usize;
+                }
+                left -= n as u64;
             }
             stream.Commit(STGC_DEFAULT)?;
             let ds: IPortableDeviceDataStream = stream.cast()?;

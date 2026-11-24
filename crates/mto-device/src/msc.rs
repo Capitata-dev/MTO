@@ -29,6 +29,14 @@ pub struct Volume {
     pub free_bytes: u64,
 }
 
+/// 空き容量。`F:\` や `\\?\F:\` の形を受け付ける。
+pub fn free_bytes(root: &str) -> Option<u64> {
+    let w = to_wide(root);
+    let mut free = 0u64;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 /// 今見えているドライブを全部返す。読めないドライブ（空の CD など）は飛ばす。
 pub fn list_volumes() -> Vec<Volume> {
     let mask = unsafe { GetLogicalDrives() };

@@ -1,0 +1,185 @@
+//! 機器の保存領域を、つながり方（USB ストレージ / MTP）に関係なく同じ操作で扱うための約束事。
+//!
+//! パスは保存領域のいちばん上からの名前の並び（`["Music", "A", "B", "01 C.flac"]`）で表す。
+
+use std::io::{self, Read};
+
+/// フォルダの中の1項目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// 機器の保存領域1つ（スマホの内部ストレージ、SD カード、DAP のドライブなど）。
+pub trait DeviceStorage {
+    /// 表示用の名前（「Pixel 7a / 内部共有ストレージ」など）。
+    fn label(&self) -> String;
+
+    /// 空き容量（バイト）。分からなければ None。
+    fn free_bytes(&self) -> Option<u64>;
+
+    /// フォルダの中身。フォルダがなければ `NotFound`。
+    fn list(&self, dir: &[String]) -> io::Result<Vec<Entry>>;
+
+    /// フォルダを作る。途中のフォルダも作る。すでにあれば何もしない。
+    fn create_dir_all(&self, dir: &[String]) -> io::Result<()>;
+
+    /// ファイルを書く。同じ名前のファイルがあれば置き換える。
+    /// `size` は書くバイト数（MTP は先に知らせる必要がある）。
+    fn write_file(&self, path: &[String], src: &mut dyn Read, size: u64) -> io::Result<()>;
+
+    /// ファイルを全部読む。
+    fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>>;
+
+    /// ファイルかフォルダを消す。フォルダは中身ごと消す。なければ `NotFound`。
+    fn remove(&self, path: &[String]) -> io::Result<()>;
+
+    /// ファイルかフォルダがあるか。
+    fn exists(&self, path: &[String]) -> io::Result<bool> {
+        let Some((name, dir)) = path.split_last() else {
+            return Ok(true);
+        };
+        match self.list(dir) {
+            Ok(entries) => Ok(entries.iter().any(|e| e.name.eq_ignore_ascii_case(name))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// バイト列をそのまま書く。
+    fn write_bytes(&self, path: &[String], data: &[u8]) -> io::Result<()> {
+        self.write_file(path, &mut &data[..], data.len() as u64)
+    }
+}
+
+/// `"Music/A/B"` のような文字列を名前の並びにする。
+pub fn split_path(p: &str) -> Vec<String> {
+    p.split(['/', '\\']).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
+/// テスト用の、メモリの中だけにある保存領域。
+pub mod memory {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    pub struct MemoryStorage {
+        /// キーは小文字にしたパス（FAT / MTP と同じく大文字小文字を区別しない）。値は (表示名のパス, 中身)。
+        files: RefCell<BTreeMap<String, (Vec<String>, Vec<u8>)>>,
+        dirs: RefCell<BTreeMap<String, Vec<String>>>,
+    }
+
+    fn key(p: &[String]) -> String {
+        p.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>().join("/")
+    }
+
+    impl MemoryStorage {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// 中身のあるファイルのパスを全部返す（確認用）。
+        pub fn file_paths(&self) -> Vec<String> {
+            self.files.borrow().values().map(|(p, _)| p.join("/")).collect()
+        }
+    }
+
+    impl DeviceStorage for MemoryStorage {
+        fn label(&self) -> String {
+            "memory".into()
+        }
+
+        fn free_bytes(&self) -> Option<u64> {
+            None
+        }
+
+        fn list(&self, dir: &[String]) -> io::Result<Vec<Entry>> {
+            if !dir.is_empty() && !self.dirs.borrow().contains_key(&key(dir)) {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            let depth = dir.len();
+            let prefix = key(dir);
+            let under = |k: &str| depth == 0 || k.starts_with(&format!("{prefix}/"));
+            let mut out = Vec::new();
+            for (k, p) in self.dirs.borrow().iter() {
+                if p.len() == depth + 1 && under(k) {
+                    out.push(Entry { name: p[depth].clone(), is_dir: true, size: 0 });
+                }
+            }
+            for (k, (p, data)) in self.files.borrow().iter() {
+                if p.len() == depth + 1 && under(k) {
+                    out.push(Entry { name: p[depth].clone(), is_dir: false, size: data.len() as u64 });
+                }
+            }
+            Ok(out)
+        }
+
+        fn create_dir_all(&self, dir: &[String]) -> io::Result<()> {
+            for i in 1..=dir.len() {
+                let k = key(&dir[..i]);
+                if self.files.borrow().contains_key(&k) {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "同じ名前のファイルがあります"));
+                }
+                self.dirs.borrow_mut().entry(k).or_insert_with(|| dir[..i].to_vec());
+            }
+            Ok(())
+        }
+
+        fn write_file(&self, path: &[String], src: &mut dyn Read, size: u64) -> io::Result<()> {
+            let (_, dir) = path.split_last().ok_or(io::ErrorKind::InvalidInput)?;
+            if !dir.is_empty() && !self.dirs.borrow().contains_key(&key(dir)) {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            let mut data = Vec::with_capacity(size as usize);
+            src.read_to_end(&mut data)?;
+            if data.len() as u64 != size {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "大きさが合いません"));
+            }
+            self.files.borrow_mut().insert(key(path), (path.to_vec(), data));
+            Ok(())
+        }
+
+        fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>> {
+            self.files.borrow().get(&key(path)).map(|(_, d)| d.clone()).ok_or_else(|| io::ErrorKind::NotFound.into())
+        }
+
+        fn remove(&self, path: &[String]) -> io::Result<()> {
+            let k = key(path);
+            if self.files.borrow_mut().remove(&k).is_some() {
+                return Ok(());
+            }
+            if self.dirs.borrow_mut().remove(&k).is_none() {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            let prefix = format!("{k}/");
+            self.dirs.borrow_mut().retain(|d, _| !d.starts_with(&prefix));
+            self.files.borrow_mut().retain(|f, _| !f.starts_with(&prefix));
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory::MemoryStorage;
+    use super::*;
+
+    #[test]
+    fn memory_storage_basics() {
+        let s = MemoryStorage::new();
+        let p = split_path("Music/A/01 x.flac");
+        assert!(s.write_bytes(&p, b"abc").is_err(), "フォルダがないと書けない");
+        s.create_dir_all(&p[..2]).unwrap();
+        s.write_bytes(&p, b"abc").unwrap();
+        assert!(s.exists(&p).unwrap());
+        assert!(s.exists(&split_path("music/a/01 X.FLAC")).unwrap(), "大文字小文字は区別しない");
+        assert_eq!(s.read_file(&p).unwrap(), b"abc");
+        assert_eq!(s.list(&split_path("Music")).unwrap(), vec![Entry { name: "A".into(), is_dir: true, size: 0 }]);
+        s.remove(&split_path("Music")).unwrap();
+        assert!(!s.exists(&p).unwrap());
+        assert!(s.file_paths().is_empty());
+    }
+}
