@@ -88,7 +88,10 @@ pub struct Track {
 impl Track {
     /// 元のファイル名（拡張子なし）。
     pub fn stem(&self) -> String {
-        self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        self.path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 
@@ -103,7 +106,10 @@ pub struct Library {
 
 /// フォルダの下を全部たどって曲を集める。隠しフォルダ（名前が `.` で始まるもの）は飛ばす。
 pub fn scan(root: &Path) -> Library {
-    let mut lib = Library { root: root.to_path_buf(), ..Default::default() };
+    let mut lib = Library {
+        root: root.to_path_buf(),
+        ..Default::default()
+    };
     let walker = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
@@ -112,7 +118,10 @@ pub fn scan(root: &Path) -> Library {
         let entry = match entry {
             Ok(e) => e,
             Err(e) => {
-                let p = e.path().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
+                let p = e
+                    .path()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| root.to_path_buf());
                 lib.errors.push((p, e.to_string()));
                 continue;
             }
@@ -121,7 +130,11 @@ pub fn scan(root: &Path) -> Library {
             continue;
         }
         let path = entry.path();
-        let Some(format) = path.extension().and_then(|e| e.to_str()).and_then(AudioFormat::from_extension) else {
+        let Some(format) = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(AudioFormat::from_extension)
+        else {
             continue;
         };
         let meta = match entry.metadata() {
@@ -201,7 +214,9 @@ fn read_tags(track: &mut Track) {
 fn is_alac(path: &Path) -> bool {
     use lofty::config::ParseOptions;
     use lofty::mp4::{Mp4Codec, Mp4File};
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
     Mp4File::read_from(&mut f, ParseOptions::new().read_tags(false))
         .is_ok_and(|m| m.properties().codec() == Some(Mp4Codec::ALAC))
 }
@@ -227,7 +242,11 @@ pub fn device_paths(tracks: &[Track], opts: &LayoutOptions) -> Vec<Vec<String>> 
 }
 
 /// `device_paths` の、機器に置く拡張子を曲ごとに渡せる版（変換するときに使う）。
-pub fn device_paths_with(tracks: &[Track], opts: &LayoutOptions, exts: &[&str]) -> Vec<Vec<String>> {
+pub fn device_paths_with(
+    tracks: &[Track],
+    opts: &LayoutOptions,
+    exts: &[&str],
+) -> Vec<Vec<String>> {
     let album_key = |t: &Track| {
         let first = layout::device_path(&t.tags, "", "", false, opts);
         (first[0].clone(), first[1].clone())
@@ -299,13 +318,24 @@ mod tests {
         std::fs::create_dir_all(root.join("a/b")).unwrap();
         std::fs::create_dir_all(root.join(".hidden")).unwrap();
         write_wav(&root.join("a/b/one.wav"));
-        tag_wav(&root.join("a/b/one.wav"), "アーティスト", "アルバム", "曲その1", 1, 1);
+        tag_wav(
+            &root.join("a/b/one.wav"),
+            "アーティスト",
+            "アルバム",
+            "曲その1",
+            1,
+            1,
+        );
         write_wav(&root.join("a/plain.wav"));
         write_wav(&root.join(".hidden/skip.wav"));
         std::fs::write(root.join("a/cover.jpg"), b"x").unwrap();
 
         let lib = scan(&root);
-        let names: Vec<_> = lib.tracks.iter().map(|t| t.rel_path.to_string_lossy().replace('\\', "/")).collect();
+        let names: Vec<_> = lib
+            .tracks
+            .iter()
+            .map(|t| t.rel_path.to_string_lossy().replace('\\', "/"))
+            .collect();
         assert_eq!(names, ["a/b/one.wav", "a/plain.wav"]);
         let one = &lib.tracks[0];
         assert_eq!(one.tags.album.as_deref(), Some("アルバム"));
@@ -329,8 +359,18 @@ mod tests {
         write_wav(&root.join("single.wav"));
         tag_wav(&root.join("single.wav"), "A", "Single", "S", 1, 1);
         let lib = scan(&root);
-        let paths: Vec<_> = device_paths(&lib.tracks, &LayoutOptions::default()).iter().map(|p| p.join("/")).collect();
-        assert_eq!(paths, ["A/Box/1-01 First.wav", "A/Box/2-01 Second.wav", "A/Single/01 S.wav"]);
+        let paths: Vec<_> = device_paths(&lib.tracks, &LayoutOptions::default())
+            .iter()
+            .map(|p| p.join("/"))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "A/Box/1-01 First.wav",
+                "A/Box/2-01 Second.wav",
+                "A/Single/01 S.wav"
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

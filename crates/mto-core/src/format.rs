@@ -43,7 +43,16 @@ impl Codec {
     }
 
     pub fn is_lossless(self) -> bool {
-        matches!(self, Self::Flac | Self::Alac | Self::Wav | Self::Aiff | Self::WavPack | Self::Ape | Self::Dsd)
+        matches!(
+            self,
+            Self::Flac
+                | Self::Alac
+                | Self::Wav
+                | Self::Aiff
+                | Self::WavPack
+                | Self::Ape
+                | Self::Dsd
+        )
     }
 }
 
@@ -59,13 +68,21 @@ impl Capability {
     /// Android スマホ（標準のデコーダで鳴らせるもの）。
     pub fn android() -> Self {
         use Codec::*;
-        Self { codecs: vec![Flac, Mp3, Aac, Opus, Vorbis, Wav], max_sample_rate: 192_000, max_bit_depth: 24 }
+        Self {
+            codecs: vec![Flac, Mp3, Aac, Opus, Vorbis, Wav],
+            max_sample_rate: 192_000,
+            max_bit_depth: 24,
+        }
     }
 
     /// DAP（ハイレゾ FLAC まで）。
     pub fn dap() -> Self {
         use Codec::*;
-        Self { codecs: vec![Flac, Mp3, Aac, Alac, Vorbis, Wav, Aiff], max_sample_rate: 192_000, max_bit_depth: 24 }
+        Self {
+            codecs: vec![Flac, Mp3, Aac, Alac, Vorbis, Wav, Aiff],
+            max_sample_rate: 192_000,
+            max_bit_depth: 24,
+        }
     }
 
     /// DAP（DSD も鳴らせる）。
@@ -80,7 +97,11 @@ impl Capability {
 
     /// 古い MP3 プレーヤー。
     pub fn mp3_player() -> Self {
-        Self { codecs: vec![Codec::Mp3], max_sample_rate: 48_000, max_bit_depth: 16 }
+        Self {
+            codecs: vec![Codec::Mp3],
+            max_sample_rate: 48_000,
+            max_bit_depth: 16,
+        }
     }
 
     pub fn plays(&self, c: Codec) -> bool {
@@ -186,7 +207,7 @@ fn fit_rate(rate: u32, max: u32) -> u32 {
     if rate <= max {
         return rate;
     }
-    let base = if rate % 44_100 == 0 { 44_100 } else { 48_000 };
+    let base = if rate.is_multiple_of(44_100) { 44_100 } else { 48_000 };
     let mut r = base;
     while r * 2 <= max {
         r *= 2;
@@ -208,8 +229,18 @@ pub fn decide(track: &Track, preset: Preset, cap: &Capability) -> Decision {
             return Decision::Copy;
         }
         return match preset {
-            Preset::Mp3 => Decision::Encode(Encode { codec: Codec::Mp3, sample_rate: Some(fit_rate(44_100, cap.max_sample_rate.min(48_000))), bit_depth: None, bitrate_kbps: Some(320) }),
-            Preset::Opus { kbps } if cap.plays(Codec::Opus) => Decision::Encode(Encode { codec: Codec::Opus, sample_rate: None, bit_depth: None, bitrate_kbps: Some(kbps) }),
+            Preset::Mp3 => Decision::Encode(Encode {
+                codec: Codec::Mp3,
+                sample_rate: Some(fit_rate(44_100, cap.max_sample_rate.min(48_000))),
+                bit_depth: None,
+                bitrate_kbps: Some(320),
+            }),
+            Preset::Opus { kbps } if cap.plays(Codec::Opus) => Decision::Encode(Encode {
+                codec: Codec::Opus,
+                sample_rate: None,
+                bit_depth: None,
+                bitrate_kbps: Some(kbps),
+            }),
             _ if cap.plays(Codec::Flac) => to_flac(cap, DSD_TARGET_RATE, 24),
             _ => Decision::Encode(lossy_fallback(cap)),
         };
@@ -228,7 +259,11 @@ pub fn decide(track: &Track, preset: Preset, cap: &Capability) -> Decision {
             if cap.plays(codec) && within_limits {
                 return Decision::Copy;
             }
-            if cap.plays(Codec::Flac) { Codec::Flac } else { return Decision::Encode(lossy_fallback(cap)) }
+            if cap.plays(Codec::Flac) {
+                Codec::Flac
+            } else {
+                return Decision::Encode(lossy_fallback(cap));
+            }
         }
         Preset::Flac => {
             if !cap.plays(Codec::Flac) {
@@ -237,14 +272,24 @@ pub fn decide(track: &Track, preset: Preset, cap: &Capability) -> Decision {
             Codec::Flac
         }
         Preset::Mp3 => {
-            return Decision::Encode(Encode { codec: Codec::Mp3, sample_rate: mp3_rate(rate, cap), bit_depth: None, bitrate_kbps: Some(320) });
+            return Decision::Encode(Encode {
+                codec: Codec::Mp3,
+                sample_rate: mp3_rate(rate, cap),
+                bit_depth: None,
+                bitrate_kbps: Some(320),
+            });
         }
         Preset::Opus { kbps } => {
             if !cap.plays(Codec::Opus) {
                 return Decision::Encode(lossy_fallback(cap));
             }
             // Opus は 48kHz で動くので、サンプルレートは FFmpeg に任せる。
-            return Decision::Encode(Encode { codec: Codec::Opus, sample_rate: None, bit_depth: None, bitrate_kbps: Some(kbps) });
+            return Decision::Encode(Encode {
+                codec: Codec::Opus,
+                sample_rate: None,
+                bit_depth: None,
+                bitrate_kbps: Some(kbps),
+            });
         }
     };
 
@@ -261,7 +306,12 @@ fn to_flac(cap: &Capability, rate: u32, depth: u8) -> Decision {
     let new_depth = depth.min(cap.max_bit_depth).max(16);
     // FLAC は 16 / 24 bit で書く（32bit は 24bit に落とす）。
     let new_depth = if new_depth > 16 { 24 } else { 16 };
-    Decision::Encode(Encode { codec: Codec::Flac, sample_rate: Some(new_rate), bit_depth: Some(new_depth), bitrate_kbps: None })
+    Decision::Encode(Encode {
+        codec: Codec::Flac,
+        sample_rate: Some(new_rate),
+        bit_depth: Some(new_depth),
+        bitrate_kbps: None,
+    })
 }
 
 /// MP3 は 48kHz までなので、それより高ければ同じ系列で下げる。
@@ -273,12 +323,27 @@ fn mp3_rate(rate: u32, cap: &Capability) -> Option<u32> {
 /// 機器が鳴らせる非可逆の形式。MP3 → AAC → Opus の順に探す。
 fn lossy_fallback(cap: &Capability) -> Encode {
     if cap.plays(Codec::Aac) && !cap.plays(Codec::Mp3) {
-        return Encode { codec: Codec::Aac, sample_rate: None, bit_depth: None, bitrate_kbps: Some(256) };
+        return Encode {
+            codec: Codec::Aac,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate_kbps: Some(256),
+        };
     }
     if cap.plays(Codec::Opus) && !cap.plays(Codec::Mp3) {
-        return Encode { codec: Codec::Opus, sample_rate: None, bit_depth: None, bitrate_kbps: Some(160) };
+        return Encode {
+            codec: Codec::Opus,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate_kbps: Some(160),
+        };
     }
-    Encode { codec: Codec::Mp3, sample_rate: None, bit_depth: None, bitrate_kbps: Some(320) }
+    Encode {
+        codec: Codec::Mp3,
+        sample_rate: None,
+        bit_depth: None,
+        bitrate_kbps: Some(320),
+    }
 }
 
 /// 変換後の大きさの見積もり（バイト）。空き容量の確認に使う。
@@ -323,79 +388,214 @@ mod tests {
     }
 
     fn flac(rate: u32, depth: u8) -> Decision {
-        Decision::Encode(Encode { codec: Codec::Flac, sample_rate: Some(rate), bit_depth: Some(depth), bitrate_kbps: None })
+        Decision::Encode(Encode {
+            codec: Codec::Flac,
+            sample_rate: Some(rate),
+            bit_depth: Some(depth),
+            bitrate_kbps: None,
+        })
     }
 
     #[test]
     fn cd_flac_is_copied_to_android() {
-        assert_eq!(decide(&track(AudioFormat::Flac, 44_100, 16), Preset::Original, &Capability::android()), Decision::Copy);
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 44_100, 16),
+                Preset::Original,
+                &Capability::android()
+            ),
+            Decision::Copy
+        );
     }
 
     #[test]
     fn alac_becomes_flac_on_android_but_is_copied_to_dap() {
         let t = track(AudioFormat::Alac, 96_000, 24);
-        assert_eq!(decide(&t, Preset::Original, &Capability::android()), flac(96_000, 24));
-        assert_eq!(decide(&t, Preset::Original, &Capability::dap()), Decision::Copy);
+        assert_eq!(
+            decide(&t, Preset::Original, &Capability::android()),
+            flac(96_000, 24)
+        );
+        assert_eq!(
+            decide(&t, Preset::Original, &Capability::dap()),
+            Decision::Copy
+        );
     }
 
     #[test]
     fn dsd_becomes_24bit_176k_flac() {
         let t = track(AudioFormat::Dsf, 2_822_400, 1);
-        assert_eq!(decide(&t, Preset::Original, &Capability::android()), flac(176_400, 24));
-        assert_eq!(decide(&t, Preset::Original, &Capability::dap_dsd()), Decision::Copy);
+        assert_eq!(
+            decide(&t, Preset::Original, &Capability::android()),
+            flac(176_400, 24)
+        );
+        assert_eq!(
+            decide(&t, Preset::Original, &Capability::dap_dsd()),
+            Decision::Copy
+        );
     }
 
     #[test]
     fn dsd_respects_lower_rate_limit() {
         let mut cap = Capability::android();
         cap.max_sample_rate = 96_000;
-        assert_eq!(decide(&track(AudioFormat::Dff, 2_822_400, 1), Preset::Original, &cap), flac(88_200, 24));
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Dff, 2_822_400, 1),
+                Preset::Original,
+                &cap
+            ),
+            flac(88_200, 24)
+        );
     }
 
     #[test]
     fn thirty_two_bit_flac_drops_to_24bit() {
-        assert_eq!(decide(&track(AudioFormat::Flac, 96_000, 32), Preset::Original, &Capability::android()), flac(96_000, 24));
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 96_000, 32),
+                Preset::Original,
+                &Capability::android()
+            ),
+            flac(96_000, 24)
+        );
     }
 
     #[test]
     fn too_high_rate_keeps_the_family() {
-        assert_eq!(decide(&track(AudioFormat::Flac, 352_800, 24), Preset::Original, &Capability::android()), flac(176_400, 24));
-        assert_eq!(decide(&track(AudioFormat::Flac, 384_000, 24), Preset::Original, &Capability::android()), flac(192_000, 24));
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 352_800, 24),
+                Preset::Original,
+                &Capability::android()
+            ),
+            flac(176_400, 24)
+        );
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 384_000, 24),
+                Preset::Original,
+                &Capability::android()
+            ),
+            flac(192_000, 24)
+        );
     }
 
     #[test]
     fn ape_and_wavpack_become_flac() {
-        assert_eq!(decide(&track(AudioFormat::Ape, 44_100, 16), Preset::Original, &Capability::android()), flac(44_100, 16));
-        assert_eq!(decide(&track(AudioFormat::WavPack, 48_000, 24), Preset::Original, &Capability::dap()), flac(48_000, 24));
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Ape, 44_100, 16),
+                Preset::Original,
+                &Capability::android()
+            ),
+            flac(44_100, 16)
+        );
+        assert_eq!(
+            decide(
+                &track(AudioFormat::WavPack, 48_000, 24),
+                Preset::Original,
+                &Capability::dap()
+            ),
+            flac(48_000, 24)
+        );
     }
 
     #[test]
     fn wav_is_flac_under_flac_preset() {
-        assert_eq!(decide(&track(AudioFormat::Wav, 44_100, 16), Preset::Original, &Capability::android()), Decision::Copy);
-        assert_eq!(decide(&track(AudioFormat::Wav, 44_100, 16), Preset::Flac, &Capability::android()), flac(44_100, 16));
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Wav, 44_100, 16),
+                Preset::Original,
+                &Capability::android()
+            ),
+            Decision::Copy
+        );
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Wav, 44_100, 16),
+                Preset::Flac,
+                &Capability::android()
+            ),
+            flac(44_100, 16)
+        );
     }
 
     #[test]
     fn lossy_is_never_re_encoded_when_playable() {
-        for p in [Preset::Original, Preset::Flac, Preset::Mp3, Preset::Opus { kbps: 160 }] {
-            assert_eq!(decide(&track(AudioFormat::M4a, 44_100, 16), p, &Capability::android()), Decision::Copy);
-            assert_eq!(decide(&track(AudioFormat::Mp3, 44_100, 16), p, &Capability::android()), Decision::Copy);
+        for p in [
+            Preset::Original,
+            Preset::Flac,
+            Preset::Mp3,
+            Preset::Opus { kbps: 160 },
+        ] {
+            assert_eq!(
+                decide(
+                    &track(AudioFormat::M4a, 44_100, 16),
+                    p,
+                    &Capability::android()
+                ),
+                Decision::Copy
+            );
+            assert_eq!(
+                decide(
+                    &track(AudioFormat::Mp3, 44_100, 16),
+                    p,
+                    &Capability::android()
+                ),
+                Decision::Copy
+            );
         }
     }
 
     #[test]
     fn mp3_player_gets_mp3() {
         let cap = Capability::mp3_player();
-        let mp3 = |rate| Decision::Encode(Encode { codec: Codec::Mp3, sample_rate: rate, bit_depth: None, bitrate_kbps: Some(320) });
-        assert_eq!(decide(&track(AudioFormat::Flac, 44_100, 16), Preset::Original, &cap), mp3(None));
-        assert_eq!(decide(&track(AudioFormat::Opus, 48_000, 16), Preset::Original, &cap), mp3(None));
-        assert_eq!(decide(&track(AudioFormat::Flac, 96_000, 24), Preset::Mp3, &cap), mp3(Some(48_000)));
+        let mp3 = |rate| {
+            Decision::Encode(Encode {
+                codec: Codec::Mp3,
+                sample_rate: rate,
+                bit_depth: None,
+                bitrate_kbps: Some(320),
+            })
+        };
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 44_100, 16),
+                Preset::Original,
+                &cap
+            ),
+            mp3(None)
+        );
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Opus, 48_000, 16),
+                Preset::Original,
+                &cap
+            ),
+            mp3(None)
+        );
+        assert_eq!(
+            decide(&track(AudioFormat::Flac, 96_000, 24), Preset::Mp3, &cap),
+            mp3(Some(48_000))
+        );
     }
 
     #[test]
     fn opus_preset_encodes_lossless_only() {
-        let o = Decision::Encode(Encode { codec: Codec::Opus, sample_rate: None, bit_depth: None, bitrate_kbps: Some(160) });
-        assert_eq!(decide(&track(AudioFormat::Flac, 44_100, 16), Preset::Opus { kbps: 160 }, &Capability::android()), o);
+        let o = Decision::Encode(Encode {
+            codec: Codec::Opus,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate_kbps: Some(160),
+        });
+        assert_eq!(
+            decide(
+                &track(AudioFormat::Flac, 44_100, 16),
+                Preset::Opus { kbps: 160 },
+                &Capability::android()
+            ),
+            o
+        );
     }
 
     #[test]
@@ -407,7 +607,12 @@ mod tests {
     #[test]
     fn size_estimates_are_reasonable() {
         let t = track(AudioFormat::Flac, 44_100, 16);
-        let mp3 = Decision::Encode(Encode { codec: Codec::Mp3, sample_rate: None, bit_depth: None, bitrate_kbps: Some(320) });
+        let mp3 = Decision::Encode(Encode {
+            codec: Codec::Mp3,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate_kbps: Some(320),
+        });
         assert_eq!(estimate_size(&t, &mp3), 2_400_000); // 320kbps × 60 秒
         assert_eq!(estimate_size(&t, &Decision::Copy), 1000);
     }

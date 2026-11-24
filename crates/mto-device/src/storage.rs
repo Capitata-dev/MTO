@@ -19,7 +19,10 @@ impl DriveStorage {
     /// `root` は `F:\` や `F:` の形。
     pub fn new(root: &str, label: impl Into<String>) -> Self {
         let letter = root.trim_end_matches(['\\', ':', '/']);
-        Self { root: PathBuf::from(format!(r"\\?\{letter}:\")), label: label.into() }
+        Self {
+            root: PathBuf::from(format!(r"\\?\{letter}:\")),
+            label: label.into(),
+        }
     }
 
     fn full(&self, p: &[String]) -> PathBuf {
@@ -72,7 +75,10 @@ impl DeviceStorage for DriveStorage {
             let mut f = std::fs::File::create(&part)?;
             let n = io::copy(&mut src.take(size), &mut f)?;
             if n != size {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "読み元が予告した大きさより短い"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "読み元が予告した大きさより短い",
+                ));
             }
             f.flush()?;
             f.sync_all()?; // 機器まで書き切るのを待つ
@@ -91,7 +97,11 @@ impl DeviceStorage for DriveStorage {
 
     fn remove(&self, path: &[String]) -> io::Result<()> {
         let p = self.full(path);
-        if std::fs::metadata(&p)?.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
+        if std::fs::metadata(&p)?.is_dir() {
+            std::fs::remove_dir_all(p)
+        } else {
+            std::fs::remove_file(p)
+        }
     }
 }
 
@@ -111,11 +121,18 @@ fn win(e: windows::core::Error) -> io::Error {
 }
 
 fn key(p: &[String]) -> String {
-    p.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>().join("/")
+    p.iter()
+        .map(|s| s.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 impl MtpStorage {
-    pub fn new(device: crate::mtp::Device, storage: &crate::mtp::Storage, device_name: &str) -> Self {
+    pub fn new(
+        device: crate::mtp::Device,
+        storage: &crate::mtp::Storage,
+        device_name: &str,
+    ) -> Self {
         Self {
             device,
             storage_id: storage.object_id.clone(),
@@ -152,7 +169,9 @@ impl MtpStorage {
     fn forget(&self, p: &[String]) {
         let k = key(p);
         let prefix = format!("{k}/");
-        self.ids.borrow_mut().retain(|x, _| x != &k && !x.starts_with(&prefix));
+        self.ids
+            .borrow_mut()
+            .retain(|x, _| x != &k && !x.starts_with(&prefix));
     }
 }
 
@@ -178,7 +197,11 @@ impl DeviceStorage for MtpStorage {
             let mut cp = dir.to_vec();
             cp.push(c.name.clone());
             self.ids.borrow_mut().insert(key(&cp), c.id.clone());
-            out.push(Entry { name: c.name, is_dir: c.is_dir, size: c.size });
+            out.push(Entry {
+                name: c.name,
+                is_dir: c.is_dir,
+                size: c.size,
+            });
         }
         Ok(out)
     }
@@ -188,8 +211,13 @@ impl DeviceStorage for MtpStorage {
             if self.resolve(&dir[..i])?.is_some() {
                 continue;
             }
-            let parent = self.resolve(&dir[..i - 1])?.ok_or(io::ErrorKind::NotFound)?;
-            let id = self.device.ensure_folder(&parent, &dir[i - 1]).map_err(win)?;
+            let parent = self
+                .resolve(&dir[..i - 1])?
+                .ok_or(io::ErrorKind::NotFound)?;
+            let id = self
+                .device
+                .ensure_folder(&parent, &dir[i - 1])
+                .map_err(win)?;
             self.ids.borrow_mut().insert(key(&dir[..i]), id);
         }
         Ok(())
@@ -203,7 +231,10 @@ impl DeviceStorage for MtpStorage {
             self.device.delete(&old).map_err(win)?;
             self.forget(path);
         }
-        let id = self.device.write_stream(&parent, name, src, size).map_err(win)?;
+        let id = self
+            .device
+            .write_stream(&parent, name, src, size)
+            .map_err(win)?;
         self.ids.borrow_mut().insert(key(path), id);
         Ok(())
     }

@@ -69,8 +69,8 @@ use windows::Win32::Devices::PortableDevices::{
     IEnumPortableDeviceObjectIDs, IPortableDevice, IPortableDeviceContent,
     IPortableDeviceProperties, IPortableDeviceValues, PortableDeviceFTM, PortableDeviceValues,
     WPD_CLIENT_NAME, WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT, WPD_FUNCTIONAL_CATEGORY_STORAGE,
-    WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_OBJECT_CONTENT_TYPE, WPD_OBJECT_NAME,
-    WPD_STORAGE_CAPACITY, WPD_STORAGE_FREE_SPACE_IN_BYTES,
+    WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_OBJECT_CONTENT_TYPE, WPD_OBJECT_NAME, WPD_STORAGE_CAPACITY,
+    WPD_STORAGE_FREE_SPACE_IN_BYTES,
 };
 use windows::core::w;
 
@@ -105,7 +105,11 @@ impl Device {
             device.Open(PCWSTR(id.as_ptr()), &client)?;
             let content = device.Content()?;
             let props = content.Properties()?;
-            Ok(Self { device, content, props })
+            Ok(Self {
+                device,
+                content,
+                props,
+            })
         }
     }
 
@@ -115,8 +119,7 @@ impl Device {
         let mut out = Vec::new();
         unsafe {
             let e: IEnumPortableDeviceObjectIDs =
-                self.content
-                    .EnumObjects(0, PCWSTR(parent.as_ptr()), None)?;
+                self.content.EnumObjects(0, PCWSTR(parent.as_ptr()), None)?;
             loop {
                 let mut ids = [PWSTR::null(); 32];
                 let mut fetched = 0u32;
@@ -160,7 +163,9 @@ impl Device {
                 out.push(Storage {
                     object_id: id,
                     name,
-                    total_bytes: values.GetUnsignedLargeIntegerValue(&WPD_STORAGE_CAPACITY).unwrap_or(0),
+                    total_bytes: values
+                        .GetUnsignedLargeIntegerValue(&WPD_STORAGE_CAPACITY)
+                        .unwrap_or(0),
                     free_bytes: values
                         .GetUnsignedLargeIntegerValue(&WPD_STORAGE_FREE_SPACE_IN_BYTES)
                         .unwrap_or(0),
@@ -180,9 +185,9 @@ use windows::Win32::Devices::PortableDevices::{
     WPD_OBJECT_FORMAT_PROPERTIES_ONLY, WPD_OBJECT_FORMAT_UNSPECIFIED,
     WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_PARENT_ID, WPD_OBJECT_SIZE, WPD_RESOURCE_DEFAULT,
 };
-use windows::Win32::System::Com::{IStream, STGC_DEFAULT, STGM_READ};
 use windows::Win32::System::Com::CoTaskMemAlloc;
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
+use windows::Win32::System::Com::{IStream, STGC_DEFAULT, STGM_READ};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::core::Interface;
 
@@ -221,7 +226,8 @@ impl Device {
     /// オブジェクトの名前・種類・大きさを、必要なプロパティだけ取って返す。
     pub fn object_info(&self, object_id: &str) -> Result<ObjectInfo> {
         use windows::Win32::Devices::PortableDevices::{
-            IPortableDeviceKeyCollection, PortableDeviceKeyCollection, WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT,
+            IPortableDeviceKeyCollection, PortableDeviceKeyCollection,
+            WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT,
         };
         let wid = crate::wstr::to_wide(object_id);
         unsafe {
@@ -234,18 +240,31 @@ impl Device {
             let v = self.props.GetValues(PCWSTR(wid.as_ptr()), &keys)?;
             let name = match v.GetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME) {
                 Ok(p) => take_pwstr(p),
-                Err(_) => v.GetStringValue(&WPD_OBJECT_NAME).map(take_pwstr).unwrap_or_default(),
+                Err(_) => v
+                    .GetStringValue(&WPD_OBJECT_NAME)
+                    .map(take_pwstr)
+                    .unwrap_or_default(),
             };
             let ct = v.GetGuidValue(&WPD_OBJECT_CONTENT_TYPE).unwrap_or_default();
             let is_dir = ct == WPD_CONTENT_TYPE_FOLDER || ct == WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT;
-            let size = v.GetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE).unwrap_or(0);
-            Ok(ObjectInfo { id: object_id.to_string(), name, is_dir, size })
+            let size = v
+                .GetUnsignedLargeIntegerValue(&WPD_OBJECT_SIZE)
+                .unwrap_or(0);
+            Ok(ObjectInfo {
+                id: object_id.to_string(),
+                name,
+                is_dir,
+                size,
+            })
         }
     }
 
     /// 親の直下の子を、名前・種類・大きさ付きで返す。
     pub fn list_children(&self, parent_id: &str) -> Result<Vec<ObjectInfo>> {
-        self.children(parent_id)?.iter().map(|id| self.object_info(id)).collect()
+        self.children(parent_id)?
+            .iter()
+            .map(|id| self.object_info(id))
+            .collect()
     }
 
     /// 親の直下から、名前が一致する子を探す（大文字小文字は区別しない）。
@@ -312,7 +331,9 @@ impl Device {
                 &mut chunk,
                 std::ptr::null_mut(),
             )?;
-            let stream = stream.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))?;
+            let stream = stream.ok_or_else(|| {
+                windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER)
+            })?;
             let mut buf = vec![0u8; (chunk as usize).max(256 * 1024)];
             let mut left = size;
             while left > 0 {
@@ -329,7 +350,11 @@ impl Device {
                 let mut off = 0;
                 while off < n {
                     let mut written = 0u32;
-                    let hr = stream.Write(buf[off..n].as_ptr() as *const _, (n - off) as u32, Some(&mut written));
+                    let hr = stream.Write(
+                        buf[off..n].as_ptr() as *const _,
+                        (n - off) as u32,
+                        Some(&mut written),
+                    );
                     if let Err(e) = hr.ok() {
                         let _ = stream.Revert();
                         return Err(e);
@@ -358,12 +383,18 @@ impl Device {
                 &mut chunk,
                 &mut stream,
             )?;
-            let stream = stream.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))?;
+            let stream = stream.ok_or_else(|| {
+                windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER)
+            })?;
             let mut buf = vec![0u8; (chunk as usize).max(64 * 1024)];
             let mut out = Vec::new();
             loop {
                 let mut read = 0u32;
-                let hr = stream.Read(buf.as_mut_ptr() as *mut _, buf.len() as u32, Some(&mut read));
+                let hr = stream.Read(
+                    buf.as_mut_ptr() as *mut _,
+                    buf.len() as u32,
+                    Some(&mut read),
+                );
                 hr.ok()?;
                 if read == 0 {
                     break;
@@ -377,15 +408,20 @@ impl Device {
     /// オブジェクトを消す。フォルダなら中身ごと消す。
     pub fn delete(&self, object_id: &str) -> Result<()> {
         unsafe {
-            let ids: IPortableDevicePropVariantCollection =
-                CoCreateInstance(&PortableDevicePropVariantCollection, None, CLSCTX_INPROC_SERVER)?;
+            let ids: IPortableDevicePropVariantCollection = CoCreateInstance(
+                &PortableDevicePropVariantCollection,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )?;
             // 文字列の PROPVARIANT を作る。Microsoft の手本どおり、文字列は CoTaskMemAlloc で確保し、
             // Add のあと PropVariantClear で解放する（Add は中身をコピーする）。
             let w = crate::wstr::to_wide(object_id);
             let bytes = w.len() * std::mem::size_of::<u16>();
             let buf = CoTaskMemAlloc(bytes) as *mut u16;
             if buf.is_null() {
-                return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_OUTOFMEMORY));
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_OUTOFMEMORY,
+                ));
             }
             std::ptr::copy_nonoverlapping(w.as_ptr(), buf, w.len());
             let mut pv = PROPVARIANT::default();

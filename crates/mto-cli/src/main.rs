@@ -12,9 +12,9 @@
 
 use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
-use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
+use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_core::{library, marker};
 use std::path::Path;
 use std::process::ExitCode;
@@ -33,7 +33,9 @@ fn main() -> ExitCode {
         },
         Some("dev-cleanup") => cleanup(&args[1..]),
         _ => {
-            eprintln!("使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <パス>]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>");
+            eprintln!(
+                "使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <パス>]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -57,19 +59,37 @@ fn mb(b: u64) -> String {
 #[cfg(windows)]
 fn devices() -> Res<()> {
     use mto_device::{msc, mtp};
-    for v in msc::list_volumes().into_iter().filter(|v| v.kind == msc::DriveKind::Removable) {
-        println!("{}  ドライブ  {}  {} 空き", v.root.trim_end_matches('\\'), v.file_system, gb(v.free_bytes));
+    for v in msc::list_volumes()
+        .into_iter()
+        .filter(|v| v.kind == msc::DriveKind::Removable)
+    {
+        println!(
+            "{}  ドライブ  {}  {} 空き",
+            v.root.trim_end_matches('\\'),
+            v.file_system,
+            gb(v.free_bytes)
+        );
     }
     for d in mtp::list_devices()? {
         if d.pnp_id.to_ascii_lowercase().contains("usbstor") {
             continue;
         }
-        let storages = mtp::Device::open(&d.pnp_id).and_then(|dev| dev.storages()).unwrap_or_default();
+        let storages = mtp::Device::open(&d.pnp_id)
+            .and_then(|dev| dev.storages())
+            .unwrap_or_default();
         if storages.is_empty() {
-            println!("mtp:{}  （保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」に）", d.friendly_name);
+            println!(
+                "mtp:{}  （保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」に）",
+                d.friendly_name
+            );
         }
         for s in storages {
-            println!("mtp:{}  {}  {} 空き", d.friendly_name, s.name, gb(s.free_bytes));
+            println!(
+                "mtp:{}  {}  {} 空き",
+                d.friendly_name,
+                s.name,
+                gb(s.free_bytes)
+            );
         }
     }
     Ok(())
@@ -84,15 +104,21 @@ fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
         let info = mtp::list_devices()?
             .into_iter()
             .filter(|d| !d.pnp_id.to_ascii_lowercase().contains("usbstor"))
-            .find(|d| d.friendly_name.to_lowercase().contains(&name.to_lowercase()))
+            .find(|d| {
+                d.friendly_name
+                    .to_lowercase()
+                    .contains(&name.to_lowercase())
+            })
             .ok_or_else(|| format!("MTP 機器「{name}」が見つかりません"))?;
         let dev = mtp::Device::open(&info.pnp_id)?;
-        let storage = dev
-            .storages()?
-            .into_iter()
-            .next()
-            .ok_or("保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」にしてください")?;
-        return Ok(Box::new(MtpStorage::new(dev, &storage, &info.friendly_name)));
+        let storage = dev.storages()?.into_iter().next().ok_or(
+            "保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」にしてください",
+        )?;
+        return Ok(Box::new(MtpStorage::new(
+            dev,
+            &storage,
+            &info.friendly_name,
+        )));
     }
     let letter = target.trim_end_matches(['\\', ':']).to_ascii_uppercase();
     let vol = msc::list_volumes()
@@ -100,43 +126,80 @@ fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
         .find(|v| v.root.trim_end_matches(['\\', ':']) == letter)
         .ok_or_else(|| format!("ドライブ {target} が見つかりません"))?;
     if vol.kind != msc::DriveKind::Removable {
-        return Err(format!("{} は取り外せるドライブではありません。内蔵ドライブには送りません", vol.root).into());
+        return Err(format!(
+            "{} は取り外せるドライブではありません。内蔵ドライブには送りません",
+            vol.root
+        )
+        .into());
     }
-    let label = if vol.label.is_empty() { vol.root.clone() } else { format!("{} ({})", vol.label, vol.root) };
+    let label = if vol.label.is_empty() {
+        vol.root.clone()
+    } else {
+        format!("{} ({})", vol.label, vol.root)
+    };
     Ok(Box::new(DriveStorage::new(&vol.root, label)))
 }
 
 fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 #[cfg(windows)]
 fn sync_cmd(args: &[String]) -> Res<()> {
-    let library_dir = args.first().ok_or("ライブラリのフォルダを指定してください")?;
-    let target = args.get(1).ok_or("送り先を指定してください（F: や mtp:Pixel 7a）")?;
+    let library_dir = args
+        .first()
+        .ok_or("ライブラリのフォルダを指定してください")?;
+    let target = args
+        .get(1)
+        .ok_or("送り先を指定してください（F: や mtp:Pixel 7a）")?;
     let music_dir = split_path(flag_value(args, "--music-dir").unwrap_or("Music"));
     let dry_run = args.iter().any(|a| a == "--dry-run");
     // 機器の種類（鳴らせる形式）。指定がなければ、MTP は Android スマホ、ドライブは DAP とみなす。
-    let device_kind = flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") { "android" } else { "dap" });
+    let device_kind = flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") {
+        "android"
+    } else {
+        "dap"
+    });
     let cap = match device_kind {
         "android" => Capability::android(),
         "dap" => Capability::dap(),
         "dap-dsd" => Capability::dap_dsd(),
         "mp3" => Capability::mp3_player(),
-        other => return Err(format!("--device は android / dap / dap-dsd / mp3 のどれかです（{other}）").into()),
+        other => {
+            return Err(format!(
+                "--device は android / dap / dap-dsd / mp3 のどれかです（{other}）"
+            )
+            .into());
+        }
     };
     let preset_name = flag_value(args, "--preset").unwrap_or("original");
-    let preset = Preset::parse(preset_name).ok_or("--preset は original / flac / mp3 / opus のどれかです")?;
+    let preset = Preset::parse(preset_name)
+        .ok_or("--preset は original / flac / mp3 / opus のどれかです")?;
 
     let t = Instant::now();
     let lib = library::scan(Path::new(library_dir));
-    println!("ライブラリ: {} 曲（{}）  読み込み {:.1} 秒", lib.tracks.len(), library_dir, t.elapsed().as_secs_f64());
+    println!(
+        "ライブラリ: {} 曲（{}）  読み込み {:.1} 秒",
+        lib.tracks.len(),
+        library_dir,
+        t.elapsed().as_secs_f64()
+    );
     for (p, e) in &lib.errors {
         println!("  読めなかった: {} — {e}", p.display());
     }
 
     let storage = open_target(target)?;
-    println!("送り先: {}  空き {}", storage.label(), storage.free_bytes().map(gb).unwrap_or_else(|| "不明".into()));
+    println!(
+        "送り先: {}  空き {}",
+        storage.label(),
+        storage
+            .free_bytes()
+            .map(gb)
+            .unwrap_or_else(|| "不明".into())
+    );
     // --dry-run のときは機器に何も書かない（目印も作らない）。
     if dry_run {
         match marker::read_marker(storage.as_ref())? {
@@ -145,16 +208,32 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         }
     } else {
         let (m, created) = marker::ensure_marker(storage.as_ref())?;
-        println!("機器の ID: {}{}", m.id, if created { "（新しく登録）" } else { "" });
+        println!(
+            "機器の ID: {}{}",
+            m.id,
+            if created { "（新しく登録）" } else { "" }
+        );
     }
-    println!("音楽フォルダ: {}", if music_dir.is_empty() { "（いちばん上）".into() } else { music_dir.join("/") });
+    println!(
+        "音楽フォルダ: {}",
+        if music_dir.is_empty() {
+            "（いちばん上）".into()
+        } else {
+            music_dir.join("/")
+        }
+    );
 
     let mut manifest = Manifest::load(storage.as_ref())?;
     let t = Instant::now();
     println!("機器の種類: {device_kind}  プリセット: {preset_name}");
-    let plan = sync::plan(&lib, storage.as_ref(), &manifest, &music_dir, &LayoutOptions::default(), |t| {
-        format::decide(t, preset, &cap)
-    })?;
+    let plan = sync::plan(
+        &lib,
+        storage.as_ref(),
+        &manifest,
+        &music_dir,
+        &LayoutOptions::default(),
+        |t| format::decide(t, preset, &cap),
+    )?;
     println!(
         "計画: 送る {} / 送り直す {} / 記録だけ足す {} / 入っている {} / 手で入れたファイルがあるので飛ばす {}  （{:.1} 秒）",
         plan.count(&Action::Copy),
@@ -169,16 +248,33 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     }
     let replacing: usize = plan.items.iter().map(|i| i.replaces.len()).sum();
     if replacing > 0 {
-        println!("形式や並べ方が変わったので、MTO が前に入れた {replacing} 個のファイルを新しいものに置き換えます");
+        println!(
+            "形式や並べ方が変わったので、MTO が前に入れた {replacing} 個のファイルを新しいものに置き換えます"
+        );
     }
     if !plan.orphans.is_empty() {
-        println!("ライブラリに無くなった曲（消していません）: {} 曲", plan.orphans.len());
+        println!(
+            "ライブラリに無くなった曲（消していません）: {} 曲",
+            plan.orphans.len()
+        );
     }
     let bytes = plan.bytes_to_send(&lib);
-    println!("送る量: {}（見積もり）  うち変換する曲: {}", mb(bytes), plan.to_encode());
-    for i in plan.items.iter().filter(|i| matches!(i.action, Action::Copy | Action::Update)) {
+    println!(
+        "送る量: {}（見積もり）  うち変換する曲: {}",
+        mb(bytes),
+        plan.to_encode()
+    );
+    for i in plan
+        .items
+        .iter()
+        .filter(|i| matches!(i.action, Action::Copy | Action::Update))
+    {
         if let format::Decision::Encode(e) = &i.decision {
-            println!("  変換: {} → {}", lib.tracks[i.track].rel_path.display(), e.tag());
+            println!(
+                "  変換: {} → {}",
+                lib.tracks[i.track].rel_path.display(),
+                e.tag()
+            );
         }
     }
     // 変換する曲があるときだけ FFmpeg を探す。
@@ -194,7 +290,9 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         };
         println!("FFmpeg: {}  {}", ff.path.display(), ff.version);
         if ff.is_gpl {
-            println!("  注意: この FFmpeg は GPL 版です。MTO と一緒に配るときは LGPL 版を使ってください。");
+            println!(
+                "  注意: この FFmpeg は GPL 版です。MTO と一緒に配るときは LGPL 版を使ってください。"
+            );
         }
         Some(TranscodeCache::new(TranscodeCache::default_dir(), ff)?)
     } else {
@@ -202,7 +300,9 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     };
     if let Some(free) = storage.free_bytes() {
         if bytes > free {
-            return Err(format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into());
+            return Err(
+                format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into(),
+            );
         }
     }
     if dry_run {
@@ -211,14 +311,32 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     }
 
     let t = Instant::now();
-    let out = sync::execute(&lib, storage.as_ref(), &mut manifest, &plan, cache.as_ref(), |p| match p {
-        Progress::Start { index, total, dest, bytes } => {
-            println!("[{}/{}] {}  {}", index + 1, total, dest.join("/"), mb(bytes));
-        }
-        Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
-        Progress::Failed { error, .. } => println!("    失敗: {error}"),
-        Progress::Done { .. } => {}
-    })?;
+    let out = sync::execute(
+        &lib,
+        storage.as_ref(),
+        &mut manifest,
+        &plan,
+        cache.as_ref(),
+        |p| match p {
+            Progress::Start {
+                index,
+                total,
+                dest,
+                bytes,
+            } => {
+                println!(
+                    "[{}/{}] {}  {}",
+                    index + 1,
+                    total,
+                    dest.join("/"),
+                    mb(bytes)
+                );
+            }
+            Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
+            Progress::Failed { error, .. } => println!("    失敗: {error}"),
+            Progress::Done { .. } => {}
+        },
+    )?;
     let secs = t.elapsed().as_secs_f64();
     println!(
         "完了: 送った {} 曲（うち今回変換 {} 曲、置き換えて消した古いファイル {}、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
@@ -276,10 +394,28 @@ fn make_library(dir: &str) -> Res<()> {
 
     let root = Path::new(dir);
     let songs: &[(&str, Option<(&str, &str, &str, u32, u32)>)] = &[
-        ("Artist A/Album One/a1.wav", Some(("テスト アーティスト", "最初のアルバム", "はじまり", 1, 1))),
-        ("Artist A/Album One/a2.wav", Some(("テスト アーティスト", "最初のアルバム", "What? Why: \"Yes\"", 2, 1))),
-        ("Box/disc1.wav", Some(("Box Artist", "Two Disc Set", "Disc One Song", 1, 1))),
-        ("Box/disc2.wav", Some(("Box Artist", "Two Disc Set", "Disc Two Song", 1, 2))),
+        (
+            "Artist A/Album One/a1.wav",
+            Some(("テスト アーティスト", "最初のアルバム", "はじまり", 1, 1)),
+        ),
+        (
+            "Artist A/Album One/a2.wav",
+            Some((
+                "テスト アーティスト",
+                "最初のアルバム",
+                "What? Why: \"Yes\"",
+                2,
+                1,
+            )),
+        ),
+        (
+            "Box/disc1.wav",
+            Some(("Box Artist", "Two Disc Set", "Disc One Song", 1, 1)),
+        ),
+        (
+            "Box/disc2.wav",
+            Some(("Box Artist", "Two Disc Set", "Disc Two Song", 1, 2)),
+        ),
         ("loose/no tags here.wav", None),
     ];
     for (rel, tags) in songs {

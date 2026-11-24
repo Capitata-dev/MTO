@@ -24,7 +24,11 @@ pub struct Ffmpeg {
 impl Ffmpeg {
     /// FFmpeg を探す。順番: 指定されたパス → 環境変数 `MTO_FFMPEG` → 実行ファイルの隣の `ffmpeg\ffmpeg.exe` → PATH。
     pub fn find(explicit: Option<&Path>) -> io::Result<Self> {
-        let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let exe = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(p) = explicit {
             candidates.push(p.to_path_buf());
@@ -32,7 +36,10 @@ impl Ffmpeg {
         if let Some(p) = std::env::var_os("MTO_FFMPEG") {
             candidates.push(PathBuf::from(p));
         }
-        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
             candidates.push(dir.join("ffmpeg").join(exe));
             candidates.push(dir.join(exe));
         }
@@ -44,11 +51,17 @@ impl Ffmpeg {
                 return Self::probe(&c);
             }
         }
-        Err(io::Error::new(io::ErrorKind::NotFound, "FFmpeg が見つかりません。--ffmpeg で場所を指定するか、MTO_FFMPEG に設定してください"))
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "FFmpeg が見つかりません。--ffmpeg で場所を指定するか、MTO_FFMPEG に設定してください",
+        ))
     }
 
     fn probe(path: &Path) -> io::Result<Self> {
-        let out = Command::new(path).args(["-hide_banner", "-version"]).stdin(Stdio::null()).output()?;
+        let out = Command::new(path)
+            .args(["-hide_banner", "-version"])
+            .stdin(Stdio::null())
+            .output()?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(Self {
             path: path.to_path_buf(),
@@ -69,7 +82,17 @@ impl Ffmpeg {
         // カバー画像は、入れられる形式だけ写す（Opus の ogg には FFmpeg からは入れられない）。
         let keep_cover = matches!(e.codec, Codec::Flac | Codec::Mp3 | Codec::Aac);
         if keep_cover {
-            a.extend(["-map", "0:v?", "-c:v", "copy", "-disposition:v", "attached_pic"].map(String::from));
+            a.extend(
+                [
+                    "-map",
+                    "0:v?",
+                    "-c:v",
+                    "copy",
+                    "-disposition:v",
+                    "attached_pic",
+                ]
+                .map(String::from),
+            );
         } else {
             a.push("-vn".into());
         }
@@ -93,7 +116,9 @@ impl Ffmpeg {
             _ => {
                 a.extend(["-c:a", "flac", "-compression_level", "5"].map(String::from));
                 match e.bit_depth {
-                    Some(24) => a.extend(["-sample_fmt", "s32", "-bits_per_raw_sample", "24"].map(String::from)),
+                    Some(24) => a.extend(
+                        ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"].map(String::from),
+                    ),
                     Some(_) => a.extend(["-sample_fmt", "s16"].map(String::from)),
                     None => {}
                 }
@@ -126,7 +151,10 @@ impl Ffmpeg {
             Ok(())
         } else {
             let msg = String::from_utf8_lossy(&out.stderr);
-            Err(io::Error::other(format!("FFmpeg が失敗しました: {}", msg.trim())))
+            Err(io::Error::other(format!(
+                "FFmpeg が失敗しました: {}",
+                msg.trim()
+            )))
         }
     }
 }
@@ -168,8 +196,18 @@ impl TranscodeCache {
 
     /// キャッシュのファイル名。
     pub fn key(track: &Track, e: &Encode) -> String {
-        let mtime = track.modified.and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-        let src = format!("{}|{}|{}|{}", track.path.to_string_lossy(), track.size, mtime, e.tag());
+        let mtime = track
+            .modified
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let src = format!(
+            "{}|{}|{}|{}",
+            track.path.to_string_lossy(),
+            track.size,
+            mtime,
+            e.tag()
+        );
         format!("{:016x}.{}", fnv1a(src.as_bytes()), e.extension())
     }
 
@@ -205,7 +243,12 @@ mod tests {
 
     #[test]
     fn flac_24bit_args() {
-        let e = Encode { codec: Codec::Flac, sample_rate: Some(176_400), bit_depth: Some(24), bitrate_kbps: None };
+        let e = Encode {
+            codec: Codec::Flac,
+            sample_rate: Some(176_400),
+            bit_depth: Some(24),
+            bitrate_kbps: None,
+        };
         let a = Ffmpeg::args(Path::new("in.dsf"), Path::new("out.part"), &e).join(" ");
         assert!(a.contains("-c:a flac"), "{a}");
         assert!(a.contains("-sample_fmt s32 -bits_per_raw_sample 24"), "{a}");
@@ -216,9 +259,17 @@ mod tests {
 
     #[test]
     fn opus_drops_cover() {
-        let e = Encode { codec: Codec::Opus, sample_rate: None, bit_depth: None, bitrate_kbps: Some(160) };
+        let e = Encode {
+            codec: Codec::Opus,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate_kbps: Some(160),
+        };
         let a = Ffmpeg::args(Path::new("in.flac"), Path::new("o"), &e).join(" ");
-        assert!(a.contains("-vn") && a.contains("-c:a libopus -b:a 160k"), "{a}");
+        assert!(
+            a.contains("-vn") && a.contains("-c:a libopus -b:a 160k"),
+            "{a}"
+        );
     }
 
     #[test]
@@ -236,10 +287,21 @@ mod tests {
             channels: None,
             tag_error: None,
         };
-        let a = Encode { codec: Codec::Flac, sample_rate: Some(96_000), bit_depth: Some(24), bitrate_kbps: None };
-        let b = Encode { sample_rate: Some(48_000), ..a.clone() };
+        let a = Encode {
+            codec: Codec::Flac,
+            sample_rate: Some(96_000),
+            bit_depth: Some(24),
+            bitrate_kbps: None,
+        };
+        let b = Encode {
+            sample_rate: Some(48_000),
+            ..a.clone()
+        };
         assert_ne!(TranscodeCache::key(&t, &a), TranscodeCache::key(&t, &b));
-        assert_eq!(TranscodeCache::key(&t, &a), TranscodeCache::key(&t, &a.clone()));
+        assert_eq!(
+            TranscodeCache::key(&t, &a),
+            TranscodeCache::key(&t, &a.clone())
+        );
         assert!(TranscodeCache::key(&t, &a).ends_with(".flac"));
     }
 }

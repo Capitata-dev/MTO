@@ -56,7 +56,10 @@ pub trait DeviceStorage {
 
 /// `"Music/A/B"` のような文字列を名前の並びにする。
 pub fn split_path(p: &str) -> Vec<String> {
-    p.split(['/', '\\']).filter(|s| !s.is_empty()).map(str::to_string).collect()
+    p.split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// テスト用の、メモリの中だけにある保存領域。
@@ -73,7 +76,10 @@ pub mod memory {
     }
 
     fn key(p: &[String]) -> String {
-        p.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>().join("/")
+        p.iter()
+            .map(|s| s.to_lowercase())
+            .collect::<Vec<_>>()
+            .join("/")
     }
 
     impl MemoryStorage {
@@ -83,7 +89,11 @@ pub mod memory {
 
         /// 中身のあるファイルのパスを全部返す（確認用）。
         pub fn file_paths(&self) -> Vec<String> {
-            self.files.borrow().values().map(|(p, _)| p.join("/")).collect()
+            self.files
+                .borrow()
+                .values()
+                .map(|(p, _)| p.join("/"))
+                .collect()
         }
     }
 
@@ -106,12 +116,20 @@ pub mod memory {
             let mut out = Vec::new();
             for (k, p) in self.dirs.borrow().iter() {
                 if p.len() == depth + 1 && under(k) {
-                    out.push(Entry { name: p[depth].clone(), is_dir: true, size: 0 });
+                    out.push(Entry {
+                        name: p[depth].clone(),
+                        is_dir: true,
+                        size: 0,
+                    });
                 }
             }
             for (k, (p, data)) in self.files.borrow().iter() {
                 if p.len() == depth + 1 && under(k) {
-                    out.push(Entry { name: p[depth].clone(), is_dir: false, size: data.len() as u64 });
+                    out.push(Entry {
+                        name: p[depth].clone(),
+                        is_dir: false,
+                        size: data.len() as u64,
+                    });
                 }
             }
             Ok(out)
@@ -121,9 +139,15 @@ pub mod memory {
             for i in 1..=dir.len() {
                 let k = key(&dir[..i]);
                 if self.files.borrow().contains_key(&k) {
-                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "同じ名前のファイルがあります"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "同じ名前のファイルがあります",
+                    ));
                 }
-                self.dirs.borrow_mut().entry(k).or_insert_with(|| dir[..i].to_vec());
+                self.dirs
+                    .borrow_mut()
+                    .entry(k)
+                    .or_insert_with(|| dir[..i].to_vec());
             }
             Ok(())
         }
@@ -136,14 +160,23 @@ pub mod memory {
             let mut data = Vec::with_capacity(size as usize);
             src.read_to_end(&mut data)?;
             if data.len() as u64 != size {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "大きさが合いません"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "大きさが合いません",
+                ));
             }
-            self.files.borrow_mut().insert(key(path), (path.to_vec(), data));
+            self.files
+                .borrow_mut()
+                .insert(key(path), (path.to_vec(), data));
             Ok(())
         }
 
         fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>> {
-            self.files.borrow().get(&key(path)).map(|(_, d)| d.clone()).ok_or_else(|| io::ErrorKind::NotFound.into())
+            self.files
+                .borrow()
+                .get(&key(path))
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| io::ErrorKind::NotFound.into())
         }
 
         fn remove(&self, path: &[String]) -> io::Result<()> {
@@ -155,8 +188,12 @@ pub mod memory {
                 return Err(io::ErrorKind::NotFound.into());
             }
             let prefix = format!("{k}/");
-            self.dirs.borrow_mut().retain(|d, _| !d.starts_with(&prefix));
-            self.files.borrow_mut().retain(|f, _| !f.starts_with(&prefix));
+            self.dirs
+                .borrow_mut()
+                .retain(|d, _| !d.starts_with(&prefix));
+            self.files
+                .borrow_mut()
+                .retain(|f, _| !f.starts_with(&prefix));
             Ok(())
         }
     }
@@ -171,13 +208,26 @@ mod tests {
     fn memory_storage_basics() {
         let s = MemoryStorage::new();
         let p = split_path("Music/A/01 x.flac");
-        assert!(s.write_bytes(&p, b"abc").is_err(), "フォルダがないと書けない");
+        assert!(
+            s.write_bytes(&p, b"abc").is_err(),
+            "フォルダがないと書けない"
+        );
         s.create_dir_all(&p[..2]).unwrap();
         s.write_bytes(&p, b"abc").unwrap();
         assert!(s.exists(&p).unwrap());
-        assert!(s.exists(&split_path("music/a/01 X.FLAC")).unwrap(), "大文字小文字は区別しない");
+        assert!(
+            s.exists(&split_path("music/a/01 X.FLAC")).unwrap(),
+            "大文字小文字は区別しない"
+        );
         assert_eq!(s.read_file(&p).unwrap(), b"abc");
-        assert_eq!(s.list(&split_path("Music")).unwrap(), vec![Entry { name: "A".into(), is_dir: true, size: 0 }]);
+        assert_eq!(
+            s.list(&split_path("Music")).unwrap(),
+            vec![Entry {
+                name: "A".into(),
+                is_dir: true,
+                size: 0
+            }]
+        );
         s.remove(&split_path("Music")).unwrap();
         assert!(!s.exists(&p).unwrap());
         assert!(s.file_paths().is_empty());

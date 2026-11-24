@@ -47,7 +47,10 @@ pub fn device_path(
 
     let title = non_empty(&tags.title).unwrap_or(source_stem);
     let disc = tags.disc.filter(|&d| d > 0).unwrap_or(1);
-    let prefix = match (tags.track.filter(|&t| t > 0), multi_disc && !opts.split_discs) {
+    let prefix = match (
+        tags.track.filter(|&t| t > 0),
+        multi_disc && !opts.split_discs,
+    ) {
         (Some(t), true) => format!("{disc}-{t:02} "),
         (Some(t), false) => format!("{t:02} "),
         (None, _) => String::new(),
@@ -55,7 +58,10 @@ pub fn device_path(
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     let file_name = sanitize_file_name(&format!("{prefix}{title}"), &ext);
 
-    let mut parts = vec![sanitize_component(&artist_dir), sanitize_component(&album_dir)];
+    let mut parts = vec![
+        sanitize_component(&artist_dir),
+        sanitize_component(&album_dir),
+    ];
     if multi_disc && opts.split_discs {
         parts.push(format!("Disc {disc}"));
     }
@@ -71,7 +77,9 @@ fn artist_folder(tags: &LayoutTags) -> String {
     if tags.compilation {
         return VARIOUS_ARTISTS.to_string();
     }
-    non_empty(&tags.artist).unwrap_or(UNKNOWN_ARTIST).to_string()
+    non_empty(&tags.artist)
+        .unwrap_or(UNKNOWN_ARTIST)
+        .to_string()
 }
 
 fn non_empty(s: &Option<String>) -> Option<&str> {
@@ -121,7 +129,11 @@ fn sanitize_file_name(stem: &str, ext: &str) -> String {
     if base.chars().count() > budget {
         base = trim_name(&base.chars().take(budget).collect::<String>());
     }
-    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+    if ext.is_empty() {
+        base
+    } else {
+        format!("{base}.{ext}")
+    }
 }
 
 /// Windows の予約名（CON、NUL、COM1 など）。拡張子付きでも使えない。
@@ -163,34 +175,75 @@ mod tests {
 
     #[test]
     fn standard_layout() {
-        let t = tags(Some("宇多田ヒカル"), Some("宇多田ヒカル"), Some("BADモード"), Some("君に夢中"), Some(3), Some(1));
-        assert_eq!(path(&t, "x", "flac", false), "宇多田ヒカル/BADモード/03 君に夢中.flac");
+        let t = tags(
+            Some("宇多田ヒカル"),
+            Some("宇多田ヒカル"),
+            Some("BADモード"),
+            Some("君に夢中"),
+            Some(3),
+            Some(1),
+        );
+        assert_eq!(
+            path(&t, "x", "flac", false),
+            "宇多田ヒカル/BADモード/03 君に夢中.flac"
+        );
     }
 
     #[test]
     fn album_artist_wins_over_featured_artist() {
-        let t = tags(Some("A"), Some("A feat. B"), Some("Album"), Some("Song"), Some(1), None);
+        let t = tags(
+            Some("A"),
+            Some("A feat. B"),
+            Some("Album"),
+            Some("Song"),
+            Some(1),
+            None,
+        );
         assert_eq!(path(&t, "x", "mp3", false), "A/Album/01 Song.mp3");
     }
 
     #[test]
     fn falls_back_to_artist() {
-        let t = tags(None, Some("Artist"), Some("Album"), Some("Song"), Some(10), None);
+        let t = tags(
+            None,
+            Some("Artist"),
+            Some("Album"),
+            Some("Song"),
+            Some(10),
+            None,
+        );
         assert_eq!(path(&t, "x", "flac", false), "Artist/Album/10 Song.flac");
     }
 
     #[test]
     fn compilation_goes_to_various_artists() {
-        let mut t = tags(None, Some("Someone"), Some("Hits"), Some("Song"), Some(2), None);
+        let mut t = tags(
+            None,
+            Some("Someone"),
+            Some("Hits"),
+            Some("Song"),
+            Some(2),
+            None,
+        );
         t.compilation = true;
-        assert_eq!(path(&t, "x", "flac", false), "Various Artists/Hits/02 Song.flac");
+        assert_eq!(
+            path(&t, "x", "flac", false),
+            "Various Artists/Hits/02 Song.flac"
+        );
     }
 
     #[test]
     fn multi_disc_uses_prefix_not_folder() {
         let t = tags(Some("A"), None, Some("Box"), Some("Song"), Some(5), Some(2));
         assert_eq!(path(&t, "x", "flac", true), "A/Box/2-05 Song.flac");
-        let t1 = tags(Some("A"), None, Some("Box"), Some("First"), Some(1), Some(1));
+        let t1 = tags(
+            Some("A"),
+            None,
+            Some("Box"),
+            Some("First"),
+            Some(1),
+            Some(1),
+        );
         assert_eq!(path(&t1, "x", "flac", true), "A/Box/1-01 First.flac");
     }
 
@@ -204,19 +257,35 @@ mod tests {
     #[test]
     fn missing_tags_go_to_unknown() {
         let t = LayoutTags::default();
-        assert_eq!(path(&t, "track07", "mp3", false), "Unknown Artist/Unknown Album/track07.mp3");
+        assert_eq!(
+            path(&t, "track07", "mp3", false),
+            "Unknown Artist/Unknown Album/track07.mp3"
+        );
     }
 
     #[test]
     fn blank_tags_count_as_missing() {
         let t = tags(Some("  "), Some(""), Some(" "), None, None, None);
-        assert_eq!(path(&t, "a", "ogg", false), "Unknown Artist/Unknown Album/a.ogg");
+        assert_eq!(
+            path(&t, "a", "ogg", false),
+            "Unknown Artist/Unknown Album/a.ogg"
+        );
     }
 
     #[test]
     fn invalid_characters_become_fullwidth() {
-        let t = tags(Some("AC/DC"), None, Some("What? Why: \"Yes\""), Some("a*b<c>d|e\\f"), Some(1), None);
-        assert_eq!(path(&t, "x", "flac", false), "AC／DC/What？ Why： ＂Yes＂/01 a＊b＜c＞d｜e＼f.flac");
+        let t = tags(
+            Some("AC/DC"),
+            None,
+            Some("What? Why: \"Yes\""),
+            Some("a*b<c>d|e\\f"),
+            Some(1),
+            None,
+        );
+        assert_eq!(
+            path(&t, "x", "flac", false),
+            "AC／DC/What？ Why： ＂Yes＂/01 a＊b＜c＞d｜e＼f.flac"
+        );
     }
 
     #[test]

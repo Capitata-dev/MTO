@@ -24,7 +24,11 @@ pub struct DeviceMarker {
 
 impl DeviceMarker {
     pub fn new() -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), app: "Music Take-Out".into(), version: 1 }
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            app: "Music Take-Out".into(),
+            version: 1,
+        }
     }
 }
 
