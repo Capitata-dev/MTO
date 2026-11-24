@@ -5,7 +5,9 @@
 //! - 記録は機器の `.mto/manifest.json` に置く。機器と一緒に持ち運べるので、別の PC からでも分かる。
 //! - ライブラリから消えた曲も、今は機器から消さない（一覧に出すだけ）。
 
+use crate::format::{self, Decision};
 use crate::layout::LayoutOptions;
+use crate::transcode::TranscodeCache;
 use crate::library::{self, Library, Track};
 use crate::marker::MARKER_DIR;
 use crate::storage::DeviceStorage;
@@ -28,6 +30,13 @@ pub struct ManifestEntry {
     pub source_mtime: u64,
     /// 機器に置いたファイルの大きさ。
     pub size: u64,
+    /// 送り方の印（`copy` や `flac-24bit-176400hz`）。変われば送り直す。
+    #[serde(default = "copy_variant")]
+    pub variant: String,
+}
+
+fn copy_variant() -> String {
+    "copy".into()
 }
 
 /// `.mto/manifest.json` の中身。
@@ -91,6 +100,8 @@ pub struct PlannedTrack {
     /// 保存領域のいちばん上からのパス。
     pub dest: Vec<String>,
     pub action: Action,
+    /// そのまま送るか、何に変換するか。
+    pub decision: Decision,
 }
 
 #[derive(Debug, Default)]
@@ -110,8 +121,16 @@ impl Plan {
         self.items
             .iter()
             .filter(|i| matches!(i.action, Action::Copy | Action::Update))
-            .map(|i| lib.tracks[i.track].size)
+            .map(|i| format::estimate_size(&lib.tracks[i.track], &i.decision))
             .sum()
+    }
+
+    /// 変換して送る曲の数。
+    pub fn to_encode(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| matches!(i.action, Action::Copy | Action::Update) && matches!(i.decision, Decision::Encode(_)))
+            .count()
     }
 }
 
@@ -126,18 +145,22 @@ fn source_rel(t: &Track) -> String {
 /// 同期の計画を立てる。機器には何も書かない。
 ///
 /// `music_dir`: 機器の中の音楽フォルダ（保存領域のいちばん上からのパス）。空ならいちばん上。
+/// `decide`: 曲ごとの送り方（`format::decide` に機器のプリセットと能力を渡したもの）。
 pub fn plan(
     lib: &Library,
     storage: &dyn DeviceStorage,
     manifest: &Manifest,
     music_dir: &[String],
     opts: &LayoutOptions,
+    decide: impl Fn(&Track) -> Decision,
 ) -> io::Result<Plan> {
-    let rel_paths = library::device_paths(&lib.tracks, opts);
+    let decisions: Vec<Decision> = lib.tracks.iter().map(&decide).collect();
+    let exts: Vec<&str> = lib.tracks.iter().zip(&decisions).map(|(t, d)| d.extension(t)).collect();
+    let rel_paths = library::device_paths_with(&lib.tracks, opts, &exts);
     let mut used = HashSet::new();
     let mut plan = Plan::default();
 
-    for (i, (track, rel)) in lib.tracks.iter().zip(rel_paths).enumerate() {
+    for (i, ((track, rel), decision)) in lib.tracks.iter().zip(rel_paths).zip(decisions.iter().cloned()).enumerate() {
         let mut dest: Vec<String> = music_dir.iter().cloned().chain(rel).collect();
         // ライブラリの中で置き場所がぶつかったら「 (2)」を付けて分ける。
         if !used.insert(key(&dest)) {
@@ -156,17 +179,18 @@ pub fn plan(
         }
 
         let action = match manifest.get(&dest) {
-            Some(e) if e.source_size == track.size && e.source_mtime == mtime_secs(track) => {
+            Some(e) if e.source_size == track.size && e.source_mtime == mtime_secs(track) && e.variant == decision.tag() => {
                 if storage.exists(&dest)? { Action::Skip } else { Action::Copy }
             }
             Some(_) => Action::Update,
             None => match file_size(storage, &dest)? {
                 None => Action::Copy,
-                Some(s) if s == track.size => Action::Adopt,
+                // 記録だけ抜けた曲を引き取るのは、そのまま送る曲で大きさが同じときだけ。
+                Some(s) if s == track.size && decision == Decision::Copy => Action::Adopt,
                 Some(_) => Action::Conflict,
             },
         };
-        plan.items.push(PlannedTrack { track: i, dest, action });
+        plan.items.push(PlannedTrack { track: i, dest, action, decision });
     }
 
     let planned: HashSet<String> = plan.items.iter().map(|p| key(&p.dest)).collect();
@@ -187,6 +211,8 @@ fn file_size(storage: &dyn DeviceStorage, p: &[String]) -> io::Result<Option<u64
 #[derive(Debug, Clone)]
 pub enum Progress<'a> {
     Start { index: usize, total: usize, dest: &'a [String], bytes: u64 },
+    /// 変換を始める（キャッシュになかったとき）。
+    Encoding { index: usize, total: usize, tag: String },
     Done { index: usize, total: usize },
     Failed { index: usize, total: usize, error: String },
 }
@@ -197,17 +223,21 @@ pub struct Outcome {
     pub adopted: usize,
     pub failed: Vec<(Vec<String>, String)>,
     pub bytes: u64,
+    /// 今回変換した曲の数（キャッシュから使ったものは数えない）。
+    pub encoded: usize,
 }
 
 /// 何曲ごとに記録を書き出すか。途中で抜かれても、書き出した分までは覚えている。
 const SAVE_EVERY: usize = 10;
 
 /// 計画どおりに送る。1曲失敗しても残りは続ける。
+/// 変換する曲があるときは `cache` が要る（なければその曲は失敗として数える）。
 pub fn execute(
     lib: &Library,
     storage: &dyn DeviceStorage,
     manifest: &mut Manifest,
     plan: &Plan,
+    cache: Option<&TranscodeCache>,
     mut on_progress: impl FnMut(Progress<'_>),
 ) -> io::Result<Outcome> {
     let mut out = Outcome::default();
@@ -218,13 +248,34 @@ pub fn execute(
     for (index, item) in work.into_iter().enumerate() {
         let track = &lib.tracks[item.track];
         on_progress(Progress::Start { index, total, dest: &item.dest, bytes: track.size });
-        let result = if item.action == Action::Adopt {
-            Ok(())
+        let result: io::Result<u64> = if item.action == Action::Adopt {
+            Ok(track.size)
         } else {
-            send(storage, track, &item.dest)
+            match &item.decision {
+                Decision::Copy => send(storage, &track.path, track.size, &item.dest).map(|()| track.size),
+                Decision::Encode(e) => match cache {
+                    None => Err(io::Error::new(io::ErrorKind::NotFound, "変換が必要ですが FFmpeg がありません")),
+                    Some(c) => {
+                        if !c.is_cached(track, e) {
+                            on_progress(Progress::Encoding { index, total, tag: e.tag() });
+                        }
+                        match c.get_or_encode(track, e) {
+                            Ok((path, fresh)) => {
+                                if fresh {
+                                    out.encoded += 1;
+                                }
+                                std::fs::metadata(&path)
+                                    .map(|m| m.len())
+                                    .and_then(|size| send(storage, &path, size, &item.dest).map(|()| size))
+                            }
+                            Err(err) => Err(err),
+                        }
+                    }
+                },
+            }
         };
         match result {
-            Ok(()) => {
+            Ok(sent) => {
                 manifest.files.insert(
                     key(&item.dest),
                     ManifestEntry {
@@ -232,14 +283,15 @@ pub fn execute(
                         source: source_rel(track),
                         source_size: track.size,
                         source_mtime: mtime_secs(track),
-                        size: track.size,
+                        size: sent,
+                        variant: item.decision.tag(),
                     },
                 );
                 if item.action == Action::Adopt {
                     out.adopted += 1;
                 } else {
                     out.copied += 1;
-                    out.bytes += track.size;
+                    out.bytes += sent;
                 }
                 since_save += 1;
                 if since_save >= SAVE_EVERY {
@@ -258,11 +310,11 @@ pub fn execute(
     Ok(out)
 }
 
-fn send(storage: &dyn DeviceStorage, track: &Track, dest: &[String]) -> io::Result<()> {
+fn send(storage: &dyn DeviceStorage, src: &std::path::Path, size: u64, dest: &[String]) -> io::Result<()> {
     let (_, dir) = dest.split_last().ok_or(io::ErrorKind::InvalidInput)?;
     storage.create_dir_all(dir)?;
-    let mut f = std::fs::File::open(&track.path)?;
-    storage.write_file(dest, &mut f, track.size)
+    let mut f = std::fs::File::open(src)?;
+    storage.write_file(dest, &mut f, size)
 }
 
 #[cfg(test)]
@@ -314,16 +366,16 @@ mod tests {
         let music = split_path("Music");
         let mut m = Manifest::load(&s).unwrap();
 
-        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default()).unwrap();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p.count(&Action::Copy), 2);
         assert_eq!(p.bytes_to_send(&lib), 6);
-        let out = execute(&lib, &s, &mut m, &p, |_| {}).unwrap();
+        let out = execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
         assert_eq!(out.copied, 2);
         assert_eq!(s.read_file(&split_path("Music/A/X/01 a.mp3")).unwrap(), b"aaaa");
 
         // 記録を読み直しても、2回目は送らない。
         let m2 = Manifest::load(&s).unwrap();
-        let p2 = plan(&lib, &s, &m2, &music, &LayoutOptions::default()).unwrap();
+        let p2 = plan(&lib, &s, &m2, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p2.count(&Action::Skip), 2);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -336,9 +388,9 @@ mod tests {
         s.create_dir_all(&dest[..3]).unwrap();
         s.write_bytes(&dest, b"user").unwrap();
         let mut m = Manifest::default();
-        let p = plan(&lib, &s, &m, &split_path("Music"), &LayoutOptions::default()).unwrap();
+        let p = plan(&lib, &s, &m, &split_path("Music"), &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p.items[0].action, Action::Conflict);
-        execute(&lib, &s, &mut m, &p, |_| {}).unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
         assert_eq!(s.read_file(&dest).unwrap(), b"user", "手で入れたファイルはそのまま");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -351,9 +403,9 @@ mod tests {
         s.create_dir_all(&dest[..3]).unwrap();
         s.write_bytes(&dest, b"abcd").unwrap();
         let mut m = Manifest::default();
-        let p = plan(&lib, &s, &m, &split_path("Music"), &LayoutOptions::default()).unwrap();
+        let p = plan(&lib, &s, &m, &split_path("Music"), &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p.items[0].action, Action::Adopt);
-        let out = execute(&lib, &s, &mut m, &p, |_| {}).unwrap();
+        let out = execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
         assert_eq!((out.copied, out.adopted), (0, 1));
         assert!(m.get(&dest).is_some());
         let _ = std::fs::remove_dir_all(root);
@@ -365,8 +417,8 @@ mod tests {
         let s = MemoryStorage::new();
         let music = split_path("Music");
         let mut m = Manifest::default();
-        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default()).unwrap();
-        execute(&lib, &s, &mut m, &p, |_| {}).unwrap();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
 
         // 元の曲を書き換える（大きさが変わる）。
         std::fs::write(&lib.tracks[0].path, b"version 2").unwrap();
@@ -377,14 +429,14 @@ mod tests {
             l.tracks[0].modified = meta.modified().ok();
             (l, root.clone())
         };
-        let p2 = plan(&lib2, &s, &m, &music, &LayoutOptions::default()).unwrap();
+        let p2 = plan(&lib2, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p2.items[0].action, Action::Update);
-        execute(&lib2, &s, &mut m, &p2, |_| {}).unwrap();
+        execute(&lib2, &s, &mut m, &p2, None, |_| {}).unwrap();
         assert_eq!(s.read_file(&split_path("Music/A/X/01 a.mp3")).unwrap(), b"version 2");
 
         // ライブラリから消えた曲は、機器から消さずに一覧に出すだけ。
         let empty = Library { root: lib.root.clone(), tracks: vec![], errors: vec![] };
-        let p3 = plan(&empty, &s, &m, &music, &LayoutOptions::default()).unwrap();
+        let p3 = plan(&empty, &s, &m, &music, &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         assert_eq!(p3.orphans.len(), 1);
         assert!(s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         let _ = std::fs::remove_dir_all(root2);
@@ -396,7 +448,7 @@ mod tests {
         let mut lib = lib;
         lib.tracks[1].tags.title = Some("a".into());
         let s = MemoryStorage::new();
-        let p = plan(&lib, &s, &Manifest::default(), &[], &LayoutOptions::default()).unwrap();
+        let p = plan(&lib, &s, &Manifest::default(), &[], &LayoutOptions::default(), |_| Decision::Copy).unwrap();
         let dests: Vec<_> = p.items.iter().map(|i| i.dest.join("/")).collect();
         assert_eq!(dests, ["A/X/01 a.mp3", "A/X/01 a (2).mp3"]);
         let _ = std::fs::remove_dir_all(root);

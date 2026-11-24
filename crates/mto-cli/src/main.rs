@@ -3,13 +3,16 @@
 //! ```text
 //! mto devices
 //! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
+//!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <ffmpeg.exe>]
 //! mto dev-make-library <フォルダ>          … 試験用のライブラリ（タグ付きの短い WAV）を作る
 //! mto dev-cleanup <送り先> <音楽フォルダ>   … 試験で作った音楽フォルダと .mto を消す
 //! ```
 //!
 //! 送り先は `F:` のようなドライブか、`mtp:Pixel 7a` のような MTP 機器の名前（一部でよい）。
 
+use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
+use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
 use mto_core::{library, marker};
@@ -30,7 +33,7 @@ fn main() -> ExitCode {
         },
         Some("dev-cleanup") => cleanup(&args[1..]),
         _ => {
-            eprintln!("使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>");
+            eprintln!("使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--ffmpeg <パス>]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>");
             return ExitCode::from(2);
         }
     };
@@ -113,6 +116,17 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     let target = args.get(1).ok_or("送り先を指定してください（F: や mtp:Pixel 7a）")?;
     let music_dir = split_path(flag_value(args, "--music-dir").unwrap_or("Music"));
     let dry_run = args.iter().any(|a| a == "--dry-run");
+    // 機器の種類（鳴らせる形式）。指定がなければ、MTP は Android スマホ、ドライブは DAP とみなす。
+    let device_kind = flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") { "android" } else { "dap" });
+    let cap = match device_kind {
+        "android" => Capability::android(),
+        "dap" => Capability::dap(),
+        "dap-dsd" => Capability::dap_dsd(),
+        "mp3" => Capability::mp3_player(),
+        other => return Err(format!("--device は android / dap / dap-dsd / mp3 のどれかです（{other}）").into()),
+    };
+    let preset_name = flag_value(args, "--preset").unwrap_or("original");
+    let preset = Preset::parse(preset_name).ok_or("--preset は original / flac / mp3 / opus のどれかです")?;
 
     let t = Instant::now();
     let lib = library::scan(Path::new(library_dir));
@@ -137,7 +151,10 @@ fn sync_cmd(args: &[String]) -> Res<()> {
 
     let mut manifest = Manifest::load(storage.as_ref())?;
     let t = Instant::now();
-    let plan = sync::plan(&lib, storage.as_ref(), &manifest, &music_dir, &LayoutOptions::default())?;
+    println!("機器の種類: {device_kind}  プリセット: {preset_name}");
+    let plan = sync::plan(&lib, storage.as_ref(), &manifest, &music_dir, &LayoutOptions::default(), |t| {
+        format::decide(t, preset, &cap)
+    })?;
     println!(
         "計画: 送る {} / 送り直す {} / 記録だけ足す {} / 入っている {} / 手で入れたファイルがあるので飛ばす {}  （{:.1} 秒）",
         plan.count(&Action::Copy),
@@ -154,7 +171,31 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         println!("ライブラリに無くなった曲（消していません）: {} 曲", plan.orphans.len());
     }
     let bytes = plan.bytes_to_send(&lib);
-    println!("送る量: {}", mb(bytes));
+    println!("送る量: {}（見積もり）  うち変換する曲: {}", mb(bytes), plan.to_encode());
+    for i in plan.items.iter().filter(|i| matches!(i.action, Action::Copy | Action::Update)) {
+        if let format::Decision::Encode(e) = &i.decision {
+            println!("  変換: {} → {}", lib.tracks[i.track].rel_path.display(), e.tag());
+        }
+    }
+    // 変換する曲があるときだけ FFmpeg を探す。
+    let cache = if plan.to_encode() > 0 {
+        let ff = match Ffmpeg::find(flag_value(args, "--ffmpeg").map(Path::new)) {
+            Ok(f) => f,
+            Err(e) if dry_run => {
+                println!("注意: {e}");
+                println!("--dry-run なので、ここで止めます。");
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        println!("FFmpeg: {}  {}", ff.path.display(), ff.version);
+        if ff.is_gpl {
+            println!("  注意: この FFmpeg は GPL 版です。MTO と一緒に配るときは LGPL 版を使ってください。");
+        }
+        Some(TranscodeCache::new(TranscodeCache::default_dir(), ff)?)
+    } else {
+        None
+    };
     if let Some(free) = storage.free_bytes() {
         if bytes > free {
             return Err(format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into());
@@ -166,17 +207,19 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     }
 
     let t = Instant::now();
-    let out = sync::execute(&lib, storage.as_ref(), &mut manifest, &plan, |p| match p {
+    let out = sync::execute(&lib, storage.as_ref(), &mut manifest, &plan, cache.as_ref(), |p| match p {
         Progress::Start { index, total, dest, bytes } => {
             println!("[{}/{}] {}  {}", index + 1, total, dest.join("/"), mb(bytes));
         }
+        Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
         Progress::Failed { error, .. } => println!("    失敗: {error}"),
         Progress::Done { .. } => {}
     })?;
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "完了: 送った {} 曲（{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
+        "完了: 送った {} 曲（うち今回変換 {} 曲、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
         out.copied,
+        out.encoded,
         mb(out.bytes),
         secs,
         out.bytes as f64 / 1_048_576.0 / secs.max(0.001),

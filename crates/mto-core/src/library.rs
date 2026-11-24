@@ -12,8 +12,10 @@ use std::time::SystemTime;
 pub enum AudioFormat {
     Flac,
     Mp3,
-    /// MP4 コンテナ（AAC か ALAC）。中身の判別は変換を決めるときに行う。
+    /// MP4 コンテナの AAC（中身を読めなかったときもこれ）。
     M4a,
+    /// MP4 コンテナの ALAC。
+    Alac,
     Aac,
     Opus,
     Vorbis,
@@ -50,7 +52,7 @@ impl AudioFormat {
         match self {
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
-            Self::M4a => "m4a",
+            Self::M4a | Self::Alac => "m4a",
             Self::Aac => "aac",
             Self::Opus => "opus",
             Self::Vorbis => "ogg",
@@ -150,8 +152,15 @@ pub fn scan(root: &Path) -> Library {
 }
 
 fn read_tags(track: &mut Track) {
-    // DSF / DFF は lofty が読めないので、今はファイル名で並べる。
+    // DSF / DFF は lofty が読めないので、サンプルレートだけ自分で読み、並べ方はファイル名で行う。
     if matches!(track.format, AudioFormat::Dsf | AudioFormat::Dff) {
+        if track.format == AudioFormat::Dsf {
+            if let Some((rate, ch)) = read_dsf_header(&track.path) {
+                track.sample_rate = Some(rate);
+                track.channels = Some(ch);
+                track.bit_depth = Some(1);
+            }
+        }
         track.tag_error = Some("DSD のタグ読み取りは未対応".into());
         return;
     }
@@ -162,6 +171,10 @@ fn read_tags(track: &mut Track) {
             return;
         }
     };
+    // MP4 は中身が ALAC か AAC かを見分ける。
+    if track.format == AudioFormat::M4a && is_alac(&track.path) {
+        track.format = AudioFormat::Alac;
+    }
     let props = file.properties();
     track.duration_ms = props.duration().as_millis() as u64;
     track.sample_rate = props.sample_rate();
@@ -185,9 +198,36 @@ fn read_tags(track: &mut Track) {
     };
 }
 
+fn is_alac(path: &Path) -> bool {
+    use lofty::config::ParseOptions;
+    use lofty::mp4::{Mp4Codec, Mp4File};
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    Mp4File::read_from(&mut f, ParseOptions::new().read_tags(false))
+        .is_ok_and(|m| m.properties().codec() == Some(Mp4Codec::ALAC))
+}
+
+/// DSF の fmt チャンクから (サンプルレート, チャンネル数) を読む。
+fn read_dsf_header(path: &Path) -> Option<(u32, u8)> {
+    use std::io::Read;
+    let mut b = [0u8; 64];
+    std::fs::File::open(path).ok()?.read_exact(&mut b).ok()?;
+    if &b[0..4] != b"DSD " || &b[28..32] != b"fmt " {
+        return None;
+    }
+    let ch = u32::from_le_bytes(b[52..56].try_into().ok()?);
+    let rate = u32::from_le_bytes(b[56..60].try_into().ok()?);
+    Some((rate, ch.min(255) as u8))
+}
+
 /// 曲ごとの、機器の音楽フォルダからの相対パスを決める。
 /// 複数枚組かどうかはアルバム単位で判断する（どれかの曲のディスク番号が 2 以上なら複数枚組）。
 pub fn device_paths(tracks: &[Track], opts: &LayoutOptions) -> Vec<Vec<String>> {
+    let exts: Vec<&str> = tracks.iter().map(|t| t.format.extension()).collect();
+    device_paths_with(tracks, opts, &exts)
+}
+
+/// `device_paths` の、機器に置く拡張子を曲ごとに渡せる版（変換するときに使う）。
+pub fn device_paths_with(tracks: &[Track], opts: &LayoutOptions, exts: &[&str]) -> Vec<Vec<String>> {
     let album_key = |t: &Track| {
         let first = layout::device_path(&t.tags, "", "", false, opts);
         (first[0].clone(), first[1].clone())
@@ -199,9 +239,10 @@ pub fn device_paths(tracks: &[Track], opts: &LayoutOptions) -> Vec<Vec<String>> 
     }
     tracks
         .iter()
-        .map(|t| {
+        .zip(exts)
+        .map(|(t, ext)| {
             let m = multi.get(&album_key(t)).copied().unwrap_or(false);
-            layout::device_path(&t.tags, &t.stem(), t.format.extension(), m, opts)
+            layout::device_path(&t.tags, &t.stem(), ext, m, opts)
         })
         .collect()
 }
