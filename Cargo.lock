@@ -159,6 +159,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mto-cli"
+version = "0.1.0"
+dependencies = [
+ "lofty",
+ "mto-core",
+ "mto-device",
+]
+
+[[package]]
 name = "mto-core"
 version = "0.1.0"
 dependencies = [

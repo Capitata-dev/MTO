@@ -1,0 +1,15 @@
+[package]
+name = "mto-cli"
+description = "Music Take-Out: コマンドラインから同期する（試作）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mto"
+path = "src/main.rs"
+
+[dependencies]
+lofty = "0.25.5"
+mto-core = { version = "0.1.0", path = "../mto-core" }
+mto-device = { version = "0.1.0", path = "../mto-device" }

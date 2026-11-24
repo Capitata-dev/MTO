@@ -1,0 +1,275 @@
+//! `mto` コマンド（試作）。
+//!
+//! ```text
+//! mto devices
+//! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
+//! mto dev-make-library <フォルダ>          … 試験用のライブラリ（タグ付きの短い WAV）を作る
+//! mto dev-cleanup <送り先> <音楽フォルダ>   … 試験で作った音楽フォルダと .mto を消す
+//! ```
+//!
+//! 送り先は `F:` のようなドライブか、`mtp:Pixel 7a` のような MTP 機器の名前（一部でよい）。
+
+use mto_core::layout::LayoutOptions;
+use mto_core::storage::{DeviceStorage, split_path};
+use mto_core::sync::{self, Action, Manifest, Progress};
+use mto_core::{library, marker};
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Instant;
+
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("devices") => devices(),
+        Some("sync") => sync_cmd(&args[1..]),
+        Some("dev-make-library") => match args.get(1) {
+            Some(dir) => make_library(dir),
+            None => Err("フォルダを指定してください".into()),
+        },
+        Some("dev-cleanup") => cleanup(&args[1..]),
+        _ => {
+            eprintln!("使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("失敗: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn gb(b: u64) -> String {
+    format!("{:.2} GB", b as f64 / 1e9)
+}
+
+fn mb(b: u64) -> String {
+    format!("{:.1} MB", b as f64 / 1_048_576.0)
+}
+
+#[cfg(windows)]
+fn devices() -> Res<()> {
+    use mto_device::{msc, mtp};
+    for v in msc::list_volumes().into_iter().filter(|v| v.kind == msc::DriveKind::Removable) {
+        println!("{}  ドライブ  {}  {} 空き", v.root.trim_end_matches('\\'), v.file_system, gb(v.free_bytes));
+    }
+    for d in mtp::list_devices()? {
+        if d.pnp_id.to_ascii_lowercase().contains("usbstor") {
+            continue;
+        }
+        let storages = mtp::Device::open(&d.pnp_id).and_then(|dev| dev.storages()).unwrap_or_default();
+        if storages.is_empty() {
+            println!("mtp:{}  （保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」に）", d.friendly_name);
+        }
+        for s in storages {
+            println!("mtp:{}  {}  {} 空き", d.friendly_name, s.name, gb(s.free_bytes));
+        }
+    }
+    Ok(())
+}
+
+/// 送り先の文字列から保存領域を開く。
+#[cfg(windows)]
+fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
+    use mto_device::storage::{DriveStorage, MtpStorage};
+    use mto_device::{msc, mtp};
+    if let Some(name) = target.strip_prefix("mtp:") {
+        let info = mtp::list_devices()?
+            .into_iter()
+            .filter(|d| !d.pnp_id.to_ascii_lowercase().contains("usbstor"))
+            .find(|d| d.friendly_name.to_lowercase().contains(&name.to_lowercase()))
+            .ok_or_else(|| format!("MTP 機器「{name}」が見つかりません"))?;
+        let dev = mtp::Device::open(&info.pnp_id)?;
+        let storage = dev
+            .storages()?
+            .into_iter()
+            .next()
+            .ok_or("保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」にしてください")?;
+        return Ok(Box::new(MtpStorage::new(dev, &storage, &info.friendly_name)));
+    }
+    let letter = target.trim_end_matches(['\\', ':']).to_ascii_uppercase();
+    let vol = msc::list_volumes()
+        .into_iter()
+        .find(|v| v.root.trim_end_matches(['\\', ':']) == letter)
+        .ok_or_else(|| format!("ドライブ {target} が見つかりません"))?;
+    if vol.kind != msc::DriveKind::Removable {
+        return Err(format!("{} は取り外せるドライブではありません。内蔵ドライブには送りません", vol.root).into());
+    }
+    let label = if vol.label.is_empty() { vol.root.clone() } else { format!("{} ({})", vol.label, vol.root) };
+    Ok(Box::new(DriveStorage::new(&vol.root, label)))
+}
+
+fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+#[cfg(windows)]
+fn sync_cmd(args: &[String]) -> Res<()> {
+    let library_dir = args.first().ok_or("ライブラリのフォルダを指定してください")?;
+    let target = args.get(1).ok_or("送り先を指定してください（F: や mtp:Pixel 7a）")?;
+    let music_dir = split_path(flag_value(args, "--music-dir").unwrap_or("Music"));
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+
+    let t = Instant::now();
+    let lib = library::scan(Path::new(library_dir));
+    println!("ライブラリ: {} 曲（{}）  読み込み {:.1} 秒", lib.tracks.len(), library_dir, t.elapsed().as_secs_f64());
+    for (p, e) in &lib.errors {
+        println!("  読めなかった: {} — {e}", p.display());
+    }
+
+    let storage = open_target(target)?;
+    println!("送り先: {}  空き {}", storage.label(), storage.free_bytes().map(gb).unwrap_or_else(|| "不明".into()));
+    // --dry-run のときは機器に何も書かない（目印も作らない）。
+    if dry_run {
+        match marker::read_marker(storage.as_ref())? {
+            Some(m) => println!("機器の ID: {}", m.id),
+            None => println!("機器の ID: まだありません（実際に送るときに登録します）"),
+        }
+    } else {
+        let (m, created) = marker::ensure_marker(storage.as_ref())?;
+        println!("機器の ID: {}{}", m.id, if created { "（新しく登録）" } else { "" });
+    }
+    println!("音楽フォルダ: {}", if music_dir.is_empty() { "（いちばん上）".into() } else { music_dir.join("/") });
+
+    let mut manifest = Manifest::load(storage.as_ref())?;
+    let t = Instant::now();
+    let plan = sync::plan(&lib, storage.as_ref(), &manifest, &music_dir, &LayoutOptions::default())?;
+    println!(
+        "計画: 送る {} / 送り直す {} / 記録だけ足す {} / 入っている {} / 手で入れたファイルがあるので飛ばす {}  （{:.1} 秒）",
+        plan.count(&Action::Copy),
+        plan.count(&Action::Update),
+        plan.count(&Action::Adopt),
+        plan.count(&Action::Skip),
+        plan.count(&Action::Conflict),
+        t.elapsed().as_secs_f64()
+    );
+    for i in plan.items.iter().filter(|i| i.action == Action::Conflict) {
+        println!("  飛ばす: {}", i.dest.join("/"));
+    }
+    if !plan.orphans.is_empty() {
+        println!("ライブラリに無くなった曲（消していません）: {} 曲", plan.orphans.len());
+    }
+    let bytes = plan.bytes_to_send(&lib);
+    println!("送る量: {}", mb(bytes));
+    if let Some(free) = storage.free_bytes() {
+        if bytes > free {
+            return Err(format!("空きが足りません（必要 {} / 空き {}）", gb(bytes), gb(free)).into());
+        }
+    }
+    if dry_run {
+        println!("--dry-run なので、ここで止めます。");
+        return Ok(());
+    }
+
+    let t = Instant::now();
+    let out = sync::execute(&lib, storage.as_ref(), &mut manifest, &plan, |p| match p {
+        Progress::Start { index, total, dest, bytes } => {
+            println!("[{}/{}] {}  {}", index + 1, total, dest.join("/"), mb(bytes));
+        }
+        Progress::Failed { error, .. } => println!("    失敗: {error}"),
+        Progress::Done { .. } => {}
+    })?;
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "完了: 送った {} 曲（{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
+        out.copied,
+        mb(out.bytes),
+        secs,
+        out.bytes as f64 / 1_048_576.0 / secs.max(0.001),
+        out.adopted,
+        out.failed.len()
+    );
+    if !out.failed.is_empty() {
+        return Err("送れなかった曲があります".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn cleanup(args: &[String]) -> Res<()> {
+    let target = args.first().ok_or("送り先を指定してください")?;
+    let music = split_path(args.get(1).ok_or("消す音楽フォルダを指定してください")?);
+    if music.is_empty() {
+        return Err("いちばん上は消せません".into());
+    }
+    let storage = open_target(target)?;
+    for p in [music.clone(), vec![marker::MARKER_DIR.to_string()]] {
+        if storage.exists(&p)? {
+            storage.remove(&p)?;
+            println!("削除: {}", p.join("/"));
+        } else {
+            println!("ありません: {}", p.join("/"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn devices() -> Res<()> {
+    Err("今のところ Windows 専用です".into())
+}
+#[cfg(not(windows))]
+fn sync_cmd(_: &[String]) -> Res<()> {
+    Err("今のところ Windows 専用です".into())
+}
+#[cfg(not(windows))]
+fn cleanup(_: &[String]) -> Res<()> {
+    Err("今のところ Windows 専用です".into())
+}
+
+/// 試験用のライブラリを作る。2枚組のアルバム、普通のアルバム、タグのない曲、使えない文字を含む曲。
+fn make_library(dir: &str) -> Res<()> {
+    use lofty::config::WriteOptions;
+    use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
+
+    let root = Path::new(dir);
+    let songs: &[(&str, Option<(&str, &str, &str, u32, u32)>)] = &[
+        ("Artist A/Album One/a1.wav", Some(("テスト アーティスト", "最初のアルバム", "はじまり", 1, 1))),
+        ("Artist A/Album One/a2.wav", Some(("テスト アーティスト", "最初のアルバム", "What? Why: \"Yes\"", 2, 1))),
+        ("Box/disc1.wav", Some(("Box Artist", "Two Disc Set", "Disc One Song", 1, 1))),
+        ("Box/disc2.wav", Some(("Box Artist", "Two Disc Set", "Disc Two Song", 1, 2))),
+        ("loose/no tags here.wav", None),
+    ];
+    for (rel, tags) in songs {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, silent_wav(2))?;
+        if let Some((artist, album, title, track, disc)) = tags {
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.insert_text(ItemKey::AlbumArtist, artist.to_string());
+            tag.set_artist(artist.to_string());
+            tag.set_album(album.to_string());
+            tag.set_title(title.to_string());
+            tag.set_track(*track);
+            tag.set_disk(*disc);
+            tag.save_to_path(&path, WriteOptions::default())?;
+        }
+        println!("作成: {}", path.display());
+    }
+    Ok(())
+}
+
+/// `secs` 秒の無音の WAV（44.1kHz / 16bit / ステレオ）。
+fn silent_wav(secs: u32) -> Vec<u8> {
+    let rate = 44_100u32;
+    let data_len = rate * 4 * secs;
+    let mut b = Vec::with_capacity(44 + data_len as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 4).to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    b.resize(b.len() + data_len as usize, 0);
+    b
+}

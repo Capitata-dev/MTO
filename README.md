@@ -9,33 +9,69 @@ USB ストレージとして見える DAP や SD カードにも、MTP でつな
 
 ## 今の状態
 
-試作の段階です。まずは「この PC から機器が見えるか」を確かめています。
+試作の段階です。コマンドラインから「足りない曲だけ送る」同期ができます（形式の変換はまだしません）。
 
 | crate | 内容 |
 |---|---|
-| `crates/mto-device` | 機器の検出（ドライブ文字の機器 / WPD・MTP の機器） |
+| `crates/mto-core` | OS に依存しない中心部分。曲の並べ方、ライブラリの読み込み、機器の目印、同期の計画と実行 |
+| `crates/mto-device` | Windows の機器操作。ドライブ文字の機器（USB ストレージ）と WPD / MTP の機器 |
+| `crates/mto-cli` | `mto` コマンド（試作） |
 
-## 試し方（Windows）
+方針は `docs/` にまとめています。
+
+- [docs/device-registration.md](docs/device-registration.md): 機器の見分け方と登録
+- [docs/device-layout.md](docs/device-layout.md): 機器の中での曲の並べ方
+
+## 使い方（Windows・試作）
+
+```powershell
+cargo build -p mto-cli
+```
+
+つながっている送り先の一覧:
+
+```powershell
+.\target\debug\mto.exe devices
+```
+
+同期（`--dry-run` を付けると、計画だけ出して機器には何も書きません）:
+
+```powershell
+.\target\debug\mto.exe sync D:\Music F: --music-dir Music --dry-run
+```
+
+```powershell
+.\target\debug\mto.exe sync D:\Music "mtp:Pixel 7a" --music-dir Music
+```
+
+- 送り先は `F:` のようなドライブか、`mtp:` に続けて MTP 機器の名前（一部でよい）。
+- 取り外せるドライブにだけ送ります。内蔵ドライブには送りません。
+- MTO が入れた曲は、機器の `.mto/manifest.json` に記録します。**記録にないファイル（手で入れた曲など）は上書きも削除もしません。**
+- ライブラリから消えた曲も、今は機器から消しません（数を表示するだけ）。
+
+### 試験用のコマンド
+
+```powershell
+.\target\debug\mto.exe dev-make-library <フォルダ>
+```
+
+タグ付きの短い無音 WAV（2枚組、普通のアルバム、タグのない曲、使えない文字を含む曲）を作ります。
+
+```powershell
+.\target\debug\mto.exe dev-cleanup F: MTO-test
+```
+
+試験で作った音楽フォルダと `.mto` を機器から消します。
+
+`mto-probe`（機器の一覧と、MTP / ドライブの書き込み試験）も残しています。
 
 ```powershell
 cargo run -p mto-device --bin mto-probe
 ```
 
-ドライブの一覧と、WPD（MTP）で見える機器の一覧が出ます。MTP の機器は保存領域と容量も出ます。
-
-MTP の書き込み試験（`Music/MTO-test/` に 8 MB のファイルを書いて読み戻し、最後にフォルダごと消す）:
-
 ```powershell
 cargo run -p mto-device --bin mto-probe -- push-test "Pixel 7a"
 ```
-
-試験が途中で止まって `Music/MTO-test/` が残ったときは、次で消せます。
-
-```powershell
-cargo run -p mto-device --bin mto-probe -- cleanup-test "Pixel 7a"
-```
-
-USB ストレージの機器（ドライブ文字が付くもの）の書き込み試験。`<ドライブ>\MTO-test\` を使い、最後に消します。取り外せるドライブにだけ書きます。
 
 ```powershell
 cargo run -p mto-device --bin mto-probe -- drive-test F:
@@ -47,6 +83,7 @@ cargo run -p mto-device --bin mto-probe -- drive-test F:
 |---|---|---|
 | 2026-11-24 | Pixel 7a（MTP） | 一覧・保存領域・書き込み・読み戻し・削除 OK。書き込み 約30 MB/s、読み込み 約38 MB/s |
 | 2026-11-24 | DAP（USB ストレージ、exFAT 256GB、「Linux File-CD Gadget」） | 書き込み・読み戻し・削除 OK。書き込み 約10 MB/s（中の SD カードが遅いため） |
+| 2026-11-24 | DAP（同上） | `mto sync` で試験用ライブラリ 5 曲を並べ方どおりに送り、2回目は 0 曲（全部「入っている」）。`--dry-run` は何も書かない |
 
 ## ライセンス
 
