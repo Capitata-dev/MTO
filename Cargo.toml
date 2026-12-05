@@ -6,3 +6,8 @@ members = ["crates/*", "apps/mto-app"]
 version = "0.1.0"
 edition = "2024"
 license = "FSL-1.1-ALv2"
+
+# libFLAC（C）は Debug でビルドするとデバッグ版の C ランタイムを使い、Rust 側と食い違う。
+# 最適化して作れば Release 版のランタイムになり、取り込みも速い。
+[profile.dev.package.libflac-sys]
+opt-level = 2

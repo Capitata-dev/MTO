@@ -52,11 +52,11 @@ Music Take-Out（MTO）は、PC の曲を、つないだプレーヤーにコピ
 
 ## プライバシー
 
-MTO はネットワークを使いません。アカウントもテレメトリーもありません。保存するのは、PC の変換キャッシュと、機器ごとの小さなファイル2つだけです。[プライバシーについて](PRIVACY.md)を参照してください。
+MTO にはアカウントもテレメトリーもありません。ネットワークを使うのは、CD を取り込むときに曲名とジャケットを調べるときだけで、送るのは CD の Disc ID です。あなたについての情報は送りません。保存するのは、PC の変換キャッシュと、機器ごとの小さなファイル2つだけです。[プライバシーについて](PRIVACY.md)を参照してください。
 
 ## ビルド
 
-Windows 11、Rust（stable、MSVC ツールチェーン）、C++ のワークロードを入れた Visual Studio Build Tools、画面のページ用の Node.js が必要です。
+Windows 11、Rust（stable、MSVC ツールチェーン）、C++ のワークロードと CMake ツール（libFLAC 用）を入れた Visual Studio Build Tools、画面のページ用の Node.js が必要です。
 
 ```powershell
 cd apps\mto-app\ui
@@ -76,8 +76,8 @@ cd apps\mto-app
 
 | パス | 内容 |
 | --- | --- |
-| `crates/mto-core` | 並べ方、ライブラリの読み込み、機器の目印、形式の判定、変換、同期。Windows のコードは含みません |
-| `crates/mto-device` | Windows の機器操作。ドライブと、Windows Portable Devices 経由の MTP |
+| `crates/mto-core` | 並べ方、ライブラリの読み込み、機器の目印、形式の判定、変換、同期、CD の取り込み（Disc ID、MusicBrainz、FLAC）。Windows のコードは含みません |
+| `crates/mto-device` | Windows の機器操作。ドライブ、Windows Portable Devices 経由の MTP、CD の読み取り |
 | `crates/mto-cli` | `mto` コマンド（試作） |
 | `apps/mto-app` | 画面。Tauri と、`ui/` の React + Fluent UI のページ |
 | `docs` | 設計のメモ：[機器の見分け方と登録](docs/device-registration.md)、[並べ方](docs/device-layout.md) |

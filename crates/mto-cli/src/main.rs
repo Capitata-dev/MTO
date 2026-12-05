@@ -5,7 +5,11 @@
 //! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
 //!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus]
 //!          [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <ffmpeg.exe>] [--list]
-//! mto dev-make-library <フォルダ>          … 試験用のライブラリ（タグ付きの短い WAV）を作る
+//! mto cd drives                            … CD ドライブの一覧
+//! mto cd info [A:] [--no-lookup]           … 入っている CD の目次と、MusicBrainz で調べた曲名
+//! mto cd rip <ライブラリ> [--drive A:] [--release 番号] [--tracks 1,3] [--no-lookup]
+//!                                          … FLAC で取り込む（アルバムアーティスト/アルバム/01 曲名.flac）
+//! mto dev-make-library <フォルダ>         … 試験用のライブラリ（タグ付きの短い WAV）を作る
 //! mto dev-cleanup <送り先> <音楽フォルダ>   … 試験で作った音楽フォルダと .mto を消す
 //! ```
 //!
@@ -28,6 +32,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("devices") => devices(),
         Some("sync") => sync_cmd(&args[1..]),
+        Some("cd") => cd_cmd(&args[1..]),
         Some("dev-make-library") => match args.get(1) {
             Some(dir) => make_library(dir),
             None => Err("フォルダを指定してください".into()),
@@ -395,6 +400,151 @@ fn cleanup(args: &[String]) -> Res<()> {
         }
     }
     Ok(())
+}
+
+/// `mto cd drives | info [ドライブ] [--no-lookup] | rip <ライブラリ> [--drive A:] [--release 番号] [--tracks 1,3] [--no-lookup]`
+#[cfg(windows)]
+fn cd_cmd(args: &[String]) -> Res<()> {
+    use mto_core::musicbrainz;
+    use mto_core::rip::{self, RipMeta};
+    use mto_device::cdrom::{self, CdReader};
+
+    let pick_drive = |given: Option<&str>| -> Res<String> {
+        if let Some(d) = given {
+            return Ok(d.to_string());
+        }
+        cdrom::list_drives()
+            .into_iter()
+            .next()
+            .map(|d| d.drive)
+            .ok_or_else(|| "CD ドライブが見つかりません".into())
+    };
+    let no_lookup = args.iter().any(|a| a == "--no-lookup");
+    let lookup = |toc: &mto_core::discid::Toc| -> Vec<musicbrainz::CdRelease> {
+        if no_lookup {
+            return Vec::new();
+        }
+        match musicbrainz::lookup(toc) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}");
+                Vec::new()
+            }
+        }
+    };
+    let mmss = |secs: f64| format!("{}:{:02}", secs as u32 / 60, secs as u32 % 60);
+
+    match args.first().map(String::as_str) {
+        Some("drives") => {
+            for d in cdrom::list_drives() {
+                println!("{}  {}", d.drive, d.name);
+            }
+            Ok(())
+        }
+        Some("info") => {
+            let drive = pick_drive(args.get(1).map(String::as_str).filter(|a| !a.starts_with("--")))?;
+            let toc = CdReader::open(&drive)?.read_toc()?;
+            println!(
+                "{drive}  {} 曲  {}  Disc ID {}",
+                toc.track_count(),
+                mmss(toc.total_seconds()),
+                toc.musicbrainz_id()
+            );
+            let found = lookup(&toc);
+            if found.is_empty() && !no_lookup {
+                println!("MusicBrainz に見つかりませんでした");
+            }
+            for (i, r) in found.iter().enumerate() {
+                println!(
+                    "\n[{}] {} / {}  {}{}{}",
+                    i + 1,
+                    r.artist,
+                    r.title,
+                    r.date.as_deref().unwrap_or("日付なし"),
+                    r.country.as_deref().map(|c| format!("  {c}")).unwrap_or_default(),
+                    if r.disc_total > 1 { format!("  {}/{} 枚目", r.disc_number, r.disc_total) } else { String::new() },
+                );
+                if !r.exact {
+                    println!("    （Disc ID は未登録。長さの近い盤）");
+                }
+                for t in &r.tracks {
+                    let len = toc.track_seconds(t.number as u8).map(mmss).unwrap_or_default();
+                    println!("    {:02} {}  {}  {}", t.number, len, t.title, if t.artist != r.artist { &t.artist } else { "" });
+                }
+            }
+            Ok(())
+        }
+        Some("rip") => {
+            let library = Path::new(args.get(1).ok_or("取り込み先のライブラリを指定してください")?);
+            let drive = pick_drive(flag_value(args, "--drive"))?;
+            let mut reader = CdReader::open(&drive)?;
+            let toc = reader.read_toc()?;
+            let disc_id = toc.musicbrainz_id();
+            let found = lookup(&toc);
+            let release = match flag_value(args, "--release") {
+                Some(n) => {
+                    let i: usize = n.parse().map_err(|_| "--release は番号で")?;
+                    Some(found.get(i.wrapping_sub(1)).ok_or("その番号の候補はありません")?)
+                }
+                None => found.first(),
+            };
+            let cover = release.and_then(|r| musicbrainz::front_cover(&r.release_id));
+            match release {
+                Some(r) => println!(
+                    "{} / {}{}",
+                    r.artist,
+                    r.title,
+                    if cover.is_some() { "（ジャケットあり）" } else { "" }
+                ),
+                None => println!("曲名が分からないまま取り込みます（Disc ID {disc_id}）"),
+            }
+            let numbers: Vec<u8> = match flag_value(args, "--tracks") {
+                Some(list) => list
+                    .split(',')
+                    .map(|s| s.trim().parse::<u8>().map_err(|_| format!("曲番号が読めません: {s}")))
+                    .collect::<Result<_, _>>()?,
+                None => (toc.first_track..=toc.last_track).collect(),
+            };
+            let started = Instant::now();
+            for n in numbers {
+                let meta = match release {
+                    Some(r) => RipMeta::from_release(r, n as u32),
+                    None => RipMeta::unknown(&disc_id, n as u32, toc.track_count() as u32),
+                };
+                let target = meta.library_path(library);
+                if target.exists() {
+                    println!("{n:02} もうあります: {}", target.display());
+                    continue;
+                }
+                let t0 = Instant::now();
+                let mut last = 0;
+                let path = rip::rip_track(&mut reader, &toc, n, &target, &|| false, &mut |done, total| {
+                    let pct = done * 100 / total.max(1);
+                    if pct / 10 != last {
+                        last = pct / 10;
+                        eprint!("\r{n:02} {pct:3}%");
+                    }
+                })?;
+                rip::write_tags(&path, &meta, cover.as_deref())?;
+                let secs = toc.track_seconds(n).unwrap_or(0.0);
+                eprint!("\r");
+                println!(
+                    "{n:02} {}  {}  {:.1}倍速",
+                    meta.title,
+                    mb(std::fs::metadata(&path)?.len()),
+                    secs / t0.elapsed().as_secs_f64().max(0.001)
+                );
+            }
+            println!("おわり（{:.0} 秒）", started.elapsed().as_secs_f64());
+            Ok(())
+        }
+        _ => Err("使い方: mto cd drives | info [ドライブ] | rip <ライブラリ> [--drive A:] [--release 番号] [--tracks 1,3] [--no-lookup]".into()),
+    }
+}
+
+#[cfg(not(windows))]
+fn cd_cmd(_: &[String]) -> Res<()> {
+    Err("今のところ Windows 専用です".into())
 }
 
 #[cfg(not(windows))]

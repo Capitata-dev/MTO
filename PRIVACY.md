@@ -1,10 +1,27 @@
 # Privacy
 
-Music Take-Out works entirely on your PC. It does not use the network: it has
-no account, no telemetry and no update check, and it sends nothing about you
-or your music anywhere. Online features (looking up tags and cover art) are
-planned; they will be off until you turn them on, and this notice will say
-what they send before they ship.
+Music Take-Out works on your PC. It has no account, no telemetry and no update
+check, and it sends nothing about you or your music library anywhere. The one
+thing that uses the network is looking up a CD when you import it, described
+below.
+
+## Looking up a CD
+
+When you import a CD (`mto cd info`, `mto cd rip`), Music Take-Out asks
+MusicBrainz (https://musicbrainz.org) for the CD's song titles, and the Cover
+Art Archive (https://coverartarchive.org) for its cover. It sends:
+
+- to MusicBrainz, the CD's disc ID and table of contents: the number of
+  tracks and where each starts on the disc. This describes the pressing of
+  the CD, not you, and is the same for everyone who has that CD;
+- to the Cover Art Archive, the ID of the release that MusicBrainz found;
+- to both, the name `MusicTakeOut`, its version and the address of this
+  repository, which their rules ask every program to send.
+
+Like any website, both services see your IP address. Their privacy terms are
+at https://metabrainz.org/privacy. Nothing is sent when you do not import a
+CD. `--no-lookup` imports without looking anything up; the songs are then
+named by track number.
 
 ## What Music Take-Out keeps, and where
 
@@ -17,7 +34,9 @@ what they send before they ship.
 
 Music Take-Out reads your library folder and the players you point it to. It
 writes only to the music folder you choose on a player, to `.mto` on that
-player, and to the cache above. It never changes the songs in your library.
+player, to the cache above, and, when you import a CD, new FLAC files in the
+library folder you give it. It never changes the songs already in your
+library.
 
 Anyone who has the player can read `.mto\manifest.json`, which lists the
 songs Music Take-Out put there and the folder names they came from in your

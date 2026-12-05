@@ -5,6 +5,8 @@
 //! - MTP: ドライブ文字が付かない。Android スマホの多く。
 
 #[cfg(windows)]
+pub mod cdrom;
+#[cfg(windows)]
 pub mod msc;
 #[cfg(windows)]
 pub mod mtp;

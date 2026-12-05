@@ -80,14 +80,17 @@ Windows, so Linux and macOS can follow.
 
 ## Privacy
 
-MTO does not use the network. It has no account and no telemetry. What it
-keeps is the conversion cache on the PC and two small files on each player.
+MTO has no account and no telemetry. The only thing that uses the network is
+looking up a CD's song titles and cover when you import it; it sends the
+CD's disc ID, not anything about you. What it keeps is the conversion cache on
+the PC and two small files on each player.
 See [the privacy notice](PRIVACY.md).
 
 ## Build
 
 You need Windows 11, Rust (stable, with the MSVC toolchain), the Visual
-Studio Build Tools with the C++ workload, and Node.js for the window's page.
+Studio Build Tools with the C++ workload and its CMake tools (for libFLAC), and
+Node.js for the window's page.
 
 ```powershell
 cd apps\mto-app\ui
@@ -109,8 +112,8 @@ cd apps\mto-app
 
 | Path | Contents |
 | --- | --- |
-| `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion and sync. No Windows code. |
-| `crates/mto-device` | Windows devices: drives, and MTP through Windows Portable Devices. |
+| `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion, sync, and CD import (disc ID, MusicBrainz lookup, FLAC). No Windows code. |
+| `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, and reading CDs. |
 | `crates/mto-cli` | The `mto` command (prototype). |
 | `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
 | `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md). |

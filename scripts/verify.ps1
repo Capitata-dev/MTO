@@ -12,6 +12,23 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# libFLAC (C) is built with CMake. When it is not on PATH, use the one that
+# comes with Visual Studio (or its Build Tools), found with vswhere.
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $vs = & $vswhere -latest -products * -property installationPath
+        $cmakeBin = if ($vs) { Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin' }
+        if ($cmakeBin -and (Test-Path (Join-Path $cmakeBin 'cmake.exe'))) {
+            $env:PATH = "$env:PATH;$cmakeBin"
+        }
+    }
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+        Write-Host 'CMake was not found. Install CMake, or the "C++ CMake tools" of Visual Studio.' -ForegroundColor Red
+        exit 1
+    }
+}
+
 function Step($name, [scriptblock]$body) {
     Write-Host "== $name" -ForegroundColor Cyan
     & $body

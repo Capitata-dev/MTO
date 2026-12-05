@@ -55,6 +55,25 @@ Developers, MIT License or Apache License 2.0) and the JPEG, PNG and WebP
 decoders it uses (zune-jpeg, png, image-webp and others under the MIT License,
 the Apache License 2.0 or the zlib License).
 
+## libFLAC
+
+CDs are saved as FLAC with libFLAC (Copyright Josh Coalson and the Xiph.Org
+Foundation, BSD 3-Clause License), built from source through the
+`libflac-sys` crate (BSD 3-Clause License). Only the library is built; the
+FLAC command-line programs, which are under the GPL, are not.
+
+## CD lookups: ureq, native-tls, sha1, base64
+
+The CD's song titles and cover are looked up over HTTPS with ureq (MIT
+License or Apache License 2.0), using Windows' own TLS through native-tls
+(MIT License or Apache License 2.0). The disc ID is computed with sha1 and
+base64 (MIT License or Apache License 2.0).
+
+The song titles come from MusicBrainz (https://musicbrainz.org), whose core
+data is in the public domain (CC0). Covers come from the Cover Art Archive
+(https://coverartarchive.org); each cover belongs to its rights holder, and
+Music Take-Out saves it only into the user's own library.
+
 ## React, fonts and icons
 
 The window's page bundles React and React DOM (Copyright Meta Platforms, Inc.
