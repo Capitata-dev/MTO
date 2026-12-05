@@ -28,7 +28,7 @@ library on the PC is never changed. Everything runs on your PC.
   on the PC, it is sent again.
 - **Tidy folders.** `Album Artist/Album/01 Title.flac`; multi-disc albums as
   `1-01 Title.flac`; songs without tags under `Unknown Artist/Unknown Album`.
-  See [the layout](docs/device-layout.md).
+  See [the layout](docs/device-layout.md), [one device over several links](docs/device-connections.md).
 - **Tags that read right.** Tags in older encodings (such as Shift_JIS) and
   in fields only some software uses (such as Music Center's WAV tags) are
   read correctly, and the copy sent to the player gets standard UTF-8 tags.
