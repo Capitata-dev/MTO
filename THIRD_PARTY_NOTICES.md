@@ -97,5 +97,10 @@ does not link to it. Only LGPL builds are used: FFmpeg built without
 `--enable-gpl` and `--enable-nonfree`, under the GNU Lesser General Public
 License 2.1 or later, such as the `win64-lgpl` builds from
 https://github.com/BtbN/FFmpeg-Builds. These include the LAME MP3 encoder
-(LGPL) and libopus (BSD). When a build of Music Take-Out includes FFmpeg, it
-includes FFmpeg's license texts and says where FFmpeg's source can be had.
+(LGPL) and libopus (BSD).
+
+Music Take-Out ships with FFmpeg 9.1, the build that
+`scripts\fetch-ffmpeg.ps1` names and checks, in `ffmpeg\` next to the
+program. With it come FFmpeg's license (`LICENSE.txt`) and `SOURCE.txt`, which
+says where the exact FFmpeg source and the build scripts can be had. You may
+replace `ffmpeg.exe` with your own build.

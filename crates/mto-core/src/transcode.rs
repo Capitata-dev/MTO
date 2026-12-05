@@ -1,6 +1,7 @@
 //! FFmpeg を別のプログラムとして呼んで変換する。変換結果は PC 側にキャッシュして使い回す。
 //!
 //! - FFmpeg は LGPL 版を使う（GPL 版は同梱しない）。見つけた FFmpeg が GPL 版なら知らせる。
+//!   配布物には `scripts\fetch-ffmpeg.ps1` で取ってきたものを、プログラムの隣の `ffmpeg\` に入れる。
 //! - 原本は書き換えない。書きかけは `.part` に書き、終わってから名前を変える。
 //! - キャッシュの鍵は「原本のパス・大きさ・更新日時 + 変換の条件」。原本が変われば作り直す。
 
@@ -58,7 +59,7 @@ impl Ffmpeg {
     }
 
     fn probe(path: &Path) -> io::Result<Self> {
-        let out = Command::new(path)
+        let out = ffmpeg_command(path)
             .args(["-hide_banner", "-version"])
             .stdin(Stdio::null())
             .output()?;
@@ -161,7 +162,7 @@ impl Ffmpeg {
         e: &Encode,
         meta: Option<&[(String, String)]>,
     ) -> io::Result<()> {
-        let out = Command::new(&self.path)
+        let out = ffmpeg_command(&self.path)
             .args(Self::args(src, dst, e, meta))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -177,6 +178,19 @@ impl Ffmpeg {
             )))
         }
     }
+}
+
+/// FFmpeg を呼ぶコマンド。窓のアプリから呼んだときに、黒い画面が出ないようにする。
+fn ffmpeg_command(path: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
 }
 
 /// FFmpeg に渡すタグ（直して読んだ値）。

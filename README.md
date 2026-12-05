@@ -73,9 +73,10 @@ Windows, so Linux and macOS can follow.
   Windows Explorer reads INFO in the PC's own encoding, so on Japanese Windows
   `shift-jis` or `source` shows Japanese correctly there. The ID3 tags that
   players read are UTF-8 either way.
-- Conversion uses an **LGPL build of FFmpeg**, such as the `win64-lgpl` builds
-  from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases).
-  Point to it with `--ffmpeg` or the `MTO_FFMPEG` environment variable.
+- Conversion uses an **LGPL build of FFmpeg**, which comes with MTO in
+  `ffmpeg\` next to the program. `scripts\fetch-ffmpeg.ps1` fetches it (see
+  Build). Another FFmpeg can be used with `--ffmpeg` or the `MTO_FFMPEG`
+  environment variable.
 - MTO writes only to removable drives, never to internal ones.
 
 ## Privacy
@@ -97,9 +98,14 @@ cd apps\mto-app\ui
 npm ci
 npm run build
 cd ..\..\..
+.\scripts\fetch-ffmpeg.ps1
 cargo build
 .\scripts\verify.ps1
 ```
+
+`fetch-ffmpeg.ps1` downloads a pinned LGPL build of FFmpeg (about 180 MB,
+checked against its SHA-256) into `ffmpeg\`, and `cargo build` copies it next
+to the program. Without it everything still builds; only conversion needs it.
 
 `verify.ps1` builds the window's page, checks formatting and lints, builds
 everything, runs the tests and checks [the rules](CONTRIBUTING.md#rules).
@@ -117,7 +123,7 @@ cd apps\mto-app
 | `crates/mto-cli` | The `mto` command (prototype). |
 | `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
 | `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md). |
-| `scripts` | `verify.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |
+| `scripts` | `verify.ps1`, `fetch-ffmpeg.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |
 
 ## Contributing
 

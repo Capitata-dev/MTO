@@ -47,7 +47,7 @@ Music Take-Out（MTO）は、PC の曲を、つないだプレーヤーにコピ
 - `--dry-run` を付けると、計画を表示するだけで、機器には何も書きません。
 - `--device android|dap|dap-dsd|mp3` で機器が鳴らせる形式を（MTP の機器は `android`、ドライブは `dap` が既定）、`--preset original|flac|mp3|opus` で変換の方針を選びます。
 - `--info-encoding utf-8|source|shift-jis|none` で、タグを書き直す WAV の RIFF INFO をどの文字コードで書くかを選びます（既定は UTF-8）。Windows のエクスプローラーは INFO をパソコンの文字コードで読むので、日本語の Windows では `shift-jis` か `source` にするとエクスプローラーでも日本語が正しく見えます。プレーヤーが読む ID3 タグは、どれを選んでも UTF-8 です。
-- 変換には **LGPL 版の FFmpeg** を使います。[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) の `win64-lgpl` 版などです。`--ffmpeg` か、環境変数 `MTO_FFMPEG` で場所を指定します。
+- 変換には **LGPL 版の FFmpeg** を使います。MTO に同梱し、プログラムの隣の `ffmpeg\` に置きます。取ってくるのは `scripts\fetch-ffmpeg.ps1` です（「ビルド」を参照）。別の FFmpeg を使うときは、`--ffmpeg` か環境変数 `MTO_FFMPEG` で場所を指定します。
 - 書き込むのは取り外せるドライブだけで、内蔵ドライブには書きません。
 
 ## プライバシー
@@ -63,9 +63,12 @@ cd apps\mto-app\ui
 npm ci
 npm run build
 cd ..\..\..
+.\scripts\fetch-ffmpeg.ps1
 cargo build
 .\scripts\verify.ps1
 ```
+
+`fetch-ffmpeg.ps1` は、版を固定した LGPL 版の FFmpeg（約 180MB、SHA-256 で確認）を `ffmpeg\` に取ってきます。`cargo build` がそれをプログラムの隣に写します。なくてもビルドはでき、使えないのは変換だけです。
 
 `verify.ps1` は、画面のページのビルド、書式と lint の確認、全体のビルド、テスト、[ルール](CONTRIBUTING_JP.md#ルール)の確認をまとめて行います。編集しながら画面を動かすときは、次を実行します（ページは編集するたびに読み込み直されます）。
 
@@ -81,7 +84,7 @@ cd apps\mto-app
 | `crates/mto-cli` | `mto` コマンド（試作） |
 | `apps/mto-app` | 画面。Tauri と、`ui/` の React + Fluent UI のページ |
 | `docs` | 設計のメモ：[機器の見分け方と登録](docs/device-registration.md)、[並べ方](docs/device-layout.md) |
-| `scripts` | `verify.ps1` と、サードパーティーの一覧を `third_party/` に書き出す `third-party.ps1` |
+| `scripts` | `verify.ps1`、FFmpeg を取ってくる `fetch-ffmpeg.ps1`、サードパーティーの一覧を `third_party/` に書き出す `third-party.ps1` |
 
 ## 貢献
 
