@@ -97,6 +97,16 @@ pub fn list_phones() -> Vec<Phone> {
     out
 }
 
+/// `MTO_AOA_TRACE=1` のとき、接続の各段階の時刻を標準エラーに出す（10 秒の期限の調査用）。
+fn trace(what: &str) {
+    use std::sync::OnceLock;
+    static START: OnceLock<Option<Instant>> = OnceLock::new();
+    if let Some(t) = START.get_or_init(|| std::env::var_os("MTO_AOA_TRACE").map(|_| Instant::now()))
+    {
+        eprintln!("[aoa {:>6} ms] {what}", t.elapsed().as_millis());
+    }
+}
+
 fn serial_of(instance_id: &str) -> Option<String> {
     instance_id.rsplit('\\').next().map(str::to_owned)
 }
@@ -126,6 +136,7 @@ fn link_err(e: aoa_link::Error) -> io::Error {
 
 /// 機器に WinUSB を付け、nusb から見えるまで待つ。
 fn hold(instance_id: &str, via_service: bool) -> io::Result<(Held, DeviceInfo)> {
+    trace(&format!("WinUSB を付け始める {instance_id}"));
     let held = if via_service {
         Held::Remote(
             winusb_swap::client::swap_via_service(SWAP_APP, instance_id).map_err(swap_err)?,
@@ -136,6 +147,7 @@ fn hold(instance_id: &str, via_service: bool) -> io::Result<(Held, DeviceInfo)> 
             .map_err(swap_err)?;
         Held::Local(s)
     };
+    trace("WinUSB を付け終えた");
     let t = Instant::now();
     loop {
         if let Ok(mut list) = nusb::list_devices().wait()
@@ -146,6 +158,7 @@ fn hold(instance_id: &str, via_service: bool) -> io::Result<(Held, DeviceInfo)> 
                     && d.driver().is_some_and(|x| x.eq_ignore_ascii_case("winusb"))
             })
         {
+            trace("nusb から見えた");
             return Ok((held, d));
         }
         if t.elapsed() > Duration::from_secs(10) {
@@ -165,7 +178,26 @@ fn wait_accessory(serial: &str, timeout: Duration) -> Option<String> {
             .into_iter()
             .find(|id| serial_of(id).is_some_and(|s| s.eq_ignore_ascii_case(serial)));
         if found.is_some() || t.elapsed() > timeout {
+            trace(&format!("アクセサリー: {found:?}"));
             return found;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// アクセサリーモードでない（MTP などの）スマホが現れるのを待ち、その機器インスタンス ID を返す。
+fn wait_phone(serial: &str, timeout: Duration) -> io::Result<String> {
+    let t = Instant::now();
+    loop {
+        if let Some(p) = list_phones()
+            .into_iter()
+            .find(|p| p.serial.eq_ignore_ascii_case(serial) && !p.accessory)
+        {
+            trace(&format!("スマホが戻った: {}", p.instance_id));
+            return Ok(p.instance_id);
+        }
+        if t.elapsed() > timeout {
+            return Err(not_accessory());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -187,6 +219,7 @@ fn kick(instance_id: &str, via_service: bool) -> io::Result<()> {
     let (_held, info) = hold(instance_id, via_service)?;
     let device = info.open().wait().map_err(usb_err)?;
     let interface = device.claim_interface(0).wait().map_err(usb_err)?;
+    trace("切り替えを要求する");
     accessory::start(&interface, &identity()).map_err(|e| match e {
         aoa_link::Error::NotSupported => io::Error::new(
             io::ErrorKind::Unsupported,
@@ -194,6 +227,11 @@ fn kick(instance_id: &str, via_service: bool) -> io::Result<()> {
         ),
         other => link_err(other),
     })?;
+    trace("切り替えの要求が通った");
+    drop(interface);
+    drop(device);
+    drop(_held);
+    trace("元の機器の WinUSB を外し終えた");
     Ok(())
 }
 
@@ -205,6 +243,7 @@ fn attach(
 ) -> io::Result<(Held, nusb::Device, Link)> {
     let (held, info) = hold(instance_id, via_service)?;
     let device = info.open().wait().map_err(usb_err)?;
+    trace("ハンドシェイクを始める");
     let link = Link::open(&device, APP_ID, timeout).map_err(|e| match e {
         aoa_link::Error::Timeout => io::Error::new(
             io::ErrorKind::TimedOut,
@@ -212,6 +251,7 @@ fn attach(
         ),
         other => link_err(other),
     })?;
+    trace("ハンドシェイクが済んだ");
     Ok((held, device, link))
 }
 
@@ -250,13 +290,20 @@ impl AoaStorage {
     /// シリアル番号のスマホを AOA に切り替えてつなぐ。
     pub fn connect(serial: &str) -> io::Result<Self> {
         let via_service = winusb_swap::client::service_installed(SWAP_APP);
+        trace(&format!("接続を始める（サービス経由: {via_service}）"));
         let (held, device, link) = match wait_accessory(serial, Duration::ZERO) {
             // すでにアクセサリーモード: 前の同期のあと、スマホ側アプリが待っているはず。
             // 応答がなければ（アプリが終わっていたら）、もう一度切り替えを要求して Android にアプリを起こしてもらう。
             Some(id) => match attach(&id, via_service, RECONNECT_TIMEOUT) {
                 Ok(x) => x,
-                Err(_) => {
-                    kick(&id, via_service)?;
+                Err(e) => {
+                    trace(&format!("アクセサリーのままつなげない: {e}"));
+                    // WinUSB の付け替えで USB が構成し直されると、切り替えから 10 秒を過ぎていれば
+                    // Android はアクセサリーモードを終えて充電に戻る。そのときは戻った機器に要求する。
+                    if kick(&id, via_service).is_err() {
+                        let phone = wait_phone(serial, Duration::from_secs(10))?;
+                        kick(&phone, via_service)?;
+                    }
                     // 切り替えの要求で USB がつなぎ直されるので、いったん消えるのを待つ。
                     std::thread::sleep(Duration::from_secs(2));
                     let id = wait_accessory(serial, Duration::from_secs(15))

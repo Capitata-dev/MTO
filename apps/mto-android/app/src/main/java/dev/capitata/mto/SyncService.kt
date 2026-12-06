@@ -20,6 +20,8 @@ import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.util.Log
 import dev.capitata.aoalink.AccessoryLink
+import dev.capitata.aoalink.DetachWatcher
+import dev.capitata.aoalink.sameAccessory
 import org.json.JSONObject
 
 /**
@@ -57,11 +59,20 @@ class SyncService : Service() {
         val usb = getSystemService(UsbManager::class.java)
         val music = MusicStore(contentResolver, packageName)
         val private = PrivateStore(filesDir)
+        // The link being served now. Closed when the cable is pulled: a read on it may not
+        // return by itself, and while it stays open Android does not enter accessory mode
+        // again, so the next sync could not start.
+        var current: AccessoryLink? = null
+        val lock = Any()
+        val watcher = DetachWatcher(this, accessory) {
+            Log.i(TAG, "accessory detached")
+            synchronized(lock) { current?.close() }
+        }
         worker = Thread {
             var failures = 0
-            while (failures < MAX_FAILURES) {
+            while (failures < MAX_FAILURES && !watcher.detached) {
                 // Gone from the list = unplugged (or back to another USB mode).
-                val acc = usb.accessoryList?.firstOrNull { it == accessory } ?: break
+                val acc = usb.accessoryList?.firstOrNull { sameAccessory(it, accessory) } ?: break
                 val fd = try {
                     usb.openAccessory(acc)
                 } catch (e: SecurityException) {
@@ -73,8 +84,13 @@ class SyncService : Service() {
                     Thread.sleep(RETRY_MS)
                     continue
                 }
+                val opened = AccessoryLink(fd, APP_ID)
+                synchronized(lock) {
+                    if (watcher.detached) opened.close()
+                    current = opened
+                }
                 try {
-                    AccessoryLink(fd, APP_ID).use { link ->
+                    opened.use { link ->
                         val hello = link.accept()
                         Log.i(TAG, "handshake done (${hello.app} v${hello.protocol})")
                         FileServer(link, music, private, ::info, ::askConsent) { Log.d(TAG, it) }.serve()
@@ -85,8 +101,11 @@ class SyncService : Service() {
                     Log.i(TAG, "link ended: ${e.message}")
                     failures++
                     Thread.sleep(RETRY_MS)
+                } finally {
+                    synchronized(lock) { current = null }
                 }
             }
+            watcher.close()
             finish()
         }.apply { start() }
     }
