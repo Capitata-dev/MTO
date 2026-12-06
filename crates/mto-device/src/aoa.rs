@@ -312,16 +312,14 @@ impl AoaStorage {
                 }
             },
             None => {
-                let phone = list_phones()
-                    .into_iter()
-                    .find(|p| p.serial.eq_ignore_ascii_case(serial))
-                    .ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::NotFound,
-                            format!("スマホ（シリアル番号 {serial}）が見つかりません"),
-                        )
-                    })?;
-                kick(&phone.instance_id, via_service)?;
+                // 前の同期の終わりで USB がつなぎ直されている途中かもしれないので、少し待つ。
+                let phone = wait_phone(serial, Duration::from_secs(10)).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("スマホ（シリアル番号 {serial}）が見つかりません"),
+                    )
+                })?;
+                kick(&phone, via_service)?;
                 let id =
                     wait_accessory(serial, Duration::from_secs(15)).ok_or_else(not_accessory)?;
                 attach(&id, via_service, HANDSHAKE_TIMEOUT)?

@@ -2,10 +2,7 @@ package dev.capitata.mto
 
 import android.Manifest
 import android.app.Activity
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.usb.UsbAccessory
-import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -13,8 +10,8 @@ import android.widget.TextView
 
 /**
  * Placeholder screen: only the app name, until the screens are designed together
- * (docs/aoa-route.md). It asks for the permissions and starts [SyncService] when Android
- * opens it for the PC (USB_ACCESSORY_ATTACHED).
+ * (docs/aoa-route.md). It asks for the permissions. [AttachActivity] receives the
+ * accessory and opens this screen.
  */
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,19 +22,6 @@ class MainActivity : Activity() {
             textSize = 20f
         })
         askPermissions()
-        attached(intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        attached(intent)
-    }
-
-    private fun attached(intent: Intent) {
-        if (intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
-        @Suppress("DEPRECATION")
-        val accessory: UsbAccessory = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY) ?: return
-        SyncService.start(this, accessory)
     }
 
     /** Reading songs other routes wrote, and the sync notification. */
