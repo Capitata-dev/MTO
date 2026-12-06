@@ -1,6 +1,6 @@
 # 1 台の機器に、いくつもの経路でつながるとき
 
-考えたこと（2026-12-06）。モバイル連携は実装した（`crates/mto-device/src/phonelink.rs`、`crates/mto-core/src/pc_manifest.rs`、`mto link` / `mto sync phonelink:…`）。AOA と、経路の自動の切り替えはこれから。[機器の見分け方と登録](device-registration.md)の続き。
+考えたこと（2026-12-06）。モバイル連携は実装した（`crates/mto-device/src/phonelink.rs`、`crates/mto-core/src/pc_manifest.rs`、`mto link` / `mto sync phonelink:…`）。AOA と、経路の自動の切り替えはこれから（AOA の作り方は [aoa-route.md](aoa-route.md)）。[機器の見分け方と登録](device-registration.md)の続き。
 
 同じスマホに、USB（MTP）、USB（AOA）、Windows のモバイル連携（ワイヤレス）が同時につながることがある。
 MTO はそれを **1 台の機器** として扱い、**有線があれば必ず有線を使う**。

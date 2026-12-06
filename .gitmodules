@@ -1,0 +1,6 @@
+[submodule "third_party/aoa-link"]
+	path = third_party/aoa-link
+	url = https://github.com/Capitata-dev/aoa-link.git
+[submodule "third_party/winusb-swap"]
+	path = third_party/winusb-swap
+	url = https://github.com/Capitata-dev/winusb-swap.git
