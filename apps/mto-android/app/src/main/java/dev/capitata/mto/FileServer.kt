@@ -23,7 +23,7 @@ class FileServer(
     private val askConsent: (List<android.net.Uri>) -> Boolean,
     private val onActivity: (String) -> Unit,
 ) {
-    private class Request(val stream: Int, val header: JSONObject) {
+    private class Request(val stream: UInt, val header: JSONObject) {
         var writer: Writer? = null
         var error: FileOpException? = null
     }
@@ -44,7 +44,7 @@ class FileServer(
         }
     }
 
-    private fun data(stream: Int, payload: ByteArray) {
+    private fun data(stream: UInt, payload: ByteArray) {
         val cur = current
         if (cur == null || cur.stream != stream) {
             // A new request. An unfinished one is given up.
@@ -83,7 +83,7 @@ class FileServer(
         }
     }
 
-    private fun end(stream: Int) {
+    private fun end(stream: UInt) {
         val req = current?.takeIf { it.stream == stream }
         current = null
         if (req == null) {

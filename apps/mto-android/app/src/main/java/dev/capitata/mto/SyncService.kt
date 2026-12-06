@@ -23,6 +23,7 @@ import dev.capitata.aoalink.AccessoryLink
 import dev.capitata.aoalink.DetachWatcher
 import dev.capitata.aoalink.sameAccessory
 import org.json.JSONObject
+import java.net.SocketTimeoutException
 
 /**
  * Holds the AOA link while the PC syncs, as a foreground service (type connectedDevice),
@@ -98,6 +99,10 @@ class SyncService : Service() {
                         FileServer(link, music, private, ::info, ::askConsent) { Log.d(TAG, it) }.serve()
                     }
                     failures = 0
+                } catch (e: SocketTimeoutException) {
+                    // No HELLO within a minute: the PC is not syncing now. The link is
+                    // closed; open the accessory again and keep waiting while it is attached.
+                    Log.i(TAG, "no HELLO yet; waiting again")
                 } catch (e: Exception) {
                     // The PC reset the USB connection, or the cable was pulled.
                     Log.i(TAG, "link ended: ${e.message}")
