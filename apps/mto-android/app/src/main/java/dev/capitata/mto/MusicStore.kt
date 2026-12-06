@@ -52,12 +52,17 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
         )
         val out = ArrayList<Row>()
         resolver.query(files, projection, q, null)?.use { c ->
             while (c.moveToNext()) {
                 out += Row(
-                    uri = ContentUris.withAppendedId(files, c.getLong(0)),
+                    // createDeleteRequest wants the item in its media collection (Audio for songs).
+                    uri = ContentUris.withAppendedId(
+                        if (c.getInt(5) == MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO) audio else files,
+                        c.getLong(0),
+                    ),
                     relativePath = c.getString(1) ?: "",
                     name = c.getString(2) ?: "",
                     size = c.getLong(3),
@@ -105,10 +110,17 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
         relative(dir)
     }
 
+    /**
+     * Deletes a file this app can see. For a file of another app, Android either throws or
+     * deletes nothing (0 rows, no error); both mean the user has to consent.
+     */
     private fun delete(row: Row) {
-        try {
+        val deleted = try {
             resolver.delete(row.uri, null, null)
         } catch (e: SecurityException) {
+            0
+        }
+        if (deleted == 0) {
             needsConsent += row.uri
             throw FileOpException(ErrorKind.NeedsConsent, "needs the user's consent: ${row.relativePath}${row.name}")
         }
@@ -119,7 +131,8 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
         val rel = relative(path.dropLast(1))
         val name = path.last()
         // Replace = delete, then write anew. A file of another app needs consent first.
-        findFile(path, includePending = true)?.let { delete(it) }
+        // A finished file first, then an unfinished one of our own (left by a broken link).
+        (findFile(path) ?: findFile(path, includePending = true))?.let { delete(it) }
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -133,14 +146,6 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
             throw FileOpException(ErrorKind.Denied, "MediaStore refused $rel$name: ${e.message}")
         } ?: throw FileOpException(ErrorKind.Io, "MediaStore did not create $rel$name")
 
-        // MediaStore renames ("x (1).flac") when the name is taken by a file this app cannot see.
-        val given = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
-        if (given != name) {
-            resolver.delete(uri, null, null)
-            throw FileOpException(ErrorKind.Denied, "another file already has the name $rel$name")
-        }
-
         val stream = resolver.openOutputStream(uri, "w")
             ?: run {
                 resolver.delete(uri, null, null)
@@ -151,6 +156,14 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
             override fun commit() {
                 val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 resolver.update(uri, done, null, null)
+                // MediaStore picks the final name only now: if the name is taken by a file this
+                // app could not see, it becomes "x (1).wav". Never leave such a copy behind.
+                val given = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                if (given != name) {
+                    resolver.delete(uri, null, null)
+                    throw FileOpException(ErrorKind.Denied, "another file already has the name $rel$name")
+                }
             }
             override fun discard() {
                 try { resolver.delete(uri, null, null) } catch (_: Exception) {}

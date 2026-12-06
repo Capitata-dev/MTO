@@ -321,6 +321,16 @@ impl AoaStorage {
         }
     }
 
+    /// 試験用: `list` の答えをそのまま返す（`own` も含む）。
+    pub fn list_raw(&self, dir: &[String]) -> io::Result<Value> {
+        self.call(
+            json!({"op": "list", "path": dir}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )
+        .map(|(a, _)| a)
+    }
+
     /// ほかの経路で入れたファイルの削除を、スマホでまとめて 1 回確かめてもらう。
     /// 返り値は（確かめたファイルの数, 許可されたか）。確かめるものがなければ (0, false)。
     pub fn ask_consent(&self) -> io::Result<(usize, bool)> {

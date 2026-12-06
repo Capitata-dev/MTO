@@ -46,6 +46,8 @@ fn main() -> ExitCode {
         },
         Some("dev-cleanup") => cleanup(&args[1..]),
         Some("dev-retag") => dev_retag(&args[1..]),
+        Some("dev-aoa-ls") => dev_aoa_ls(&args[1..]),
+        Some("dev-aoa-rm") => dev_aoa_rm(&args[1..]),
         _ => {
             eprintln!(
                 "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto link mtp:<機種名> aoa:<シリアル番号>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
@@ -584,8 +586,18 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     let mut out = out;
     // AOA: ほかの経路で入れた曲は、置き換えや削除にスマホでの確認が要る。まとめて 1 回確かめ、
     // 許可されたら（消えたので）もう一度計画して送る。
-    if !out.failed.is_empty()
-        && let Some((asked, granted)) = storage.ask_pending_consent().unwrap_or(None)
+    let consent = if out.failed.is_empty() {
+        None
+    } else {
+        match storage.ask_pending_consent() {
+            Ok(c) => c,
+            Err(e) => {
+                println!("スマホでの確認を頼めませんでした: {e}");
+                None
+            }
+        }
+    };
+    if let Some((asked, granted)) = consent
         && asked > 0
     {
         println!(
@@ -834,6 +846,59 @@ fn sync_cmd(_: &[String]) -> Res<()> {
 #[cfg(not(windows))]
 fn cleanup(_: &[String]) -> Res<()> {
     Err("今のところ Windows 専用です".into())
+}
+
+/// 試験用: AOA のスマホのフォルダを、下の階層まで一覧する（アプリが作ったファイルか、も出す）。
+/// `mto dev-aoa-ls <シリアル番号> <フォルダ>`
+#[cfg(windows)]
+fn dev_aoa_ls(args: &[String]) -> Res<()> {
+    let serial = args.first().ok_or("シリアル番号を指定してください")?;
+    let dir = split_path(args.get(1).map(String::as_str).unwrap_or("Music"));
+    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    fn walk(s: &mto_device::aoa::AoaStorage, dir: Vec<String>) -> Res<()> {
+        let a = s.list_raw(&dir)?;
+        for e in a["entries"].as_array().into_iter().flatten() {
+            let mut p = dir.clone();
+            p.push(e["name"].as_str().unwrap_or_default().to_owned());
+            if e["dir"].as_bool() == Some(true) {
+                walk(s, p)?;
+            } else {
+                let joined = p.join("/");
+                // MTO_LS_CODEPOINTS=1 なら、ASCII 以外の文字のコードポイントも出す（正規化の違いを見るため）。
+                if std::env::var_os("MTO_LS_CODEPOINTS").is_some() {
+                    let cps: Vec<String> = joined
+                        .chars()
+                        .filter(|c| !c.is_ascii())
+                        .map(|c| format!("{:04X}", c as u32))
+                        .collect();
+                    println!("    {}", cps.join(" "));
+                }
+                println!(
+                    "{}  {} バイト  {}",
+                    joined,
+                    e["size"],
+                    if e["own"].as_bool() == Some(true) {
+                        "アプリが作った"
+                    } else {
+                        "ほかの経路"
+                    }
+                );
+            }
+        }
+        Ok(())
+    }
+    walk(&s, dir)
+}
+
+/// 試験用: AOA のスマホのファイルを 1 つ消す。`mto dev-aoa-rm <シリアル番号> <パス>`
+#[cfg(windows)]
+fn dev_aoa_rm(args: &[String]) -> Res<()> {
+    let serial = args.first().ok_or("シリアル番号を指定してください")?;
+    let path = split_path(args.get(1).ok_or("パスを指定してください")?);
+    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    s.remove(&path)?;
+    println!("削除: {}", path.join("/"));
+    Ok(())
 }
 
 /// 試験用: 1曲を読み、タグを書き直したコピーを `<出力先フォルダ>` に作る。

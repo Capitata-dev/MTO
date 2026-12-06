@@ -102,6 +102,10 @@ class FileServer(
             error(FileOpException(ErrorKind.Denied, e.message ?: "denied")) to null
         } catch (e: java.io.IOException) {
             error(FileOpException(ErrorKind.Io, e.message ?: "I/O error")) to null
+        } catch (e: RuntimeException) {
+            // Anything else from Android (e.g. IllegalArgumentException from MediaStore):
+            // answer it, so the PC does not wait for nothing.
+            error(FileOpException(ErrorKind.Io, "${e.javaClass.simpleName}: ${e.message}")) to null
         }
         link.send(stream, header.toString().toByteArray())
         if (body != null) link.send(stream, body)
