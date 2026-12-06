@@ -506,8 +506,7 @@ fn send(
 ) -> io::Result<()> {
     let (_, dir) = dest.split_last().ok_or(io::ErrorKind::InvalidInput)?;
     storage.create_dir_all(dir)?;
-    let mut f = std::fs::File::open(src)?;
-    storage.write_file(dest, &mut f, size)
+    storage.write_from_file(dest, src, size)
 }
 
 #[cfg(test)]

@@ -48,6 +48,18 @@ pub trait DeviceStorage {
         }
     }
 
+    /// PC のファイルを書く。中身を先に確かめたい経路（AOA は書く前に SHA-256 を送る）は、これを上書きする。
+    fn write_from_file(&self, path: &[String], src: &std::path::Path, size: u64) -> io::Result<()> {
+        let mut f = std::fs::File::open(src)?;
+        self.write_file(path, &mut f, size)
+    }
+
+    /// 利用者の確認が要るため止めた操作（AOA では、ほかの経路で入れたファイルの置き換えや削除）を、
+    /// まとめて 1 回確かめてもらう。返り値は（確かめた数, 許可されたか）。確かめる仕組みがない経路は None。
+    fn ask_pending_consent(&self) -> io::Result<Option<(usize, bool)>> {
+        Ok(None)
+    }
+
     /// バイト列をそのまま書く。
     fn write_bytes(&self, path: &[String], data: &[u8]) -> io::Result<()> {
         self.write_file(path, &mut &data[..], data.len() as u64)

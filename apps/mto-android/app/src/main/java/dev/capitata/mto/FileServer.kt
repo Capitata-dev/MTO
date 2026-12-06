@@ -1,0 +1,202 @@
+package dev.capitata.mto
+
+import dev.capitata.aoalink.AccessoryLink
+import dev.capitata.aoalink.Event
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Serves the MTO file protocol, version 1 (docs/aoa-route.md), on an introduced link.
+ *
+ * One request per stream: the first DATA frame on a new stream is the request header
+ * (JSON), more DATA frames are the body (`write` only), END closes the request. The
+ * answer goes back on the same stream: a header frame, a body (`read` only), END.
+ *
+ * Paths are lists of names from the top: `["Music", …]` goes to MediaStore, `[".mto", …]`
+ * to the app's own storage, and `[]` lists both.
+ */
+class FileServer(
+    private val link: AccessoryLink,
+    private val music: MusicStore,
+    private val private: PrivateStore,
+    private val info: () -> JSONObject,
+    private val askConsent: (List<android.net.Uri>) -> Boolean,
+    private val onActivity: (String) -> Unit,
+) {
+    private class Request(val stream: Int, val header: JSONObject) {
+        var writer: Writer? = null
+        var error: FileOpException? = null
+    }
+
+    private var current: Request? = null
+
+    /** Runs until the PC says BYE. Throws when the link breaks. */
+    fun serve() {
+        while (true) {
+            when (val e = link.receive()) {
+                is Event.Data -> data(e.stream, e.payload)
+                is Event.End -> end(e.stream)
+                is Event.Bye -> {
+                    current?.writer?.abort()
+                    return
+                }
+            }
+        }
+    }
+
+    private fun data(stream: Int, payload: ByteArray) {
+        val cur = current
+        if (cur == null || cur.stream != stream) {
+            // A new request. An unfinished one is given up.
+            cur?.writer?.abort()
+            val header = try {
+                JSONObject(String(payload, Charsets.UTF_8))
+            } catch (e: Exception) {
+                current = Request(stream, JSONObject()).apply {
+                    error = FileOpException(ErrorKind.BadRequest, "header is not JSON")
+                }
+                return
+            }
+            val req = Request(stream, header)
+            current = req
+            if (header.optString("op") == "write") {
+                try {
+                    val path = path(header)
+                    onActivity(path.joinToString("/"))
+                    req.writer = store(path).beginWrite(path, header.getLong("size"), header.getString("sha256"))
+                } catch (e: FileOpException) {
+                    req.error = e
+                } catch (e: Exception) {
+                    req.error = FileOpException(ErrorKind.BadRequest, e.message ?: "bad write request")
+                }
+            }
+            return
+        }
+        // Body of a write.
+        val w = cur.writer ?: return // already failed; the rest is dropped
+        try {
+            w.write(payload)
+        } catch (e: FileOpException) {
+            w.abort()
+            cur.writer = null
+            cur.error = e
+        }
+    }
+
+    private fun end(stream: Int) {
+        val req = current?.takeIf { it.stream == stream }
+        current = null
+        if (req == null) {
+            // END without a header: an empty request.
+            link.send(stream, error(FileOpException(ErrorKind.BadRequest, "empty request")).toString().toByteArray())
+            link.end(stream)
+            return
+        }
+        // Work out the answer first; only sending it may fail because of the link.
+        val (header, body) = try {
+            req.error?.let { throw it }
+            handle(req)
+        } catch (e: FileOpException) {
+            error(e) to null
+        } catch (e: SecurityException) {
+            error(FileOpException(ErrorKind.Denied, e.message ?: "denied")) to null
+        } catch (e: java.io.IOException) {
+            error(FileOpException(ErrorKind.Io, e.message ?: "I/O error")) to null
+        }
+        link.send(stream, header.toString().toByteArray())
+        if (body != null) link.send(stream, body)
+        link.end(stream)
+    }
+
+    /** Returns the answer header (with `ok`) and, for `read`, the body. */
+    private fun handle(req: Request): Pair<JSONObject, ByteArray?> {
+        val h = req.header
+        return when (h.optString("op")) {
+            "info" -> ok(info()) to null
+            "list" -> {
+                val path = path(h)
+                val entries = if (path.isEmpty()) {
+                    buildList {
+                        add(Entry(MusicStore.MUSIC, true, 0, false))
+                        if (private.exists()) add(Entry(MARKER_DIR, true, 0, true))
+                    }
+                } else {
+                    store(path).list(path)
+                }
+                val arr = JSONArray()
+                for (e in entries) {
+                    arr.put(JSONObject().put("name", e.name).put("dir", e.isDir).put("size", e.size).put("own", e.own))
+                }
+                ok(JSONObject().put("entries", arr)) to null
+            }
+            "mkdir" -> {
+                val path = path(h)
+                if (path.isNotEmpty()) store(path).mkdir(path)
+                ok(JSONObject()) to null
+            }
+            "write" -> {
+                val w = req.writer ?: throw FileOpException(ErrorKind.BadRequest, "no writer")
+                w.finish()
+                ok(JSONObject()) to null
+            }
+            "read" -> {
+                val path = path(h)
+                val bytes = store(path).read(path).use { it.readBytes() }
+                ok(JSONObject().put("size", bytes.size)) to bytes
+            }
+            "remove" -> {
+                val path = path(h)
+                if (path.isEmpty()) throw FileOpException(ErrorKind.Denied, "cannot remove the top")
+                onActivity(path.joinToString("/"))
+                store(path).remove(path)
+                ok(JSONObject()) to null
+            }
+            "consent" -> {
+                val uris = music.needsConsent.toList()
+                val granted = uris.isNotEmpty() && askConsent(uris)
+                if (granted) music.needsConsent.clear()
+                ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
+            }
+            else -> throw FileOpException(ErrorKind.BadRequest, "unknown op: ${h.optString("op")}")
+        }
+    }
+
+    private fun path(h: JSONObject): List<String> {
+        val a = h.optJSONArray("path") ?: throw FileOpException(ErrorKind.BadRequest, "no path")
+        val p = List(a.length()) { a.getString(it) }
+        checkPath(p)
+        return p
+    }
+
+    private fun store(path: List<String>): Store = when (path.firstOrNull()) {
+        MusicStore.MUSIC -> music
+        MARKER_DIR -> PrivateView(private)
+        else -> throw FileOpException(ErrorKind.Denied, "only Music/ and .mto/ are used")
+    }
+
+    private fun ok(o: JSONObject) = o.put("ok", true)
+
+    private fun error(e: FileOpException): JSONObject =
+        JSONObject().put("ok", false).put("kind", e.kind.wire).put("message", e.message ?: "")
+
+    /** [PrivateStore] takes paths below `.mto/`; this strips the leading `.mto`. */
+    private class PrivateView(private val s: PrivateStore) : Store {
+        override fun list(dir: List<String>) = s.list(dir.drop(1))
+        override fun mkdir(dir: List<String>) = s.mkdir(dir.drop(1))
+        override fun beginWrite(path: List<String>, size: Long, sha256: String) = s.beginWrite(path.drop(1), size, sha256)
+        override fun read(path: List<String>) = s.read(path.drop(1))
+        override fun remove(path: List<String>) {
+            if (path.size == 1) {
+                // `.mto` itself: everything inside.
+                s.list(emptyList()).forEach { s.remove(listOf(it.name)) }
+            } else {
+                s.remove(path.drop(1))
+            }
+        }
+    }
+
+    companion object {
+        const val MARKER_DIR = ".mto"
+        const val PROTOCOL = 1
+    }
+}

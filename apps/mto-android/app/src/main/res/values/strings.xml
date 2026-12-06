@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Music Take-Out</string>
+    <!-- Placeholders until the phone app's screens are designed. -->
+    <string name="channel_link">接続</string>
+    <string name="channel_consent">確認</string>
+    <string name="notify_connected">PC と接続中</string>
+    <string name="notify_consent">ファイルの削除を確認してください</string>
+</resources>

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/mto-app"]
+# aoa-link and winusb-swap are their own repositories (submodules), not members.
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"

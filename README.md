@@ -97,7 +97,9 @@ See [the privacy notice](PRIVACY.md).
 
 You need Windows 11, Rust (stable, with the MSVC toolchain), the Visual
 Studio Build Tools with the C++ workload and its CMake tools (for libFLAC), and
-Node.js for the window's page.
+Node.js for the window's page. `crates/mto-device` uses two of our own
+libraries as git submodules in `third_party/`, so clone with
+`git clone --recurse-submodules` (or run `git submodule update --init`).
 
 ```powershell
 cd apps\mto-app\ui
@@ -125,10 +127,12 @@ cd apps\mto-app
 | Path | Contents |
 | --- | --- |
 | `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion, sync, and CD import (disc ID, MusicBrainz lookup, FLAC). No Windows code. |
-| `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, and reading CDs. |
+| `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, AOA (USB link to the phone app), and reading CDs. |
 | `crates/mto-cli` | The `mto` command (prototype). |
 | `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
-| `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md). |
+| `apps/mto-android` | The phone app for the AOA route (Kotlin; the screens are placeholders until designed). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). |
+| `third_party/aoa-link`, `third_party/winusb-swap` | Submodules: [aoa-link](https://github.com/Capitata-dev/aoa-link) (AOA link, PC and phone) and [winusb-swap](https://github.com/Capitata-dev/winusb-swap) (WinUSB for a moment, on Windows). |
+| `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md), [the AOA route](docs/aoa-route.md). |
 | `scripts` | `verify.ps1`, `fetch-ffmpeg.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |
 
 ## Contributing

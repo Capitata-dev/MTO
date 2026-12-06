@@ -1,0 +1,574 @@
+//! AOA 経路（docs/aoa-route.md）。
+//!
+//! Android スマホを AOA（Android Open Accessory）に切り替え、aoa-link の上で MTO のファイル操作の
+//! 約束（版 1）を話す。スマホ側は MTO のアプリ（apps/mto-android）。
+//!
+//! Windows では、スマホに一時的に WinUSB を付ける必要がある（winusb-swap）。
+//! - winusb-swap のサービス（`winusb-swap-MusicTakeOut`）が入っていれば、それに頼む。
+//! - 入っていなければ、このプロセスが自分で付け替える（管理者で動かす必要がある）。
+//!
+//! つながっているあいだは、アクセサリーの機器に WinUSB を付けたままにする。外すと USB が
+//! つなぎ直され、スマホがアクセサリーモードを抜けることがある。
+
+use aoa_link::{Event, Identity, Link, accessory};
+use mto_core::storage::{DeviceStorage, Entry};
+use nusb::{DeviceInfo, MaybeFuture};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::cell::{Cell, RefCell};
+use std::io::{self, Read};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// aoa-link のハンドシェイクで名乗るアプリ ID（スマホ側アプリと同じ）。
+pub const APP_ID: &str = "dev.capitata.mto";
+/// winusb-swap のアプリ名（サービスは `winusb-swap-MusicTakeOut`）。
+pub const SWAP_APP: &str = "MusicTakeOut";
+/// ファイル操作の約束の版。
+pub const PROTOCOL: u64 = 1;
+
+/// 切り替えのときにスマホに伝える名前。スマホ側アプリの `accessory_filter.xml` と合わせる。
+pub fn identity() -> Identity {
+    Identity {
+        manufacturer: "Capitata".into(),
+        model: "MusicTakeOut".into(),
+        description: "Music Take-Out".into(),
+        version: "1".into(),
+        uri: "https://github.com/Capitata-dev".into(),
+        serial: "0".into(),
+    }
+}
+
+/// ハンドシェイクを待つ長さ。初めての機器では、スマホで「このアプリで開くか」を選んでもらう時間も要る。
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+/// すでにアクセサリーモードのとき、待っているはずのスマホ側アプリの応答を待つ長さ。
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// ふつうの要求の答えを待つ長さ。
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+/// 削除の確認（スマホで利用者が答える）を待つ長さ。スマホ側は 5 分で諦める。
+const CONSENT_TIMEOUT: Duration = Duration::from_secs(330);
+/// ファイルを送るときの 1 回の大きさ。
+const CHUNK: usize = 1 << 20;
+
+/// つながっている Android スマホ（AOA に切り替える前の MTP の機器か、切り替え後のアクセサリー）。
+#[derive(Debug, Clone)]
+pub struct Phone {
+    pub serial: String,
+    pub instance_id: String,
+    /// 製品名（分からなければ空）。
+    pub product: String,
+    /// すでにアクセサリーモードか。
+    pub accessory: bool,
+}
+
+/// AOA で使えそうなスマホの一覧。MTP のインターフェース（クラス 6）を持つ USB 機器と、
+/// アクセサリーモードの機器（ドライバーがないので Windows の一覧から探す）。
+pub fn list_phones() -> Vec<Phone> {
+    let mut out = Vec::new();
+    for id in winusb_swap::android_accessories() {
+        if let Some(serial) = serial_of(&id) {
+            out.push(Phone {
+                serial,
+                instance_id: id,
+                product: String::new(),
+                accessory: true,
+            });
+        }
+    }
+    if let Ok(devices) = nusb::list_devices().wait() {
+        for d in devices {
+            let Some(serial) = d.serial_number().map(str::to_owned) else {
+                continue;
+            };
+            if out.iter().any(|p| p.serial.eq_ignore_ascii_case(&serial)) {
+                continue;
+            }
+            let accessory = accessory::is_accessory(&d);
+            if accessory || d.interfaces().any(|i| i.class() == 6) {
+                out.push(Phone {
+                    serial,
+                    instance_id: d.instance_id().to_string_lossy().into_owned(),
+                    product: d.product_string().unwrap_or_default().to_owned(),
+                    accessory,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn serial_of(instance_id: &str) -> Option<String> {
+    instance_id.rsplit('\\').next().map(str::to_owned)
+}
+
+enum Held {
+    Local(#[allow(dead_code)] winusb_swap::Swap),
+    Remote(#[allow(dead_code)] winusb_swap::client::RemoteSwap),
+}
+
+fn swap_err(e: winusb_swap::Error) -> io::Error {
+    io::Error::other(format!("WinUSB の付け替えに失敗しました: {e}"))
+}
+
+fn link_err(e: aoa_link::Error) -> io::Error {
+    match e {
+        aoa_link::Error::Timeout => {
+            io::Error::new(io::ErrorKind::TimedOut, "スマホから応答がありません")
+        }
+        aoa_link::Error::Closed => io::Error::new(
+            io::ErrorKind::ConnectionAborted,
+            "スマホとのつながりが切れました",
+        ),
+        aoa_link::Error::Io(e) => e,
+        other => io::Error::other(other.to_string()),
+    }
+}
+
+/// 機器に WinUSB を付け、nusb から見えるまで待つ。
+fn hold(instance_id: &str, via_service: bool) -> io::Result<(Held, DeviceInfo)> {
+    let held = if via_service {
+        Held::Remote(
+            winusb_swap::client::swap_via_service(SWAP_APP, instance_id).map_err(swap_err)?,
+        )
+    } else {
+        let s = winusb_swap::swap(instance_id, SWAP_APP).map_err(swap_err)?;
+        s.wait_device_path(Duration::from_secs(15))
+            .map_err(swap_err)?;
+        Held::Local(s)
+    };
+    let t = Instant::now();
+    loop {
+        if let Ok(mut list) = nusb::list_devices().wait()
+            && let Some(d) = list.find(|d| {
+                d.instance_id()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(instance_id)
+                    && d.driver().is_some_and(|x| x.eq_ignore_ascii_case("winusb"))
+            })
+        {
+            return Ok((held, d));
+        }
+        if t.elapsed() > Duration::from_secs(10) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "WinUSB を付けた機器が見えません",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn wait_accessory(serial: &str, timeout: Duration) -> Option<String> {
+    let t = Instant::now();
+    loop {
+        let found = winusb_swap::android_accessories()
+            .into_iter()
+            .find(|id| serial_of(id).is_some_and(|s| s.eq_ignore_ascii_case(serial)));
+        if found.is_some() || t.elapsed() > timeout {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn usb_err(e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(e.to_string())
+}
+
+fn not_accessory() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "スマホがアクセサリーモードになりません",
+    )
+}
+
+/// 機器（MTP でもアクセサリーでもよい）に、アクセサリーモードへの切り替えを要求する。
+fn kick(instance_id: &str, via_service: bool) -> io::Result<()> {
+    let (_held, info) = hold(instance_id, via_service)?;
+    let device = info.open().wait().map_err(usb_err)?;
+    let interface = device.claim_interface(0).wait().map_err(usb_err)?;
+    accessory::start(&interface, &identity()).map_err(|e| match e {
+        aoa_link::Error::NotSupported => io::Error::new(
+            io::ErrorKind::Unsupported,
+            "このスマホは AOA に対応していません",
+        ),
+        other => link_err(other),
+    })?;
+    Ok(())
+}
+
+/// アクセサリーの機器に WinUSB を付け、スマホ側アプリとハンドシェイクする。
+fn attach(
+    instance_id: &str,
+    via_service: bool,
+    timeout: Duration,
+) -> io::Result<(Held, nusb::Device, Link)> {
+    let (held, info) = hold(instance_id, via_service)?;
+    let device = info.open().wait().map_err(usb_err)?;
+    let link = Link::open(&device, APP_ID, timeout).map_err(|e| match e {
+        aoa_link::Error::Timeout => io::Error::new(
+            io::ErrorKind::TimedOut,
+            "スマホの MTO アプリが応答しません。アプリが入っているか、スマホの画面を確かめてください",
+        ),
+        other => link_err(other),
+    })?;
+    Ok((held, device, link))
+}
+
+/// AOA でつないだスマホの保存領域。`Music/` は MediaStore、`.mto/` はスマホ側アプリの中に置かれる。
+/// 落とすと BYE を送り、WinUSB を外す（スマホは抜くまでアクセサリーモードのまま）。
+pub struct AoaStorage {
+    // 落とす順: つながり → 機器 → WinUSB。
+    link: RefCell<Option<Link>>,
+    _device: nusb::Device,
+    _held: Held,
+    next_stream: Cell<u32>,
+    serial: String,
+    info: Value,
+}
+
+/// スマホの情報（`info` の答え）。
+#[derive(Debug, Clone)]
+pub struct PhoneInfo {
+    pub model: String,
+    pub manufacturer: String,
+    pub android: String,
+    pub app: String,
+    pub free: u64,
+    pub total: u64,
+    /// 音楽の読み取りの許可があるか。ないと、ほかの経路で入れた曲が見えない。
+    pub read_media: bool,
+}
+
+enum Body<'a> {
+    None,
+    Bytes(&'a [u8]),
+    File(&'a Path),
+}
+
+impl AoaStorage {
+    /// シリアル番号のスマホを AOA に切り替えてつなぐ。
+    pub fn connect(serial: &str) -> io::Result<Self> {
+        let via_service = winusb_swap::client::service_installed(SWAP_APP);
+        let (held, device, link) = match wait_accessory(serial, Duration::ZERO) {
+            // すでにアクセサリーモード: 前の同期のあと、スマホ側アプリが待っているはず。
+            // 応答がなければ（アプリが終わっていたら）、もう一度切り替えを要求して Android にアプリを起こしてもらう。
+            Some(id) => match attach(&id, via_service, RECONNECT_TIMEOUT) {
+                Ok(x) => x,
+                Err(_) => {
+                    kick(&id, via_service)?;
+                    // 切り替えの要求で USB がつなぎ直されるので、いったん消えるのを待つ。
+                    std::thread::sleep(Duration::from_secs(2));
+                    let id = wait_accessory(serial, Duration::from_secs(15))
+                        .ok_or_else(not_accessory)?;
+                    attach(&id, via_service, HANDSHAKE_TIMEOUT)?
+                }
+            },
+            None => {
+                let phone = list_phones()
+                    .into_iter()
+                    .find(|p| p.serial.eq_ignore_ascii_case(serial))
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::NotFound,
+                            format!("スマホ（シリアル番号 {serial}）が見つかりません"),
+                        )
+                    })?;
+                kick(&phone.instance_id, via_service)?;
+                let id =
+                    wait_accessory(serial, Duration::from_secs(15)).ok_or_else(not_accessory)?;
+                attach(&id, via_service, HANDSHAKE_TIMEOUT)?
+            }
+        };
+        let mut s = Self {
+            link: RefCell::new(Some(link)),
+            _device: device,
+            _held: held,
+            next_stream: Cell::new(1),
+            serial: serial.to_owned(),
+            info: Value::Null,
+        };
+        let (info, _) = s.call(json!({"op": "info"}), Body::None, ANSWER_TIMEOUT)?;
+        if info["protocol"].as_u64() != Some(PROTOCOL) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "スマホの MTO アプリの約束の版が違います（{}）。アプリを更新してください",
+                    info["protocol"]
+                ),
+            ));
+        }
+        s.info = info;
+        Ok(s)
+    }
+
+    pub fn serial(&self) -> &str {
+        &self.serial
+    }
+
+    /// つないだときのスマホの情報。
+    pub fn phone_info(&self) -> PhoneInfo {
+        let i = &self.info;
+        let s = |k: &str| i[k].as_str().unwrap_or_default().to_owned();
+        PhoneInfo {
+            model: s("model"),
+            manufacturer: s("manufacturer"),
+            android: s("android"),
+            app: s("app"),
+            free: i["free"].as_u64().unwrap_or(0),
+            total: i["total"].as_u64().unwrap_or(0),
+            read_media: i["read_media"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// ほかの経路で入れたファイルの削除を、スマホでまとめて 1 回確かめてもらう。
+    /// 返り値は（確かめたファイルの数, 許可されたか）。確かめるものがなければ (0, false)。
+    pub fn ask_consent(&self) -> io::Result<(usize, bool)> {
+        let (a, _) = self.call(json!({"op": "consent"}), Body::None, CONSENT_TIMEOUT)?;
+        Ok((
+            a["asked"].as_u64().unwrap_or(0) as usize,
+            a["granted"].as_bool().unwrap_or(false),
+        ))
+    }
+
+    /// 要求を 1 つ送り、答えの見出しと中身を受け取る。
+    fn call(
+        &self,
+        header: Value,
+        body: Body<'_>,
+        timeout: Duration,
+    ) -> io::Result<(Value, Vec<u8>)> {
+        let mut guard = self.link.borrow_mut();
+        let link = guard.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "スマホとのつながりが切れました",
+            )
+        })?;
+        let stream = self.next_stream.get();
+        self.next_stream.set(stream.wrapping_add(1).max(1));
+
+        let result = (|| {
+            let tx = &mut link.sender;
+            tx.send(stream, header.to_string().as_bytes())
+                .map_err(link_err)?;
+            match body {
+                Body::None => {}
+                Body::Bytes(b) => tx.send(stream, b).map_err(link_err)?,
+                Body::File(p) => {
+                    let mut f = std::fs::File::open(p)?;
+                    let mut buf = vec![0u8; CHUNK];
+                    loop {
+                        let n = f.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        tx.send(stream, &buf[..n]).map_err(link_err)?;
+                    }
+                }
+            }
+            tx.end(stream).map_err(link_err)?;
+
+            let deadline = Instant::now() + timeout;
+            let mut answer: Option<Value> = None;
+            let mut data = Vec::new();
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "スマホから答えがありません",
+                    ));
+                }
+                match link.receiver.recv(left).map_err(link_err)? {
+                    None => continue,
+                    Some(Event::Data { stream: s, payload }) if s == stream => {
+                        if answer.is_none() {
+                            answer = Some(serde_json::from_slice(&payload).map_err(|e| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    format!("スマホの答えが読めません: {e}"),
+                                )
+                            })?);
+                        } else {
+                            data.extend_from_slice(&payload);
+                        }
+                    }
+                    Some(Event::End { stream: s }) if s == stream => break,
+                    Some(Event::Bye { reason }) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::ConnectionAborted,
+                            format!("スマホがつながりを閉じました: {reason}"),
+                        ));
+                    }
+                    Some(_) => {} // ほかのストリームの残り
+                }
+            }
+            let answer = answer.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "スマホの答えが空です")
+            })?;
+            if answer["ok"].as_bool() != Some(true) {
+                return Err(answer_error(&answer));
+            }
+            Ok((answer, data))
+        })();
+        // つながりが壊れたら、もう使わない。
+        if let Err(e) = &result
+            && matches!(
+                e.kind(),
+                io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut
+            )
+        {
+            *guard = None;
+        }
+        result
+    }
+
+    fn write(&self, path: &[String], size: u64, sha256: String, body: Body<'_>) -> io::Result<()> {
+        self.call(
+            json!({"op": "write", "path": path, "size": size, "sha256": sha256}),
+            body,
+            ANSWER_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+}
+
+fn hex(d: &[u8]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// スマホが返した失敗を io::Error にする。
+fn answer_error(a: &Value) -> io::Error {
+    let msg = a["message"].as_str().unwrap_or_default();
+    match a["kind"].as_str().unwrap_or_default() {
+        "not_found" => io::Error::new(io::ErrorKind::NotFound, msg.to_owned()),
+        "needs_consent" => io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "ほかの経路で入れたファイルなので、スマホでの確認が必要です",
+        ),
+        "denied" => io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("スマホが断りました: {msg}"),
+        ),
+        "no_space" => io::Error::new(io::ErrorKind::StorageFull, "スマホの空きが足りません"),
+        "bad_request" => io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("要求の形が違います: {msg}"),
+        ),
+        _ => io::Error::other(format!("スマホで失敗しました: {msg}")),
+    }
+}
+
+/// `needs_consent` の失敗か（確かめれば進められる）。
+pub fn needs_consent(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied && e.to_string().starts_with("ほかの経路で")
+}
+
+impl DeviceStorage for AoaStorage {
+    fn label(&self) -> String {
+        format!("{}（AOA）", self.phone_info().model)
+    }
+
+    fn free_bytes(&self) -> Option<u64> {
+        self.call(json!({"op": "info"}), Body::None, ANSWER_TIMEOUT)
+            .ok()
+            .and_then(|(a, _)| a["free"].as_u64())
+    }
+
+    fn list(&self, dir: &[String]) -> io::Result<Vec<Entry>> {
+        let (a, _) = self.call(
+            json!({"op": "list", "path": dir}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )?;
+        Ok(a["entries"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .map(|e| Entry {
+                        name: e["name"].as_str().unwrap_or_default().to_owned(),
+                        is_dir: e["dir"].as_bool().unwrap_or(false),
+                        size: e["size"].as_u64().unwrap_or(0),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    fn create_dir_all(&self, dir: &[String]) -> io::Result<()> {
+        self.call(
+            json!({"op": "mkdir", "path": dir}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    fn write_file(&self, path: &[String], src: &mut dyn Read, size: u64) -> io::Result<()> {
+        // 小さいもの（目印や記録）向け。曲は write_from_file を通る。
+        let mut data = Vec::with_capacity(size as usize);
+        src.read_to_end(&mut data)?;
+        if data.len() as u64 != size {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "大きさが合いません",
+            ));
+        }
+        let sha = hex(&Sha256::digest(&data));
+        self.write(path, size, sha, Body::Bytes(&data))
+    }
+
+    fn write_from_file(&self, path: &[String], src: &Path, size: u64) -> io::Result<()> {
+        // 先に SHA-256 を計算する（スマホは受け取りながら確かめ、合わなければ捨てる）。
+        let mut f = std::fs::File::open(src)?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; CHUNK];
+        let mut n_total = 0u64;
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            n_total += n as u64;
+        }
+        if n_total != size {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "大きさが合いません",
+            ));
+        }
+        self.write(path, size, hex(&h.finalize()), Body::File(src))
+    }
+
+    fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>> {
+        self.call(
+            json!({"op": "read", "path": path}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )
+        .map(|(_, d)| d)
+    }
+
+    fn remove(&self, path: &[String]) -> io::Result<()> {
+        self.call(
+            json!({"op": "remove", "path": path}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    fn ask_pending_consent(&self) -> io::Result<Option<(usize, bool)>> {
+        self.ask_consent().map(Some)
+    }
+}
+
+impl Drop for AoaStorage {
+    fn drop(&mut self) {
+        if let Some(link) = self.link.get_mut().as_mut() {
+            let _ = link.sender.bye("done");
+        }
+    }
+}

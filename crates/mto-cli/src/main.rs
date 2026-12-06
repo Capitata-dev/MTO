@@ -3,6 +3,7 @@
 //! ```text
 //! mto devices
 //! mto link <USB の送り先> phonelink:<機種名>  … モバイル連携のフォルダを、登録済みの機器と結び付ける
+//! mto link mtp:<機種名> aoa:<シリアル番号>     … AOA のスマホ側アプリに、MTP で登録した機器の目印と記録を写す
 //! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
 //!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus]
 //!          [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <ffmpeg.exe>] [--list]
@@ -15,7 +16,8 @@
 //! ```
 //!
 //! 送り先は `F:` のようなドライブか、`mtp:Pixel 7a` のような MTP 機器の名前（一部でよい）、
-//! `phonelink:Pixel 7a` のようなモバイル連携のスマホの名前（docs/device-connections.md）。
+//! `phonelink:Pixel 7a` のようなモバイル連携のスマホの名前（docs/device-connections.md）、
+//! `aoa:<シリアル番号>` の AOA でつなぐスマホ（docs/aoa-route.md。スマホ側に MTO のアプリが要る）。
 
 use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
@@ -46,7 +48,7 @@ fn main() -> ExitCode {
         Some("dev-retag") => dev_retag(&args[1..]),
         _ => {
             eprintln!(
-                "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
+                "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto link mtp:<機種名> aoa:<シリアル番号>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
             );
             return ExitCode::from(2);
         }
@@ -104,6 +106,18 @@ fn devices() -> Res<()> {
             );
         }
     }
+    for p in mto_device::aoa::list_phones() {
+        println!(
+            "aoa:{}  AOA{}  {}",
+            p.serial,
+            if p.accessory {
+                "（アクセサリーモード）"
+            } else {
+                ""
+            },
+            p.product
+        );
+    }
     let settings = Settings::load_from(&Settings::default_path())?;
     for r in mto_device::phonelink::list_roots() {
         let linked = match settings.links.get(&phone_link_key(&r.folder)) {
@@ -146,10 +160,13 @@ fn link_cmd(args: &[String]) -> Res<()> {
     let wired = args
         .first()
         .ok_or("USB でつないだ送り先を指定してください（mtp:Pixel 7a など）")?;
+    if let Some(serial) = args.get(1).and_then(|a| a.strip_prefix("aoa:")) {
+        return link_aoa(wired, serial);
+    }
     let name = args
         .get(1)
         .and_then(|a| a.strip_prefix("phonelink:"))
-        .ok_or("2つ目にモバイル連携の送り先を指定してください（phonelink:Pixel 7a）")?;
+        .ok_or("2つ目にモバイル連携の送り先（phonelink:Pixel 7a）か AOA の送り先（aoa:<シリアル番号>）を指定してください")?;
     if wired.starts_with("phonelink:") {
         return Err("1つ目は USB でつないだ送り先にしてください".into());
     }
@@ -184,6 +201,37 @@ fn link_cmd(args: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// MTP で登録した機器の目印と同期の記録を、AOA のスマホ側アプリの `.mto` に写す。
+/// こうすると、AOA でも同じ機器として扱い、MTP で入れた曲を MTO の曲として扱える。
+#[cfg(windows)]
+fn link_aoa(wired: &str, serial: &str) -> Res<()> {
+    if !wired.starts_with("mtp:") {
+        return Err("1つ目は MTP の送り先にしてください（mtp:Pixel 7a）".into());
+    }
+    // MTP と AOA は同時に使えないので、先に MTP から読んでおく。
+    let (m, manifest) = {
+        let storage = open_target(wired)?;
+        let m = marker::read_marker(storage.as_ref())?
+            .ok_or("この機器はまだ登録されていません。先に MTP で一度同期してください")?;
+        (m, Manifest::load(storage.as_ref())?)
+    };
+    let aoa = open_target(&format!("aoa:{serial}"))?;
+    if let Some(old) = marker::read_marker(aoa.as_ref())?
+        && old.id != m.id
+    {
+        println!("スマホ側アプリの目印（{}）を置き換えます", old.id);
+    }
+    marker::write_marker(aoa.as_ref(), &m)?;
+    manifest.save(aoa.as_ref())?;
+    println!(
+        "結び付けました: {wired} ＝ {}（機器の ID {}、記録 {} 曲）",
+        aoa.label(),
+        m.id,
+        manifest.files.len()
+    );
+    Ok(())
+}
+
 /// 送り先の文字列から保存領域を開く。
 #[cfg(windows)]
 fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
@@ -193,6 +241,23 @@ fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
         return Ok(Box::new(mto_device::phonelink::PhoneLinkStorage::new(
             find_phone_link(name)?,
         )));
+    }
+    if let Some(serial) = target.strip_prefix("aoa:") {
+        println!(
+            "AOA に切り替えてつなぎます（初めてのときは、スマホで MTO のアプリを選んでください）"
+        );
+        let s = mto_device::aoa::AoaStorage::connect(serial)?;
+        let i = s.phone_info();
+        println!(
+            "スマホ: {} {}  Android {}  MTO アプリ {}",
+            i.manufacturer, i.model, i.android, i.app
+        );
+        if !i.read_media {
+            println!(
+                "注意: スマホ側アプリに音楽の読み取りの許可がありません。ほかの経路で入れた曲が見えないので、アプリを開いて許可してください"
+            );
+        }
+        return Ok(Box::new(s));
     }
     if let Some(name) = target.strip_prefix("mtp:") {
         let info = mtp::list_devices()?
@@ -248,17 +313,18 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         .ok_or("ライブラリのフォルダを指定してください")?;
     let target = args
         .get(1)
-        .ok_or("送り先を指定してください（F: や mtp:Pixel 7a）")?;
+        .ok_or("送り先を指定してください（F: や mtp:Pixel 7a、aoa:<シリアル番号>）")?;
     let music_dir = split_path(flag_value(args, "--music-dir").unwrap_or("Music"));
     let dry_run = args.iter().any(|a| a == "--dry-run");
     // 機器の種類（鳴らせる形式）。指定がなければ、MTP は Android スマホ、ドライブは DAP とみなす。
     let wireless = target.starts_with("phonelink:");
-    let device_kind =
-        flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") || wireless {
+    let device_kind = flag_value(args, "--device").unwrap_or(
+        if target.starts_with("mtp:") || target.starts_with("aoa:") || wireless {
             "android"
         } else {
             "dap"
-        });
+        },
+    );
     let cap = match device_kind {
         "android" => Capability::android(),
         "dap" => Capability::dap(),
@@ -515,6 +581,57 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             Progress::Done { .. } => {}
         },
     )?;
+    let mut out = out;
+    // AOA: ほかの経路で入れた曲は、置き換えや削除にスマホでの確認が要る。まとめて 1 回確かめ、
+    // 許可されたら（消えたので）もう一度計画して送る。
+    if !out.failed.is_empty()
+        && let Some((asked, granted)) = storage.ask_pending_consent().unwrap_or(None)
+        && asked > 0
+    {
+        println!(
+            "スマホで、ほかの経路で入れた {asked} 個のファイルの削除を確かめてもらいました: {}",
+            if granted {
+                "許可"
+            } else {
+                "拒否（そのまま残します）"
+            }
+        );
+        if granted {
+            let plan = sync::plan(
+                &lib,
+                storage.as_ref(),
+                &manifest,
+                &music_dir,
+                &LayoutOptions::default(),
+                |t| format::decide_with(t, preset, &cap, info),
+            )?;
+            let again = sync::execute_with(
+                &lib,
+                storage.as_ref(),
+                &mut manifest,
+                &plan,
+                cache.as_ref(),
+                &|| false,
+                &mut save,
+                |p| {
+                    if let Progress::Start {
+                        index, total, dest, ..
+                    } = p
+                    {
+                        println!("[{}/{}] {}", index + 1, total, dest.join("/"));
+                    } else if let Progress::Failed { error, .. } = p {
+                        println!("    失敗: {error}");
+                    }
+                },
+            )?;
+            out.copied += again.copied;
+            out.adopted += again.adopted;
+            out.encoded += again.encoded;
+            out.replaced += again.replaced;
+            out.bytes += again.bytes;
+            out.failed = again.failed;
+        }
+    }
     let secs = t.elapsed().as_secs_f64();
     println!(
         "完了: 送った {} 曲（うち今回変換 {} 曲、置き換えて消した古いファイル {}、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
