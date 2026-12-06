@@ -42,6 +42,8 @@ pub fn identity() -> Identity {
 /// ハンドシェイクを待つ長さ。初めての機器では、スマホで「このアプリで開くか」を選んでもらう時間も要る。
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// すでにアクセサリーモードのとき、待っているはずのスマホ側アプリの応答を待つ長さ。
+/// すでにあったアクセサリーに WinUSB を付けてから、残るかを見るまでの間。
+const SETTLE: Duration = Duration::from_millis(1500);
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// ふつうの要求の答えを待つ長さ。
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -240,8 +242,25 @@ fn attach(
     instance_id: &str,
     via_service: bool,
     timeout: Duration,
+    settle: bool,
 ) -> io::Result<(Held, nusb::Device, Link)> {
     let (held, info) = hold(instance_id, via_service)?;
+    if settle {
+        // すでにあったアクセサリーに WinUSB を付けると、USB が構成し直される。切り替えから
+        // 10 秒を過ぎていれば、Android はそこでアクセサリーモードを終える（AOSP の
+        // UsbDeviceManager）。ハンドシェイクの途中で切れないよう、残るかを見てから始める。
+        std::thread::sleep(SETTLE);
+        if !winusb_swap::android_accessories()
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(instance_id))
+        {
+            trace("アクセサリーモードが終わった");
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "スマホがアクセサリーモードを終えました",
+            ));
+        }
+    }
     let device = info.open().wait().map_err(usb_err)?;
     trace("ハンドシェイクを始める");
     let link = Link::open(&device, APP_ID, timeout).map_err(|e| match e {
@@ -256,7 +275,8 @@ fn attach(
 }
 
 /// AOA でつないだスマホの保存領域。`Music/` は MediaStore、`.mto/` はスマホ側アプリの中に置かれる。
-/// 落とすと BYE を送り、WinUSB を外す（スマホは抜くまでアクセサリーモードのまま）。
+/// 落とすと BYE を送り、WinUSB を外す（USB が構成し直されるので、切り替えから 10 秒を過ぎていれば、
+/// スマホはアクセサリーモードを終えて充電に戻る）。
 pub struct AoaStorage {
     // 落とす順: つながり → 機器 → WinUSB。
     link: RefCell<Option<Link>>,
@@ -294,21 +314,26 @@ impl AoaStorage {
         let (held, device, link) = match wait_accessory(serial, Duration::ZERO) {
             // すでにアクセサリーモード: 前の同期のあと、スマホ側アプリが待っているはず。
             // 応答がなければ（アプリが終わっていたら）、もう一度切り替えを要求して Android にアプリを起こしてもらう。
-            Some(id) => match attach(&id, via_service, RECONNECT_TIMEOUT) {
+            Some(id) => match attach(&id, via_service, RECONNECT_TIMEOUT, true) {
                 Ok(x) => x,
                 Err(e) => {
                     trace(&format!("アクセサリーのままつなげない: {e}"));
-                    // WinUSB の付け替えで USB が構成し直されると、切り替えから 10 秒を過ぎていれば
-                    // Android はアクセサリーモードを終えて充電に戻る。そのときは戻った機器に要求する。
-                    if kick(&id, via_service).is_err() {
-                        let phone = wait_phone(serial, Duration::from_secs(10))?;
-                        kick(&phone, via_service)?;
-                    }
+                    // WinUSB を付けると USB が構成し直される。切り替えから 10 秒を過ぎていれば、
+                    // Android はアクセサリーモードを終えて充電に戻る（AOSP の UsbDeviceManager）。
+                    // たいていはこれなので、戻った機器（MTP）に切り替えを要求する。戻ってこなければ
+                    // （スマホ側アプリが終わっていただけなら）、アクセサリーの機器に要求し直す。
+                    let target = match wait_phone(serial, Duration::from_secs(5)) {
+                        Ok(phone) => phone,
+                        Err(_) => {
+                            wait_accessory(serial, Duration::ZERO).ok_or_else(not_accessory)?
+                        }
+                    };
+                    kick(&target, via_service)?;
                     // 切り替えの要求で USB がつなぎ直されるので、いったん消えるのを待つ。
                     std::thread::sleep(Duration::from_secs(2));
                     let id = wait_accessory(serial, Duration::from_secs(15))
                         .ok_or_else(not_accessory)?;
-                    attach(&id, via_service, HANDSHAKE_TIMEOUT)?
+                    attach(&id, via_service, HANDSHAKE_TIMEOUT, false)?
                 }
             },
             None => {
@@ -322,7 +347,7 @@ impl AoaStorage {
                 kick(&phone, via_service)?;
                 let id =
                     wait_accessory(serial, Duration::from_secs(15)).ok_or_else(not_accessory)?;
-                attach(&id, via_service, HANDSHAKE_TIMEOUT)?
+                attach(&id, via_service, HANDSHAKE_TIMEOUT, false)?
             }
         };
         let mut s = Self {

@@ -50,9 +50,11 @@ class SyncService : Service() {
     }
 
     /**
-     * Serves PC sessions one after another while the accessory stays attached. The phone
-     * stays in accessory mode until the cable is pulled, and Android does not announce it
-     * again, so after a BYE the app opens the accessory again and waits for the next HELLO.
+     * Serves PC sessions one after another while the accessory stays attached. After a BYE
+     * the phone may stay in accessory mode, and Android does not announce it again, so the
+     * app opens the accessory again and waits for the next HELLO. (Android ends accessory
+     * mode when the PC configures USB again more than 10 s after the switch; then the
+     * accessory is detached and the service ends.)
      */
     private fun open(accessory: UsbAccessory) {
         if (worker?.isAlive == true) return
