@@ -63,7 +63,13 @@ Windows, so Linux and macOS can follow.
 .\target\debug\mto.exe sync D:\Music "mtp:Pixel 7a" --music-dir Music --dry-run
 ```
 
-- The target is a drive (`F:`) or `mtp:` followed by part of the device name.
+- The target is a drive (`F:`), `mtp:` followed by part of the device name,
+  or `phonelink:` followed by part of the phone's name for a phone shown
+  through Windows Phone Link (wireless).
+- A phone is first synced over USB. `mto link "mtp:Pixel 7a" "phonelink:Pixel 7a"`
+  then tells Music Take-Out that the Phone Link folder is the same phone, and
+  later syncs can go over the air. Files it replaces there go to the phone's
+  recycle bin. See [docs/device-connections.md](docs/device-connections.md).
 - `--dry-run` shows the plan and writes nothing to the player.
 - `--device android|dap|dap-dsd|mp3` sets what the player plays (MTP
   devices default to `android`, drives to `dap`), and
@@ -84,7 +90,7 @@ Windows, so Linux and macOS can follow.
 MTO has no account and no telemetry. The only thing that uses the network is
 looking up a CD's song titles and cover when you import it; it sends the
 CD's disc ID, not anything about you. What it keeps is the conversion cache on
-the PC and two small files on each player.
+the PC and two small files on each player (with a copy of them on the PC).
 See [the privacy notice](PRIVACY.md).
 
 ## Build

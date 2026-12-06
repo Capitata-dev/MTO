@@ -7,6 +7,7 @@ pub mod layout;
 pub mod library;
 pub mod marker;
 pub mod musicbrainz;
+pub mod pc_manifest;
 pub mod register;
 pub mod retag;
 pub mod riff;

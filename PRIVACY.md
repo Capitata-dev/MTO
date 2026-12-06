@@ -30,17 +30,23 @@ named by track number.
 | `%LOCALAPPDATA%\MusicTakeOut\cache\transcode` | Songs converted for your players, so that they are not converted again. Each file is named by a hash of the original's path, size, date and the conversion; it holds the converted audio, its tags and its cover. Deleting the folder is safe: what is needed is converted again. |
 | `.mto\device.json` on each player | A random ID for that player's storage, so that Music Take-Out recognizes it on any PC. Nothing about you or the PC. |
 | `.mto\manifest.json` on each player | The songs Music Take-Out put on that player: where each is on the player, the path of the original inside your library folder (not the full path on your PC), its size and date, and how it was converted. It is how Music Take-Out knows which files it may replace, and that it must leave the rest alone. |
+| `%LOCALAPPDATA%\MusicTakeOut\manifests` | A copy of each player's `.mto\manifest.json`, named by the player's ID. A phone shown through Windows Phone Link does not let the PC read `.mto`, so a sync over Phone Link uses this copy, and the next USB sync writes it back to the phone. |
 | `.mto\.nomedia` on each player | An empty file that asks Android's media scanner to skip the `.mto` folder. |
 
 Music Take-Out reads your library folder and the players you point it to. It
 writes only to the music folder you choose on a player, to `.mto` on that
-player, to the cache above, and, when you import a CD, new FLAC files in the
+player, to the cache and the copies above, and, when you import a CD, new FLAC files in the
 library folder you give it. It never changes the songs already in your
 library.
 
 Anyone who has the player can read `.mto\manifest.json`, which lists the
 songs Music Take-Out put there and the folder names they came from in your
 library. Treat it like the songs on the player.
+
+Over Phone Link, Music Take-Out cannot delete files on the phone. A file it
+replaces is moved to the phone's recycle bin (`Recycle bin - Connected
+device`), which the phone empties after 30 days. Windows also keeps a copy of
+every file sent over Phone Link under `%USERPROFILE%\CrossDevice`.
 
 ## Your controls
 

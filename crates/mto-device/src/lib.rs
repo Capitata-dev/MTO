@@ -1,8 +1,9 @@
 //! Music Take-Out (MTO) のデバイス層。
 //!
-//! 機器は2通りの見え方をする。
+//! 機器は3通りの見え方をする。
 //! - USB ストレージ（MSC）: ドライブ文字が付く。DAP や SD カードの多く。
 //! - MTP: ドライブ文字が付かない。Android スマホの多く。
+//! - モバイル連携: Windows が `CrossDevice` の下に見せるスマホのフォルダ（無線）。
 
 #[cfg(windows)]
 pub mod cdrom;
@@ -10,6 +11,8 @@ pub mod cdrom;
 pub mod msc;
 #[cfg(windows)]
 pub mod mtp;
+#[cfg(windows)]
+pub mod phonelink;
 #[cfg(windows)]
 pub mod storage;
 #[cfg(windows)]

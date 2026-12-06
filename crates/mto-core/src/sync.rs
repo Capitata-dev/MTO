@@ -351,6 +351,31 @@ pub fn execute_cancellable(
     plan: &Plan,
     cache: Option<&TranscodeCache>,
     cancel: &dyn Fn() -> bool,
+    on_progress: impl FnMut(Progress<'_>),
+) -> io::Result<Outcome> {
+    execute_with(
+        lib,
+        storage,
+        manifest,
+        plan,
+        cache,
+        cancel,
+        &mut |m: &Manifest| m.save(storage),
+        on_progress,
+    )
+}
+
+/// `execute_cancellable` の、記録の書き先を選べる版。
+/// モバイル連携では機器の `.mto` に書けないので、PC 側の控えに書く（`pc_manifest`）。
+#[allow(clippy::too_many_arguments)]
+pub fn execute_with(
+    lib: &Library,
+    storage: &dyn DeviceStorage,
+    manifest: &mut Manifest,
+    plan: &Plan,
+    cache: Option<&TranscodeCache>,
+    cancel: &dyn Fn() -> bool,
+    save: &mut dyn FnMut(&Manifest) -> io::Result<()>,
     mut on_progress: impl FnMut(Progress<'_>),
 ) -> io::Result<Outcome> {
     let mut out = Outcome::default();
@@ -454,7 +479,7 @@ pub fn execute_cancellable(
                 }
                 since_save += 1;
                 if since_save >= SAVE_EVERY {
-                    manifest.save(storage)?;
+                    save(manifest)?;
                     since_save = 0;
                 }
                 on_progress(Progress::Done { index, total });
@@ -469,7 +494,7 @@ pub fn execute_cancellable(
             }
         }
     }
-    manifest.save(storage)?;
+    save(manifest)?;
     Ok(out)
 }
 

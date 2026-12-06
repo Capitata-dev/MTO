@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! mto devices
+//! mto link <USB の送り先> phonelink:<機種名>  … モバイル連携のフォルダを、登録済みの機器と結び付ける
 //! mto sync <ライブラリのフォルダ> <送り先> [--music-dir Music] [--dry-run]
 //!          [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus]
 //!          [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <ffmpeg.exe>] [--list]
@@ -13,10 +14,13 @@
 //! mto dev-cleanup <送り先> <音楽フォルダ>   … 試験で作った音楽フォルダと .mto を消す
 //! ```
 //!
-//! 送り先は `F:` のようなドライブか、`mtp:Pixel 7a` のような MTP 機器の名前（一部でよい）。
+//! 送り先は `F:` のようなドライブか、`mtp:Pixel 7a` のような MTP 機器の名前（一部でよい）、
+//! `phonelink:Pixel 7a` のようなモバイル連携のスマホの名前（docs/device-connections.md）。
 
 use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
+use mto_core::pc_manifest::PcManifest;
+use mto_core::settings::{Settings, phone_link_key};
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
 use mto_core::transcode::{Ffmpeg, TranscodeCache};
@@ -31,6 +35,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("devices") => devices(),
+        Some("link") => link_cmd(&args[1..]),
         Some("sync") => sync_cmd(&args[1..]),
         Some("cd") => cd_cmd(&args[1..]),
         Some("dev-make-library") => match args.get(1) {
@@ -41,7 +46,7 @@ fn main() -> ExitCode {
         Some("dev-retag") => dev_retag(&args[1..]),
         _ => {
             eprintln!(
-                "使い方:\n  mto devices\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
+                "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
             );
             return ExitCode::from(2);
         }
@@ -99,6 +104,83 @@ fn devices() -> Res<()> {
             );
         }
     }
+    let settings = Settings::load_from(&Settings::default_path())?;
+    for r in mto_device::phonelink::list_roots() {
+        let linked = match settings.links.get(&phone_link_key(&r.folder)) {
+            Some(id) => match settings.devices.get(id) {
+                Some(d) => format!("「{}」と同じ機器", d.name),
+                None => format!("機器 {id} と同じ"),
+            },
+            None => "まだ結び付けていません（mto link）".into(),
+        };
+        println!(
+            "phonelink:{}  モバイル連携  {}  C: の空き {}",
+            r.name,
+            linked,
+            mto_device::msc::free_bytes("C:\\")
+                .map(gb)
+                .unwrap_or_else(|| "不明".into())
+        );
+    }
+    Ok(())
+}
+
+/// `phonelink:<名前の一部>` のスマホを探す。
+#[cfg(windows)]
+fn find_phone_link(name: &str) -> Res<mto_device::phonelink::PhoneLinkRoot> {
+    mto_device::phonelink::list_roots()
+        .into_iter()
+        .find(|r| r.name.to_lowercase().contains(&name.to_lowercase()))
+        .ok_or_else(|| {
+            format!(
+                "モバイル連携のスマホ「{name}」が見つかりません。スマホ連携で「エクスプローラーにモバイルデバイスを表示」をオンにしてください"
+            )
+            .into()
+        })
+}
+
+/// モバイル連携のフォルダを、USB で登録した機器と結び付ける。
+/// モバイル連携からは `.mto` が見えないので、どの機器かはこの結び付けで決める。
+#[cfg(windows)]
+fn link_cmd(args: &[String]) -> Res<()> {
+    let wired = args
+        .first()
+        .ok_or("USB でつないだ送り先を指定してください（mtp:Pixel 7a など）")?;
+    let name = args
+        .get(1)
+        .and_then(|a| a.strip_prefix("phonelink:"))
+        .ok_or("2つ目にモバイル連携の送り先を指定してください（phonelink:Pixel 7a）")?;
+    if wired.starts_with("phonelink:") {
+        return Err("1つ目は USB でつないだ送り先にしてください".into());
+    }
+    let root = find_phone_link(name)?;
+    let storage = open_target(wired)?;
+    let m = marker::read_marker(storage.as_ref())?
+        .ok_or("この機器はまだ登録されていません。先に USB で一度同期してください")?;
+    if PcManifest::load(&PcManifest::path_for(&m.id))?.is_none() {
+        return Err(
+            "この PC にこの機器の同期の記録がありません。先に USB で一度同期してください".into(),
+        );
+    }
+    let path = Settings::default_path();
+    let mut settings = Settings::load_from(&path)?;
+    settings
+        .links
+        .insert(phone_link_key(&root.folder), m.id.clone());
+    settings.save_to(&path)?;
+    println!(
+        "結び付けました: {} ＝ phonelink:{}（機器の ID {}）",
+        storage.label(),
+        root.name,
+        m.id
+    );
+    if !storage
+        .label()
+        .to_lowercase()
+        .contains(&root.name.to_lowercase())
+    {
+        println!("注意: 名前が違います。同じスマホか確かめてください。");
+    }
     Ok(())
 }
 
@@ -107,6 +189,11 @@ fn devices() -> Res<()> {
 fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
     use mto_device::storage::{DriveStorage, MtpStorage};
     use mto_device::{msc, mtp};
+    if let Some(name) = target.strip_prefix("phonelink:") {
+        return Ok(Box::new(mto_device::phonelink::PhoneLinkStorage::new(
+            find_phone_link(name)?,
+        )));
+    }
     if let Some(name) = target.strip_prefix("mtp:") {
         let info = mtp::list_devices()?
             .into_iter()
@@ -165,11 +252,13 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     let music_dir = split_path(flag_value(args, "--music-dir").unwrap_or("Music"));
     let dry_run = args.iter().any(|a| a == "--dry-run");
     // 機器の種類（鳴らせる形式）。指定がなければ、MTP は Android スマホ、ドライブは DAP とみなす。
-    let device_kind = flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") {
-        "android"
-    } else {
-        "dap"
-    });
+    let wireless = target.starts_with("phonelink:");
+    let device_kind =
+        flag_value(args, "--device").unwrap_or(if target.starts_with("mtp:") || wireless {
+            "android"
+        } else {
+            "dap"
+        });
     let cap = match device_kind {
         "android" => Capability::android(),
         "dap" => Capability::dap(),
@@ -206,26 +295,72 @@ fn sync_cmd(args: &[String]) -> Res<()> {
 
     let storage = open_target(target)?;
     println!(
-        "送り先: {}  空き {}",
+        "送り先: {}  {} {}",
         storage.label(),
+        if wireless { "C: の空き" } else { "空き" },
         storage
             .free_bytes()
             .map(gb)
             .unwrap_or_else(|| "不明".into())
     );
-    // --dry-run のときは機器に何も書かない（目印も作らない）。
-    if dry_run {
-        match marker::read_marker(storage.as_ref())? {
-            Some(m) => println!("機器の ID: {}", m.id),
-            None => println!("機器の ID: まだありません（実際に送るときに登録します）"),
-        }
+    // 同期の記録（manifest）。有線は機器の `.mto` から読み、PC 側にも控えを持つ。
+    // モバイル連携は `.mto` が見えないので、PC 側の控えだけを使う（docs/device-connections.md）。
+    let mut pc: Option<(std::path::PathBuf, PcManifest)> = None;
+    let mut manifest;
+    if wireless {
+        let root = find_phone_link(target.trim_start_matches("phonelink:"))?;
+        let settings = Settings::load_from(&Settings::default_path())?;
+        let id = settings
+            .links
+            .get(&phone_link_key(&root.folder))
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "「{}」をどの機器か決められません。初めての機器はモバイル連携だけでは登録しません。USB でつないで一度同期してから、mto link <USB の送り先> phonelink:{} を実行してください",
+                    root.name, root.name
+                )
+            })?;
+        println!("機器の ID: {id}（覚えておいた経路から）");
+        let path = PcManifest::path_for(&id);
+        let p = PcManifest::load(&path)?
+            .ok_or("この PC に同期の記録がありません。先に USB で一度同期してください")?;
+        manifest = p.current.clone();
+        pc = Some((path, p));
     } else {
-        let (m, created) = marker::ensure_marker(storage.as_ref())?;
-        println!(
-            "機器の ID: {}{}",
-            m.id,
-            if created { "（新しく登録）" } else { "" }
-        );
+        // --dry-run のときは機器に何も書かない（目印も作らない）。
+        let id = if dry_run {
+            match marker::read_marker(storage.as_ref())? {
+                Some(m) => {
+                    println!("機器の ID: {}", m.id);
+                    Some(m.id)
+                }
+                None => {
+                    println!("機器の ID: まだありません（実際に送るときに登録します）");
+                    None
+                }
+            }
+        } else {
+            let (m, created) = marker::ensure_marker(storage.as_ref())?;
+            println!(
+                "機器の ID: {}{}",
+                m.id,
+                if created { "（新しく登録）" } else { "" }
+            );
+            Some(m.id)
+        };
+        manifest = Manifest::load(storage.as_ref())?;
+        if let Some(id) = id {
+            let path = PcManifest::path_for(&id);
+            // 控えが壊れていたら作り直す（機器の記録が正）。
+            let p = PcManifest::load(&path).ok().flatten();
+            if let Some(p) = &p
+                && p.has_pending()
+            {
+                println!("ワイヤレスで送った分の記録を、この機器の記録にまとめます");
+                manifest = p.apply_to(&manifest);
+            }
+            pc = Some((path, p.unwrap_or_default()));
+        }
     }
     println!(
         "音楽フォルダ: {}",
@@ -236,7 +371,6 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         }
     );
 
-    let mut manifest = Manifest::load(storage.as_ref())?;
     let t = Instant::now();
     println!("機器の種類: {device_kind}  プリセット: {preset_name}");
     let plan = sync::plan(
@@ -338,12 +472,28 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     }
 
     let t = Instant::now();
-    let out = sync::execute(
+    let mut save = |m: &Manifest| -> std::io::Result<()> {
+        if !wireless {
+            m.save(storage.as_ref())?;
+        }
+        if let Some((path, p)) = &mut pc {
+            if wireless {
+                p.current = m.clone();
+            } else {
+                *p = PcManifest::wired(m);
+            }
+            p.save(path)?;
+        }
+        Ok(())
+    };
+    let out = sync::execute_with(
         &lib,
         storage.as_ref(),
         &mut manifest,
         &plan,
         cache.as_ref(),
+        &|| false,
+        &mut save,
         |p| match p {
             Progress::Start {
                 index,
@@ -391,7 +541,12 @@ fn cleanup(args: &[String]) -> Res<()> {
         return Err("いちばん上は消せません".into());
     }
     let storage = open_target(target)?;
-    for p in [music.clone(), vec![marker::MARKER_DIR.to_string()]] {
+    let mut paths = vec![music.clone()];
+    // モバイル連携からは .mto が見えないし、消せない（ごみ箱へ移すだけ）。
+    if !target.starts_with("phonelink:") {
+        paths.push(vec![marker::MARKER_DIR.to_string()]);
+    }
+    for p in paths {
         if storage.exists(&p)? {
             storage.remove(&p)?;
             println!("削除: {}", p.join("/"));
@@ -549,6 +704,10 @@ fn cd_cmd(_: &[String]) -> Res<()> {
 
 #[cfg(not(windows))]
 fn devices() -> Res<()> {
+    Err("今のところ Windows 専用です".into())
+}
+#[cfg(not(windows))]
+fn link_cmd(_: &[String]) -> Res<()> {
     Err("今のところ Windows 専用です".into())
 }
 #[cfg(not(windows))]
