@@ -63,6 +63,14 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent(USER_AGENT)
         .timeout_global(Some(Duration::from_secs(20)))
+        // 機能は native-tls だけを入れている。既定の Rustls・WebPki のままだと https で止まる。
+        // 証明書は OS のものを使う。
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .into()
 }

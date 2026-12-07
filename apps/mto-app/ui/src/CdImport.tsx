@@ -15,15 +15,31 @@ interface Run {
   rows: Record<number, RowState>;
   ratio: number;
   current: number | null;
-  startedAt: number;
   /** 読み終えた曲の長さ（秒）。残り時間の見積もりに使う。 */
   doneSecs: number;
+  /** 速さを測る目印。読み始めは回転が上がるまで遅いので、始めからの平均ではなく直近の速さを使う。 */
+  marks: Mark[];
   canceling: boolean;
   outcome: RipOutcome | null;
   error: string | null;
 }
 
 const POLL_MS = 3000;
+/** 速さを測る区間。 */
+const MARK_MS = 10_000;
+
+interface Mark {
+  t: number;
+  done: number;
+}
+
+/** 目印を足す。直近の2つだけを残す。 */
+function addMark(marks: Mark[], done: number): Mark[] {
+  const now = Date.now();
+  const last = marks[marks.length - 1];
+  if (last && now - last.t < MARK_MS) return marks;
+  return [...marks, { t: now, done }].slice(-2);
+}
 
 export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; onImported: () => void }) {
   const [disc, setDisc] = useState<DiscView | null>(null);
@@ -115,8 +131,8 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
       rows: { ...(prev?.rows ?? {}), ...rows },
       ratio: 0,
       current: null,
-      startedAt: Date.now(),
       doneSecs: 0,
+      marks: [{ t: Date.now(), done: 0 }],
       canceling: false,
       outcome: null,
       error: null,
@@ -127,10 +143,14 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
         switch (e.kind) {
           case "track":
             return { ...r, current: e.number, ratio: 0, rows: { ...r.rows, [e.number]: "reading" } };
-          case "progress":
-            return { ...r, ratio: e.ratio };
-          case "done":
-            return { ...r, current: null, ratio: 0, doneSecs: r.doneSecs + (e.existed ? 0 : secsOf(e.number)), rows: { ...r.rows, [e.number]: "done" } };
+          case "progress": {
+            const done = r.doneSecs + (r.current ? secsOf(r.current) * e.ratio : 0);
+            return { ...r, ratio: e.ratio, marks: addMark(r.marks, done) };
+          }
+          case "done": {
+            const doneSecs = r.doneSecs + (e.existed ? 0 : secsOf(e.number));
+            return { ...r, current: null, ratio: 0, doneSecs, marks: addMark(r.marks, doneSecs), rows: { ...r.rows, [e.number]: "done" } };
+          }
         }
       });
     });
@@ -162,8 +182,12 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     const total = run.order.reduce((a, n) => a + secsOf(n), 0);
     const done = run.doneSecs + (run.current ? secsOf(run.current) * run.ratio : 0);
     pct = total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
-    const elapsed = (Date.now() - run.startedAt) / 1000;
-    if (running && done > 5 && elapsed > 3) minLeft = Math.max(1, Math.ceil(((elapsed / done) * (total - done)) / 60));
+    // 最初の区間（回転が上がるまで）は見積もらない。
+    const from = run.marks.length === 2 ? run.marks[0] : null;
+    if (running && from && from.done > 0 && done > from.done) {
+      const rate = (done - from.done) / ((Date.now() - from.t) / 1000);
+      minLeft = Math.max(1, Math.ceil((total - done) / rate / 60));
+    }
   }
 
   const statusOf = (n: number) => {
