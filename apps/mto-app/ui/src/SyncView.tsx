@@ -176,7 +176,7 @@ function Result({ sync, device, onClose, onResume }: { sync: SyncState; device: 
         {device.info && (
           <>
             <span>{t.freeShort}</span>
-            <span>{bytesText(device.info.free_bytes)}</span>
+            <span>{bytesText(o?.free_bytes ?? device.info.free_bytes)}</span>
           </>
         )}
       </div>

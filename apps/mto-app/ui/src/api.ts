@@ -78,7 +78,7 @@ export type SyncEvent =
   | { kind: "finished"; index: number; total: number; album: string; ok: boolean; error: string | null };
 
 export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
-export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean }
+export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean; free_bytes: number | null }
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),

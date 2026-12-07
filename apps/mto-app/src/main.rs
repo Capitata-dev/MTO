@@ -830,6 +830,8 @@ struct OutcomeView {
     cancelled: bool,
     /// 途中で機器が外れた。
     disconnected: bool,
+    /// 同期を終えたあとの機器の空き。読めなければ None。
+    free_bytes: Option<u64>,
 }
 
 fn still_connected(target: &str) -> bool {
@@ -1066,6 +1068,7 @@ async fn start_sync(
                 failed: Vec::new(),
                 cancelled: false,
                 disconnected: true,
+                free_bytes: None,
             });
         }
     };
@@ -1076,6 +1079,15 @@ async fn start_sync(
         !blocking(move || Ok(still_connected(&t)))
             .await
             .unwrap_or(true)
+    };
+
+    let free_bytes = if disconnected {
+        None
+    } else {
+        let t = tgt.clone();
+        blocking(move || Ok(targets::open(&t).ok().and_then(|s| s.free_bytes())))
+            .await
+            .unwrap_or(None)
     };
 
     let now = now_secs();
@@ -1097,6 +1109,7 @@ async fn start_sync(
         failed,
         cancelled: out.cancelled,
         disconnected,
+        free_bytes,
     })
 }
 

@@ -153,6 +153,8 @@ export function App() {
     try {
       const outcome = await api.startSync(target, id, skipEncode);
       setSync((s) => (s ? { ...s, outcome, endedAt: Date.now() / 1000 } : s));
+      // 空き容量などを、同期のあとの値に読み直す。
+      void refreshDevices();
     } catch (err) {
       setSync((s) => (s ? { ...s, error: String(err), endedAt: Date.now() / 1000 } : s));
     } finally {
