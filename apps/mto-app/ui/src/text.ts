@@ -1,5 +1,5 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
-// 文言はデザイン側の ui-text.md（第19版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
+// 文言はデザイン側の ui-text.md（第21版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
 import type { DeviceKind, InfoEncoding, PresetName } from "./api";
 
@@ -12,6 +12,9 @@ const ja = {
   searchLabel: "ライブラリを検索",
   reload: "ライブラリを再読み込み",
   settings: "設定",
+  windowGroup: "ウィンドウ",
+  minimize: "最小化",
+  maximize: "最大化",
   close: "閉じる",
   back: "戻る",
   cancel: "キャンセル",
@@ -187,6 +190,9 @@ const en: Text = {
   searchLabel: "Search library",
   reload: "Reload library",
   settings: "Settings",
+  windowGroup: "Window",
+  minimize: "Minimize",
+  maximize: "Maximize",
   close: "Close",
   back: "Back",
   cancel: "Cancel",

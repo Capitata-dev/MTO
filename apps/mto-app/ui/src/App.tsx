@@ -10,6 +10,7 @@ import { when } from "./format";
 import { DevicePanel } from "./DevicePanel";
 import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
+import { WindowButtons } from "./WindowButtons";
 import { kindIcon, kindLabel, t } from "./text";
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -183,17 +184,19 @@ export function App() {
   return (
     <div className="app">
       <HoloDefs />
-      <header className="topbar">
-        <span className="logo">{t.appName}</span>
-        <div className="mid">
+      {/* 上のバーは Windows のタイトルバーの代わり。何もない所をドラッグで移動、ダブルクリックで最大化 */}
+      <header className="topbar" data-tauri-drag-region>
+        <span className="logo" data-tauri-drag-region>{t.appName}</span>
+        <div className="mid" data-tauri-drag-region>
           <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={(q) => {
             setQuery(q);
             if (view.kind !== "albums") setView({ kind: "albums" });
           }} />
         </div>
-        <div className="end">
+        <div className="end" data-tauri-drag-region>
           <IconButton icon="refresh" label={t.reload} disabled={syncing || !settings?.library} onClick={() => void loadLibrary(true)} />
           <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => setView({ kind: "settings" })} />
+          <WindowButtons />
         </div>
       </header>
 
