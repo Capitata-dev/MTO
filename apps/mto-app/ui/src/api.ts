@@ -94,15 +94,3 @@ export const api = {
   cancelSync: () => invoke<void>("cancel_sync"),
   onSync: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync", (e) => f(e.payload)),
 };
-
-/** バイト数を、数と単位に分けて返す（数は大きく、単位は小さく出すため）。 */
-export function bytesParts(b: number): [string, string] {
-  if (b >= 1e9) return [(b / 1e9).toFixed(b >= 1e11 ? 0 : 1), "GB"];
-  if (b >= 1e6) return [(b / 1e6).toFixed(0), "MB"];
-  return [Math.max(0, Math.round(b / 1e3)).toString(), "KB"];
-}
-
-export function bytesText(b: number): string {
-  const [n, u] = bytesParts(b);
-  return `${n} ${u}`;
-}

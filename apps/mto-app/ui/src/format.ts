@@ -1,0 +1,62 @@
+// 数・容量・時間・日付の書き方。決まりは ui-text.md の「数と単位」と同じ。
+// - 容量は 1024 を単位に数える（Windows のエクスプローラーと同じ数になる）。表記は GB / MB / KB。
+// - 有効数字 3 けた。100 以上は整数（2.41 GB、24.6 GB、118 GB）。
+// - 曲数などの数は 3 けたごとにカンマ。
+// - 日付は 7 日以内なら「今日 14:03」「昨日」「3日前」、それより前は日付。今年なら年を省く。
+import { isJa } from "./text";
+
+const KB = 1024;
+const MB = KB * 1024;
+const GB = MB * 1024;
+const TB = GB * 1024;
+
+function sig3(v: number): string {
+  if (v >= 100) return Math.round(v).toLocaleString("en-US");
+  if (v >= 10) return v.toFixed(1);
+  return v.toFixed(2);
+}
+
+/** 容量を数と単位に分ける（数は大きく、単位は小さく出すため）。 */
+export function bytesParts(b: number): [string, string] {
+  const v = Math.max(0, b);
+  if (v >= TB) return [sig3(v / TB), "TB"];
+  if (v >= GB) return [sig3(v / GB), "GB"];
+  if (v >= MB) return [sig3(v / MB), "MB"];
+  if (v >= KB) return [sig3(v / KB), "KB"];
+  return [v === 0 ? "0" : "1", v === 0 ? "GB" : "KB"];
+}
+
+export function bytesText(b: number): string {
+  const [n, u] = bytesParts(b);
+  return `${n} ${u}`;
+}
+
+export function count(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** 再生時間。1 時間未満は 4:05、以上は 1:04:05。 */
+export function duration(secs: number): string {
+  const s = Math.max(0, Math.round(secs));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** 「今日 14:03」「昨日 9:12」「3日前」「12月1日」「2025年12月1日」。 */
+export function when(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = new Date(d);
+  day.setHours(0, 0, 0, 0);
+  const days = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (days <= 0) return isJa ? `今日 ${hm}` : `Today ${hm}`;
+  if (days === 1) return isJa ? `昨日 ${hm}` : `Yesterday ${hm}`;
+  if (days <= 7) return isJa ? `${days}日前` : `${days} days ago`;
+  const sameYear = d.getFullYear() === today.getFullYear();
+  if (isJa) return sameYear ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
+}
