@@ -50,6 +50,19 @@ impl PresetName {
     }
 }
 
+/// 機器をつないだときの動き。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnConnect {
+    /// 何もしない。
+    Nothing,
+    /// 同期の内容を通知で見せる（同期は始めない）。
+    #[default]
+    Show,
+    /// そのまま同期を始める。
+    Auto,
+}
+
 /// 登録した機器（保存領域）1つの設定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceSettings {
@@ -65,6 +78,9 @@ pub struct DeviceSettings {
     /// 入れる範囲（既定はライブラリ全部）。
     #[serde(default)]
     pub scope: Scope,
+    /// つないだときの動き（既定は同期の内容を見せる）。
+    #[serde(default)]
+    pub on_connect: OnConnect,
     /// 最後に同期した日時（UNIX 秒）と結果。
     #[serde(default)]
     pub last_sync: Option<LastSync>,
@@ -234,10 +250,11 @@ mod tests {
             },
             "二度入れても重ならない"
         );
-        // 古い設定ファイル（scope がない）は「全部」として読む。
+        // 古い設定ファイル（scope も on_connect もない）は「全部」「同期の内容を見せる」として読む。
         let old = r#"{"name":"x","kind":"dap","preset":"original","music_dir":""}"#;
         let d: DeviceSettings = serde_json::from_str(old).unwrap();
         assert_eq!(d.scope, Scope::All);
+        assert_eq!(d.on_connect, OnConnect::Show);
     }
 
     #[test]
@@ -260,6 +277,7 @@ mod tests {
                 music_dir: "Music".into(),
                 info_encoding: Default::default(),
                 scope: Scope::default(),
+                on_connect: OnConnect::Auto,
                 last_sync: None,
                 last_seen: None,
             },
@@ -268,7 +286,9 @@ mod tests {
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("\"android\"") && text.contains("\"original\""),
+            text.contains("\"android\"")
+                && text.contains("\"original\"")
+                && text.contains("\"auto\""),
             "{text}"
         );
 

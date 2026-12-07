@@ -12,6 +12,8 @@ import { DevicePanel } from "./DevicePanel";
 import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
+import { Pops, type Pop } from "./Pops";
+import { bytesText } from "./format";
 import { kindIcon, kindLabel, t } from "./text";
 
 /** ウィンドウの最低の大きさ（tauri.conf.json の minWidth / minHeight と同じ）と、機器パネルを開いているときの最低幅。 */
@@ -41,6 +43,11 @@ export function App() {
   const prompted = useRef(new Set<string>());
   const autoSelected = useRef(false);
   const statusSeq = useRef(0);
+  const [pops, setPops] = useState<Pop[]>([]);
+  /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
+  const connectedBefore = useRef<Set<string> | null>(null);
+  const syncRef = useRef<SyncState | null>(null);
+  syncRef.current = sync;
 
   const current = devices?.find((d) => deviceKey(d) === selected) ?? null;
   const syncing = sync !== null && !sync.outcome && !sync.error;
@@ -50,6 +57,16 @@ export function App() {
     try {
       const ds = await api.listDevices();
       setDevices(ds);
+      // 新しくつながった登録済みの機器には、その機器の「接続したとき」の設定で応える。
+      const now = new Set(ds.filter((d) => d.connected && d.id && d.settings).map(deviceKey));
+      const before = connectedBefore.current;
+      connectedBefore.current = now;
+      for (const d of ds) {
+        const key = deviceKey(d);
+        if (now.has(key) && !before?.has(key)) void onConnectedRef.current(d);
+      }
+      // 外れた機器の通知（同期の内容・容量不足）は閉じる。
+      setPops((ps) => ps.filter((p) => (p.kind === "connect" || p.kind === "space" ? now.has(p.key) : true)));
       // 最初の一度だけ、つながっている登録済みの機器を選んでおく。
       const first = autoSelected.current ? undefined : ds.find((d) => d.connected && d.settings);
       if (first) autoSelected.current = true;
@@ -131,15 +148,16 @@ export function App() {
     if (current?.id) void toggleFor(current.id, key, include);
   };
 
-  const startSync = async (skipEncode = false, resume = false) => {
-    if (!current?.id || !current.info) return;
-    const target = current.info.target;
-    const id = current.id;
+  const startSync = (skipEncode = false, resume = false) => (current ? startSyncFor(current, skipEncode, resume) : Promise.resolve());
+  const startSyncFor = async (dev: DeviceView, skipEncode = false, resume = false) => {
+    if (!dev.id || !dev.info) return;
+    const target = dev.info.target;
+    const id = dev.id;
     // 再開のときは、中止や切断までに送った分を引き継いで、続きから数える。
-    const carry = resume && sync && sync.deviceKey === deviceKey(current) ? sync : null;
+    const carry = resume && sync && sync.deviceKey === deviceKey(dev) ? sync : null;
     const carriedOk = carry?.okCount ?? 0;
     const carriedBytes = carry?.bytesDone ?? 0;
-    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: carry?.totalTracks ?? 0, totalBytes: carry?.totalBytes ?? 0, index: 0, finished: carriedOk, okCount: carriedOk, bytesDone: carriedBytes, curBytes: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null, carriedOk, carriedBytes });
+    setSync({ deviceKey: deviceKey(dev), deviceName: deviceName(dev), albums: [], totalTracks: carry?.totalTracks ?? 0, totalBytes: carry?.totalBytes ?? 0, index: 0, finished: carriedOk, okCount: carriedOk, bytesDone: carriedBytes, curBytes: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null, carriedOk, carriedBytes });
     const un = await api.onSync((e) => {
       setSync((s) => {
         if (!s) return s;
@@ -175,6 +193,58 @@ export function App() {
       un();
       setSettings(await api.getSettings());
     }
+  };
+
+  // ---- 接続したとき ----
+  const onConnected = async (d: DeviceView) => {
+    const mode = d.settings?.on_connect ?? "show";
+    if (mode === "nothing" || !d.id || !d.info || !d.settings) return;
+    const key = deviceKey(d);
+    // 同期の途中で外れてつなぎ直したときは、同期の画面が続きを受け持つ。
+    if (syncRef.current?.deviceKey === key) return;
+    let st: DeviceStatus;
+    try {
+      st = await api.deviceStatus(d.info.target, d.id, d.info.total_bytes, d.info.free_bytes);
+    } catch {
+      return; // ライブラリがまだないときなど。機器パネルで知らせる。
+    }
+    if (st.next_tracks === 0) return;
+    const name = deviceName(d);
+    const freeAfter = st.free_bytes - st.next_bytes;
+    const show = (p: Pop) => setPops((ps) => [...ps.filter((x) => x.key !== key), p]);
+    if (freeAfter < 0) {
+      show({ kind: "space", key, name, short: bytesText(-freeAfter) });
+      return;
+    }
+    const busy = !!syncRef.current && !syncRef.current.outcome && !syncRef.current.error;
+    if (mode === "auto" && !busy && !st.ffmpeg_missing) {
+      setSelected(key);
+      show({ kind: "auto", key, name });
+      void startSyncFor(d);
+      return;
+    }
+    const addAlbums = Object.values(st.album_states).filter((s) => s === "add").length;
+    show({ kind: "connect", key, name, deviceKind: d.settings.kind, addAlbums, addSongs: st.next_tracks, freeAfter: bytesText(freeAfter) });
+  };
+  const onConnectedRef = useRef(onConnected);
+  onConnectedRef.current = onConnected;
+
+  // 自動の同期が終わったら、進み具合の通知を完了の通知に替える。中止や失敗は機器パネルで見せるので閉じる。
+  useEffect(() => {
+    if (!sync || (!sync.outcome && !sync.error)) return;
+    setPops((ps) =>
+      ps.flatMap((p): Pop[] => {
+        if (p.kind !== "auto" || p.key !== sync.deviceKey) return [p];
+        const o = sync.outcome;
+        if (!o || o.cancelled || o.disconnected || o.failed.length > 0) return [];
+        return [{ kind: "done", key: p.key, name: p.name, added: sync.albums.length, removed: 0 }];
+      }),
+    );
+  }, [sync]);
+
+  const dismissPop = (key: string) => setPops((ps) => ps.filter((p) => p.key !== key));
+  const openDevice = (key: string) => {
+    if (!syncing || sync?.deviceKey === key) setSelected(key);
   };
 
   const closeSync = () => {
@@ -330,6 +400,38 @@ export function App() {
             />
           ))}
       </div>
+
+      <Pops
+        pops={pops}
+        busy={syncing}
+        progress={(key) =>
+          sync && sync.deviceKey === key && !sync.outcome && !sync.error
+            ? { pct: syncPct(sync), done: sync.finished, total: sync.totalTracks, title: sync.currentTitle, canceling: !!sync.canceling }
+            : null
+        }
+        onSync={(key) => {
+          const d = devices?.find((x) => deviceKey(x) === key);
+          dismissPop(key);
+          if (!d) return;
+          setSelected(key);
+          void startSyncFor(d);
+        }}
+        onReview={(key) => {
+          // 機器パネル（同期中なら同期の画面）を開く。同じ内容がパネルに出るので通知は閉じる。
+          openDevice(key);
+          dismissPop(key);
+        }}
+        onChangeItems={(key) => {
+          openDevice(key);
+          setView({ kind: "albums" });
+          dismissPop(key);
+        }}
+        onCancelSync={() => {
+          setSync((s) => (s ? { ...s, canceling: true } : s));
+          void api.cancelSync();
+        }}
+        onDismiss={dismissPop}
+      />
 
       {registering && (
         <RegisterDialog

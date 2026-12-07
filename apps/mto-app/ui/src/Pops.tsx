@@ -1,0 +1,140 @@
+// 機器をつないだときの通知。画面の右下に重ねて出す。
+// 機器ごとの「接続したとき」の設定で出し分ける。「自動で同期」の機器を除き、同期を勝手に始めない。
+// 上端の線は、進み具合（光る線）・完了（虹色）・止まった（赤）。
+import { useEffect } from "react";
+import type { DeviceKind } from "./api";
+import { count } from "./format";
+import { Button, Icon, IconButton, StateIcon } from "./ui";
+import { kindIcon, kindLabel, t } from "./text";
+
+export type Pop =
+  /** 同期の内容（設定が「同期の内容を表示」）。 */
+  | { kind: "connect"; key: string; name: string; deviceKind: DeviceKind; addAlbums: number; addSongs: number; freeAfter: string }
+  /** 自動で同期している。進み具合は同期の状態から読む。 */
+  | { kind: "auto"; key: string; name: string }
+  /** 自動の同期が終わった（8 秒で閉じる）。 */
+  | { kind: "done"; key: string; name: string; added: number; removed: number }
+  /** 空きが足りない（自動で同期の機器でも止める）。 */
+  | { kind: "space"; key: string; name: string; short: string };
+
+export interface AutoProgress { pct: number; done: number; total: number; title: string | null; canceling: boolean }
+
+const DONE_SECONDS = 8;
+
+export function Pops(props: {
+  pops: Pop[];
+  progress: (key: string) => AutoProgress | null;
+  busy: boolean;
+  onSync: (key: string) => void;
+  onReview: (key: string) => void;
+  onChangeItems: (key: string) => void;
+  onCancelSync: () => void;
+  onDismiss: (key: string) => void;
+}) {
+  if (props.pops.length === 0) return null;
+  return (
+    <div className="pops">
+      {props.pops.map((p) => (
+        <PopView key={`${p.kind}:${p.key}`} pop={p} {...props} />
+      ))}
+    </div>
+  );
+}
+
+function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCancelSync, onDismiss }: Parameters<typeof Pops>[0] & { pop: Pop }) {
+  const dismiss = () => onDismiss(pop.key);
+
+  // 完了の通知は、しばらくしたら自分で閉じる。
+  useEffect(() => {
+    if (pop.kind !== "done") return;
+    const h = window.setTimeout(dismiss, DONE_SECONDS * 1000);
+    return () => window.clearTimeout(h);
+  }, [pop.kind, pop.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  switch (pop.kind) {
+    case "connect": {
+      const label = kindLabel[pop.deviceKind][0];
+      const head = t.connectedPop(pop.name);
+      return (
+        <section role="dialog" aria-label={head} className="c-pop">
+          <div className="hd">
+            <span role="img" aria-label={label} title={label}><Icon name={kindIcon[pop.deviceKind]} size={24} /></span>
+            <span className="t-head">{head}</span>
+          </div>
+          <div className="kv tnum">
+            <span>{t.popAdd}</span><span>{t.albumsSongs(count(pop.addAlbums), count(pop.addSongs))}</span>
+            <span>{t.freeAfter}</span><span>{pop.freeAfter}</span>
+          </div>
+          <div className="acts">
+            <Button kind="primary" disabled={busy} onClick={() => onSync(pop.key)}>{t.sync}</Button>
+            <Button onClick={() => onReview(pop.key)}>{t.reviewSync}</Button>
+          </div>
+          <Close label={t.skipThisTime} onClick={dismiss} />
+        </section>
+      );
+    }
+    case "auto": {
+      const pr = progress(pop.key);
+      const head = t.syncingWith(pop.name);
+      return (
+        <section role="status" aria-label={head} className="c-pop">
+          <div className="edge mto-holo" style={{ width: `${pr?.pct ?? 0}%` }} />
+          <div className="hd">
+            <Icon name="sync" size={24} />
+            <span className="t-head">{head}</span>
+          </div>
+          <span className="sub t-sub tnum">
+            {pr ? `${pr.pct}% · ${t.progressLine(count(pr.done), count(pr.total), pr.title ?? "")}` : " "}
+          </span>
+          <div className="acts">
+            <Button onClick={() => onReview(pop.key)}>{t.details}</Button>
+            <Button disabled={pr?.canceling} onClick={onCancelSync}>{pr?.canceling ? t.cancelingSync : t.cancelSync}</Button>
+          </div>
+          <Close label={t.hideKeepSyncing} onClick={dismiss} />
+        </section>
+      );
+    }
+    case "done": {
+      const head = t.syncedWith(pop.name);
+      const sub = [pop.added > 0 ? t.addedAlbums(count(pop.added)) : null, pop.removed > 0 ? t.removedAlbums(count(pop.removed)) : null].filter(Boolean).join(" · ");
+      return (
+        <section role="status" aria-label={head} className="c-pop ok">
+          <div className="hd">
+            <StateIcon state="done" size={24} />
+            <span className="t-head">{head}</span>
+          </div>
+          {sub && <span className="sub t-sub tnum">{sub}</span>}
+          <div className="acts">
+            <Button kind="text" onClick={() => { onReview(pop.key); dismiss(); }}>{t.seeResults}</Button>
+          </div>
+          <Close label={t.close} onClick={dismiss} />
+        </section>
+      );
+    }
+    case "space": {
+      const head = t.deviceNeedsSpace(pop.name, pop.short);
+      return (
+        <section role="alertdialog" aria-label={head} className="c-pop ng">
+          <div className="hd">
+            <StateIcon state="error" size={24} />
+            <span className="t-head tnum">{head}</span>
+          </div>
+          <span className="sub t-sub">{t.notSynced}</span>
+          <div className="acts">
+            <Button kind="primary" onClick={() => onReview(pop.key)}>{t.reviewSync}</Button>
+            <Button onClick={() => onChangeItems(pop.key)}>{t.changeItems}</Button>
+          </div>
+          <Close label={t.close} onClick={dismiss} />
+        </section>
+      );
+    }
+  }
+}
+
+function Close({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <span className="x">
+      <IconButton icon="close" label={label} onClick={onClick} />
+    </span>
+  );
+}

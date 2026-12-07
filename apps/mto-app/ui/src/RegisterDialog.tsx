@@ -1,14 +1,15 @@
 // 機器の登録（新しい機器）と、機器の設定（登録済みの機器）。同じ画面で、下のボタンだけが変わる。
 // 同期の対象はここでは選ばない（機器パネルの「同期の対象」で選ぶ）。新しい機器は「まだありません」から始まる。
 import { useEffect, useState } from "react";
-import { api, type DeviceKind, type DeviceSettings, type DeviceView, type InfoEncoding, type MusicDirCandidate, type PresetName } from "./api";
+import { api, type DeviceKind, type DeviceSettings, type DeviceView, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName } from "./api";
 import { bytesText, count } from "./format";
 import { Button, Dialog, Disclosure, Field, Message, Radio, Select } from "./ui";
-import { infoEncodingLabel, kindLabel, presetLabel, t } from "./text";
+import { infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, t } from "./text";
 
 const KINDS: DeviceKind[] = ["android", "dap", "dap-dsd", "mp3-player"];
 const PRESETS: PresetName[] = ["original", "flac", "mp3", "opus"];
 const ENCODINGS: InfoEncoding[] = ["utf8", "shift-jis", "source", "none"];
+const ON_CONNECT: OnConnect[] = ["nothing", "show", "auto"];
 
 export function RegisterDialog(props: {
   device: DeviceView;
@@ -22,6 +23,7 @@ export function RegisterDialog(props: {
   const [name, setName] = useState(existing?.name ?? device.info?.device_name ?? "");
   const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" ? "android" : "dap"));
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
+  const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
   const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
   const [candidates, setCandidates] = useState<MusicDirCandidate[]>([]);
   const [folder, setFolder] = useState(existing?.music_dir ?? "");
@@ -55,6 +57,7 @@ export function RegisterDialog(props: {
       music_dir: musicDir,
       info_encoding: infoEncoding,
       scope: existing?.scope ?? { kind: "albums", albums: [] },
+      on_connect: onConnect,
       last_sync: existing?.last_sync ?? null,
       last_seen: existing?.last_seen ?? null,
     };
@@ -112,6 +115,10 @@ export function RegisterDialog(props: {
               <Field width="w2" icon="folder" value={folder} label={t.saveTo} placeholder={t.topLevel} onChange={setFolder} />
               {found.length > 0 && <span className="t-sub mute">{t.foldersWithSongs(found.join("、"))}</span>}
             </span>
+          </div>
+          <div className="f brk">
+            <span className="k">{t.whenConnected}</span>
+            <Select<OnConnect> width="w2" value={onConnect} label={t.whenConnected} onChange={setOnConnect} options={ON_CONNECT.map((o) => [o, onConnectLabel[o]])} />
           </div>
           <div className="f">
             <span />

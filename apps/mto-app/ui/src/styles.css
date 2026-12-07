@@ -191,6 +191,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-pop > .acts > .c-btn:not(.text) { flex: 1; }
 .c-pop > .acts > .c-btn.text { margin-left: -8px; }
 .c-pop > .x { position: absolute; top: 16px; right: 16px; }
+.c-pop > .edge { position: absolute; left: 0; top: 0; height: 2px; transition: width 0.4s linear; }
+/* 通知は画面の右下に重ねる。新しいものが下 */
+.pops { position: fixed; right: 24px; bottom: 24px; z-index: 15; display: flex; flex-direction: column; gap: 16px; }
+.kv { display: grid; grid-template-columns: 1fr max-content; gap: 8px 16px; font-size: 13px; }
+.kv > span:nth-child(odd) { color: var(--text-2); }
 
 /* ---- 機器パネルのお知らせ・結果と空の状態 ---- */
 .c-msg { display: flex; flex-direction: column; gap: 4px; }

@@ -1,7 +1,7 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
 // 文言はデザイン側の ui-text.md（第21版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
-import type { DeviceKind, InfoEncoding, PresetName } from "./api";
+import type { DeviceKind, InfoEncoding, OnConnect, PresetName } from "./api";
 
 export const isJa = navigator.language.toLowerCase().startsWith("ja");
 
@@ -119,6 +119,23 @@ const ja = {
   dontSetUp: "この機器を登録しない",
   notNow: "あとで",
   setUpDone: "登録",
+  whenConnected: "接続したとき",
+  // 接続時と自動同期の通知
+  connectedPop: (device: string) => `${device} を接続しました`,
+  popAdd: "追加",
+  popRemove: "削除",
+  albumsSongs: (albums: string, songs: string) => `${albums}枚 · ${songs}曲`,
+  skipThisTime: "今回は同期しない",
+  progressLine: (done: string, total: string, title: string) => `${done} / ${total}曲 · ${title}`,
+  details: "詳しく見る",
+  hideKeepSyncing: "隠す（同期は続ける）",
+  syncedWith: (device: string) => `${device} との同期が完了しました`,
+  addedAlbums: (n: string) => `${n}枚を追加`,
+  removedAlbums: (n: string) => `${n}枚を削除`,
+  seeResults: "結果を見る",
+  deviceNeedsSpace: (device: string, size: string) => `${device} の空きが ${size} 足りません`,
+  notSynced: "同期していません",
+  changeItems: "同期の対象を変更…",
   // 設定
   libraryFolder: "ライブラリのフォルダー",
   ffmpegLocation: "FFmpeg の場所",
@@ -290,6 +307,22 @@ const en: Text = {
   dontSetUp: "Don’t set up this device",
   notNow: "Not now",
   setUpDone: "Set up",
+  whenConnected: "When connected",
+  connectedPop: (device) => `${device} connected`,
+  popAdd: "Add",
+  popRemove: "Remove",
+  albumsSongs: (albums, songs) => `${albums} albums · ${songs} songs`,
+  skipThisTime: "Skip this time",
+  progressLine: (done, total, title) => `${done} of ${total} songs · ${title}`,
+  details: "Details",
+  hideKeepSyncing: "Hide (keeps syncing)",
+  syncedWith: (device) => `Synced with ${device}`,
+  addedAlbums: (n) => `Added ${n} albums`,
+  removedAlbums: (n) => `Removed ${n} albums`,
+  seeResults: "See results",
+  deviceNeedsSpace: (device, size) => `${device} needs ${size} more space`,
+  notSynced: "Not synced",
+  changeItems: "Change what syncs…",
   libraryFolder: "Library folder",
   ffmpegLocation: "FFmpeg location",
   ffmpegSub: "Used to convert formats your devices can’t play.",
@@ -390,6 +423,11 @@ export const presetLabel: Record<PresetName, [string, string]> = isJa
       mp3: ["MP3 320 kbps", "Saves space"],
       opus: ["Opus 160 kbps", "Even smaller. Only for devices that support it"],
     };
+
+/** 接続したときの動き。 */
+export const onConnectLabel: Record<OnConnect, string> = isJa
+  ? { nothing: "何もしない", show: "同期の内容を表示", auto: "自動で同期" }
+  : { nothing: "Do nothing", show: "Show sync summary", auto: "Sync automatically" };
 
 export const infoEncodingLabel: Record<InfoEncoding, string> = isJa
   ? { utf8: "UTF-8", "shift-jis": "Shift_JIS", source: "元のファイルと同じ", none: "書き込まない" }
