@@ -294,7 +294,7 @@ export function App() {
 
         {panelOpen &&
           (syncHere ? (
-            <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} />
+            <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
           ) : (
             <DevicePanel
               device={current}

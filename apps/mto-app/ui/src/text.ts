@@ -1,5 +1,5 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
-// 文言はデザイン側の ui-text.md（第18版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
+// 文言はデザイン側の ui-text.md（第19版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
 import type { DeviceKind, InfoEncoding, PresetName } from "./api";
 
@@ -150,6 +150,13 @@ const ja = {
   resumeSync: "同期を再開",
   remainingNext: (n: string) => `残りの ${n}曲は次回の同期で転送します`,
   ofTransferred: (total: string) => `/ ${total}曲を転送済み`,
+  reconnected: "接続しました",
+  resumeIn: (n: string) => `${n}秒後に続きから同期します`,
+  resumeNow: "今すぐ再開",
+  dontResume: "やめる",
+  syncFailed: "同期できませんでした",
+  cantWriteDevice: "機器に書き込めません",
+  deviceFull: "機器の空きが足りません",
   retry: (n: string) => `${n}曲を再試行`,
   reasonEncode: "変換に失敗（FFmpeg のエラー）",
   reasonRead: "元のファイルを読めません",
@@ -309,6 +316,13 @@ const en: Text = {
   resumeSync: "Resume sync",
   remainingNext: (n) => `The remaining ${n} songs will be transferred next sync`,
   ofTransferred: (total) => `of ${total} songs transferred`,
+  reconnected: "Connected",
+  resumeIn: (n) => `Resuming in ${n} seconds`,
+  resumeNow: "Resume now",
+  dontResume: "Don’t resume",
+  syncFailed: "Couldn’t sync",
+  cantWriteDevice: "Can’t write to the device",
+  deviceFull: "Not enough space on the device",
   retry: (n) => `Retry ${n} songs`,
   reasonEncode: "Conversion failed (FFmpeg error)",
   reasonRead: "Can’t read the original file",

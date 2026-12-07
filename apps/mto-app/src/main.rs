@@ -405,10 +405,15 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
     let found = blocking(move || {
         let mut out = Vec::new();
         for info in targets::list_targets() {
-            let id = targets::open(&info.target)
-                .ok()
-                .and_then(|s| marker::read_marker(s.as_ref()).ok().flatten())
-                .map(|m| m.id);
+            let read = targets::open(&info.target)
+                .and_then(|s| marker::read_marker(s.as_ref()));
+            let id = match read {
+                Ok(m) => m.map(|m| m.id),
+                // つないだ直後のドライブは、中を読めないことがある。登録していない機器と
+                // 取り違えて登録の画面を出さないよう、読めるようになるまで一覧に出さない。
+                Err(_) if info.transport == "drive" => continue,
+                Err(_) => None,
+            };
             out.push((info, id));
         }
         Ok(out)
@@ -975,13 +980,16 @@ async fn start_sync(
             let mut current_album = String::new();
             // 書き進めた量の知らせは、画面が追いつく程度（0.1 秒に 1 回）に間引く。
             let mut last_bytes = std::time::Instant::now();
+            // 曲の転送に失敗したら、機器が外れていないかを見る。外れていたら残りの曲を
+            // 1曲ずつ失敗させず（画面に曲名が次々に流れてしまう）、その場で止める。
+            let lost = AtomicBool::new(false);
             let out = sync::execute_cancellable(
                 &p.lib,
                 p.storage.as_ref(),
                 &mut p.manifest,
                 &p.plan,
                 cache.as_ref(),
-                &|| cancel.load(Ordering::SeqCst),
+                &|| cancel.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst),
                 |ev| {
                     let e = match ev {
                         Progress::Start {
@@ -1020,13 +1028,18 @@ async fn start_sync(
                             index,
                             total,
                             error,
-                        } => SyncEvent::Finished {
-                            index,
-                            total,
-                            album: current_album.clone(),
-                            ok: false,
-                            error: Some(error),
-                        },
+                        } => {
+                            if !still_connected(&target) {
+                                lost.store(true, Ordering::SeqCst);
+                            }
+                            SyncEvent::Finished {
+                                index,
+                                total,
+                                album: current_album.clone(),
+                                ok: false,
+                                error: Some(error),
+                            }
+                        }
                     };
                     let _ = app.emit("sync", e);
                 },
