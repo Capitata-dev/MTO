@@ -13,9 +13,9 @@
     "windows": [
       {
         "title": "Music Take-Out",
-        "width": 1280,
+        "width": 1400,
         "height": 800,
-        "minWidth": 900,
+        "minWidth": 1200,
         "minHeight": 600,
         "decorations": false,
         "center": true,

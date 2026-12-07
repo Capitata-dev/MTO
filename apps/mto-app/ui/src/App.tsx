@@ -1,6 +1,7 @@
 // 画面の骨組み。上のバー（ロゴ・検索・再読み込みと設定）、左にサイドバー（LIBRARY と DEVICES）、
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, useCovers, type Filter, type Sort } from "./Library";
@@ -12,6 +13,11 @@ import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { kindIcon, kindLabel, t } from "./text";
+
+/** ウィンドウの最低の大きさ（tauri.conf.json の minWidth / minHeight と同じ）と、機器パネルを開いているときの最低幅。 */
+const MIN_WIDTH = 1200;
+const MIN_WIDTH_PANEL = 1320;
+const MIN_HEIGHT = 600;
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
 const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
@@ -180,6 +186,20 @@ export function App() {
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const panelOpen = !!current;
+
+  // 最低幅は機器パネルを開いているかで変える。本文の上の並び（絞り込みと並び順）が1行に収まる幅。
+  // パネルを開いたときにウィンドウがそれより狭ければ、その幅まで広げる。
+  useEffect(() => {
+    const minW = panelOpen ? MIN_WIDTH_PANEL : MIN_WIDTH;
+    const win = getCurrentWindow();
+    void (async () => {
+      await win.setMinSize(new LogicalSize(minW, MIN_HEIGHT));
+      if (await win.isMaximized()) return;
+      const scale = await win.scaleFactor();
+      const size = (await win.innerSize()).toLogical(scale);
+      if (size.width < minW) await win.setSize(new LogicalSize(minW, size.height));
+    })().catch(console.error);
+  }, [panelOpen]);
 
   return (
     <div className="app">
