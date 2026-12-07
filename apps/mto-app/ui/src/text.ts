@@ -1,5 +1,5 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
-// 文言はデザイン側の ui-text.md（第22版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
+// 文言はデザイン側の ui-text.md（第23版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
 import type { DeviceKind, InfoEncoding, OnConnect, PresetName } from "./api";
 

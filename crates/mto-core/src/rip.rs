@@ -36,7 +36,12 @@ impl RipMeta {
         let t = r.tracks.iter().find(|t| t.number == number);
         RipMeta {
             album: r.title.clone(),
-            album_artist: r.artist.clone(),
+            // 2人以上の連名は「Various Artists」にまとめる。曲ごとのアーティストはそのまま。
+            album_artist: if r.multiple_artists {
+                layout::VARIOUS_ARTISTS.to_string()
+            } else {
+                r.artist.clone()
+            },
             title: t
                 .map(|t| t.title.clone())
                 .unwrap_or_else(|| format!("Track {number:02}")),

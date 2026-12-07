@@ -21,6 +21,8 @@ pub struct CdRelease {
     pub release_id: String,
     pub title: String,
     pub artist: String,
+    /// アルバムのアーティストが2人以上か（「feat.」で加わっただけの人は数えない）。
+    pub multiple_artists: bool,
     pub date: Option<String>,
     pub country: Option<String>,
     pub barcode: Option<String>,
@@ -154,6 +156,7 @@ pub fn parse(body: &Value, disc_id: &str, track_count: usize) -> Vec<CdRelease> 
             release_id: str_of(&r["id"]).unwrap_or_default(),
             title: str_of(&r["title"]).unwrap_or_default(),
             artist: album_artist,
+            multiple_artists: credit_count(&r["artist-credit"]) > 1,
             date: str_of(&r["date"]),
             country: str_of(&r["country"]),
             barcode: str_of(&r["barcode"]),
@@ -188,6 +191,22 @@ fn str_of(v: &Value) -> Option<String> {
 }
 
 /// 「A feat. B」のような、名義のつながりを1つの文字列にする。
+/// 名を連ねた人の数。「feat.」のあとの人は数えない。
+fn credit_count(v: &Value) -> usize {
+    let Some(parts) = v.as_array() else {
+        return 0;
+    };
+    let mut n = 0;
+    for p in parts {
+        n += 1;
+        let join = p["joinphrase"].as_str().unwrap_or_default().to_lowercase();
+        if join.contains("feat") || join.contains("ft.") || join.contains("with") {
+            break;
+        }
+    }
+    n
+}
+
 fn credit(v: &Value) -> String {
     v.as_array()
         .map(|parts| {
@@ -231,9 +250,20 @@ mod tests {
         let r = &parse(&body, "XYZ", 2)[0];
         assert!(r.exact);
         assert_eq!(r.artist, "A feat. B");
+        assert!(!r.multiple_artists);
         assert_eq!((r.disc_number, r.disc_total), (2, 2));
         assert_eq!(r.tracks[0].artist, "A feat. B");
         assert_eq!(r.tracks[1].artist, "C");
         assert_eq!(r.tracks[1].recording_id.as_deref(), Some("rec-2"));
+    }
+
+    #[test]
+    fn counts_joint_artists_but_not_featured_ones() {
+        let joint = serde_json::json!([{"name": "A", "joinphrase": " / "}, {"name": "B"}]);
+        let feat = serde_json::json!([{"name": "A", "joinphrase": " feat. "}, {"name": "B"}]);
+        let one = serde_json::json!([{"name": "A"}]);
+        assert_eq!(credit_count(&joint), 2);
+        assert_eq!(credit_count(&feat), 1);
+        assert_eq!(credit_count(&one), 1);
     }
 }
