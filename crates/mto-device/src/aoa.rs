@@ -599,6 +599,16 @@ impl DeviceStorage for AoaStorage {
         self.write(path, size, sha, Body::Bytes(&data))
     }
 
+    fn write_from_file_with(
+        &self,
+        path: &[String],
+        src: &Path,
+        size: u64,
+        _tick: &mut dyn FnMut(u64),
+    ) -> io::Result<()> {
+        self.write_from_file(path, src, size)
+    }
+
     fn write_from_file(&self, path: &[String], src: &Path, size: u64) -> io::Result<()> {
         // 先に SHA-256 を計算する（スマホは受け取りながら確かめ、合わなければ捨てる）。
         let mut f = std::fs::File::open(src)?;

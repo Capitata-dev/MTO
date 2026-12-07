@@ -301,6 +301,12 @@ pub enum Progress<'a> {
         total: usize,
         tag: String,
     },
+    /// 送っている曲の、書き進めた量（その曲の頭からのバイト数）。
+    Bytes {
+        index: usize,
+        total: usize,
+        done: u64,
+    },
     Done {
         index: usize,
         total: usize,
@@ -404,15 +410,19 @@ pub fn execute_with(
             Ok(track.size)
         } else {
             match &item.decision {
-                Decision::Copy => {
-                    send(storage, &track.path, track.size, &item.dest).map(|()| track.size)
-                }
+                Decision::Copy => send(storage, &track.path, track.size, &item.dest, &mut |done| {
+                    on_progress(Progress::Bytes { index, total, done })
+                })
+                .map(|()| track.size),
                 Decision::Retag(info) => {
                     let work = std::env::temp_dir().join("MusicTakeOut-retag");
                     crate::retag::retagged_copy(track, &work, *info).and_then(|tmp| {
-                        let r = std::fs::metadata(&tmp)
-                            .map(|m| m.len())
-                            .and_then(|size| send(storage, &tmp, size, &item.dest).map(|()| size));
+                        let r = std::fs::metadata(&tmp).map(|m| m.len()).and_then(|size| {
+                            send(storage, &tmp, size, &item.dest, &mut |done| {
+                                on_progress(Progress::Bytes { index, total, done })
+                            })
+                            .map(|()| size)
+                        });
                         let _ = std::fs::remove_file(&tmp);
                         r
                     })
@@ -436,7 +446,10 @@ pub fn execute_with(
                                     out.encoded += 1;
                                 }
                                 std::fs::metadata(&path).map(|m| m.len()).and_then(|size| {
-                                    send(storage, &path, size, &item.dest).map(|()| size)
+                                    send(storage, &path, size, &item.dest, &mut |done| {
+                                        on_progress(Progress::Bytes { index, total, done })
+                                    })
+                                    .map(|()| size)
                                 })
                             }
                             Err(err) => Err(err),
@@ -503,10 +516,11 @@ fn send(
     src: &std::path::Path,
     size: u64,
     dest: &[String],
+    tick: &mut dyn FnMut(u64),
 ) -> io::Result<()> {
     let (_, dir) = dest.split_last().ok_or(io::ErrorKind::InvalidInput)?;
     storage.create_dir_all(dir)?;
-    storage.write_from_file(dest, src, size)
+    storage.write_from_file_with(dest, src, size, tick)
 }
 
 #[cfg(test)]
@@ -727,6 +741,42 @@ mod tests {
         assert!(!s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         assert!(s.exists(&split_path("Music/A/X/01 renamed.mp3")).unwrap());
         assert_eq!(m.files.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reports_bytes_written_up_to_each_file_size() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"12345"),
+            ("b.mp3", "A", "X", 2, b"123"),
+        ]);
+        let s = MemoryStorage::new();
+        let mut m = Manifest::default();
+        let p = plan(
+            &lib,
+            &s,
+            &m,
+            &split_path("Music"),
+            &LayoutOptions::default(),
+            |_| Decision::Copy,
+        )
+        .unwrap();
+        let mut last: Vec<(usize, u64)> = Vec::new();
+        execute(&lib, &s, &mut m, &p, None, |e| {
+            if let Progress::Bytes { index, done, .. } = e {
+                match last.last_mut() {
+                    Some((i, d)) if *i == index => {
+                        assert!(done >= *d);
+                        *d = done;
+                    }
+                    _ => last.push((index, done)),
+                }
+            }
+        })
+        .unwrap();
+        let mut sizes: Vec<u64> = last.iter().map(|(_, d)| *d).collect();
+        sizes.sort();
+        assert_eq!(sizes, [3, 5]);
         let _ = std::fs::remove_dir_all(root);
     }
 

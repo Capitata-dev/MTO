@@ -800,6 +800,8 @@ enum SyncEvent {
     },
     /// 変換を始めた。
     Encoding { tag: String },
+    /// 送っている曲の、書き進めた量（その曲の頭からのバイト数）。
+    Bytes { done: u64 },
     /// 1曲を送り終えた（失敗も含む）。
     Finished {
         index: usize,
@@ -970,6 +972,8 @@ async fn start_sync(
 
             let tracks = p.lib.tracks.clone();
             let mut current_album = String::new();
+            // 書き進めた量の知らせは、画面が追いつく程度（0.1 秒に 1 回）に間引く。
+            let mut last_bytes = std::time::Instant::now();
             let out = sync::execute_cancellable(
                 &p.lib,
                 p.storage.as_ref(),
@@ -997,6 +1001,13 @@ async fn start_sync(
                             }
                         }
                         Progress::Encoding { tag, .. } => SyncEvent::Encoding { tag },
+                        Progress::Bytes { done, .. } => {
+                            if last_bytes.elapsed() < std::time::Duration::from_millis(100) {
+                                return;
+                            }
+                            last_bytes = std::time::Instant::now();
+                            SyncEvent::Bytes { done }
+                        }
                         Progress::Done { index, total } => SyncEvent::Finished {
                             index,
                             total,

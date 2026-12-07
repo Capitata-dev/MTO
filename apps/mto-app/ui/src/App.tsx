@@ -128,7 +128,7 @@ export function App() {
     if (!current?.id || !current.info) return;
     const target = current.info.target;
     const id = current.id;
-    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, okCount: 0, bytesDone: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null });
+    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, okCount: 0, bytesDone: 0, curBytes: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null });
     const un = await api.onSync((e) => {
       setSync((s) => {
         if (!s) return s;
@@ -136,13 +136,16 @@ export function App() {
           case "started":
             return { ...s, albums: e.albums, totalTracks: e.total_tracks, totalBytes: e.total_bytes };
           case "track":
-            return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes };
+            return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes, curBytes: 0 };
+          case "bytes":
+            return { ...s, curBytes: e.done };
           case "encoding":
             return { ...s, encoding: e.tag };
           case "finished":
             return {
               ...s,
               finished: s.finished + 1,
+              curBytes: 0,
               okCount: s.okCount + (e.ok ? 1 : 0),
               bytesDone: s.bytesDone + (e.ok ? (s.pendingBytes ?? 0) : 0),
               doneByAlbum: { ...s.doneByAlbum, [e.album]: (s.doneByAlbum[e.album] ?? 0) + 1 },

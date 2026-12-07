@@ -5,8 +5,19 @@ import { bytesParts, bytesText, count, when } from "./format";
 import { Button, Icon, Message, StateIcon } from "./ui";
 import { t } from "./text";
 
+/** 送り終えた量。送っている曲の、書き進めた分も含める。 */
+export function syncBytes(s: SyncState): number {
+  return s.bytesDone + Math.min(s.curBytes, s.pendingBytes ?? 0);
+}
+
+/** 進んだ割合（0〜1）。量で数える。量が分からなければ曲数で数える。 */
+function syncRatio(s: SyncState): number {
+  if (s.totalBytes > 0) return Math.min(1, syncBytes(s) / s.totalBytes);
+  return s.totalTracks ? s.finished / s.totalTracks : 0;
+}
+
 export function syncPct(s: SyncState): number {
-  return s.totalTracks ? Math.floor((s.finished / s.totalTracks) * 100) : 0;
+  return Math.floor(syncRatio(s) * 100);
 }
 
 export interface SyncState {
@@ -19,6 +30,8 @@ export interface SyncState {
   finished: number;
   bytesDone: number;
   pendingBytes?: number;
+  /** 送っている曲の、書き進めた量。 */
+  curBytes: number;
   doneByAlbum: Record<string, number>;
   currentAlbum: string | null;
   currentTitle: string | null;
@@ -43,7 +56,7 @@ export function SyncPanel({ sync, device, onCancel, onClose, onResume }: { sync:
 function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void }) {
   const pct = syncPct(sync);
   const albumTitle = sync.albums.find((a) => a.key === sync.currentAlbum)?.title;
-  const [doneN, doneU] = bytesParts(sync.bytesDone);
+  const [doneN, doneU] = bytesParts(syncBytes(sync));
   return (
     <>
       <div className="v16" style={{ gap: 10 }}>
@@ -51,8 +64,8 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
           <span className="n-hero">{pct}</span>
           <span className="t-sub"> %</span>
         </span>
-        <div className="c-prog" role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={sync.totalTracks} aria-valuenow={sync.finished}>
-          <div className="mto-holo" style={{ width: `${pct}%` }} />
+        <div className="c-prog" role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <div className="mto-holo c-prog-fill" style={{ width: `${(syncRatio(sync) * 100).toFixed(2)}%` }} />
         </div>
       </div>
 

@@ -580,7 +580,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             }
             Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
             Progress::Failed { error, .. } => println!("    失敗: {error}"),
-            Progress::Done { .. } => {}
+            Progress::Done { .. } | Progress::Bytes { .. } => {}
         },
     )?;
     let mut out = out;

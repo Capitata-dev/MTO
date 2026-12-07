@@ -75,6 +75,7 @@ export type SyncEvent =
   | { kind: "started"; albums: SyncAlbumRow[]; total_tracks: number; total_bytes: number }
   | { kind: "track"; index: number; total: number; album: string; title: string; bytes: number }
   | { kind: "encoding"; tag: string }
+  | { kind: "bytes"; done: number }
   | { kind: "finished"; index: number; total: number; album: string; ok: boolean; error: string | null };
 
 export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
