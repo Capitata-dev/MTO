@@ -146,7 +146,7 @@ export function SettingsPage(props: {
             {settings.ignored.length === 0 && <span className="t-sub mute" style={{ paddingTop: 6 }}>{t.noneYet}</span>}
             {settings.ignored.map((id) => (
               <span key={id} className="h8">
-                <ReadField text={id} />
+                <ReadField text={settings.ignored_names?.[id] ?? id} />
                 <Button className="w1" onClick={async () => props.onChange(await api.unignoreDevice(id))}>{t.restore}</Button>
               </span>
             ))}

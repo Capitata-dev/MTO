@@ -43,6 +43,7 @@ export interface Settings {
   ffmpeg: string | null;
   devices: Record<string, DeviceSettings>;
   ignored: string[];
+  ignored_names?: Record<string, string>;
 }
 
 export interface AlbumView { key: string; title: string; artist: string; year: string | null; tracks: number; bytes: number; added: number | null; genre: string | null; duration_ms: number }
@@ -89,7 +90,7 @@ export const api = {
   musicDirs: (target: string) => invoke<MusicDirCandidate[]>("music_dirs", { target }),
   registerDevice: (target: string, settings: DeviceSettings) => invoke<string>("register_device", { target, settings }),
   updateDevice: (id: string, settings: DeviceSettings) => invoke<Settings>("update_device", { id, settings }),
-  ignoreDevice: (stableId: string) => invoke<Settings>("ignore_device", { stableId }),
+  ignoreDevice: (stableId: string, name?: string) => invoke<Settings>("ignore_device", { stableId, name }),
   setAlbumIncluded: (id: string, key: string, include: boolean) => invoke<Settings>("set_album_included", { id, key, include }),
   setScope: (id: string, scope: Scope) => invoke<Settings>("set_scope", { id, scope }),
   deviceStatus: (target: string, id: string, total: number, free: number) =>

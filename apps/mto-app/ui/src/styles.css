@@ -25,6 +25,8 @@
 }
 
 * { box-sizing: border-box; }
+/* スクロールバーは細く、面と同じ半透明の白で。 */
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
 html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);

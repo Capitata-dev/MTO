@@ -14,7 +14,7 @@ export function RegisterDialog(props: {
   device: DeviceView;
   mode: "new" | "edit";
   onClose: () => void;
-  onIgnore: (stableId: string) => void;
+  onIgnore: (stableId: string, name: string) => void;
   onSaved: (id: string | null) => void;
 }) {
   const { device, mode } = props;
@@ -85,7 +85,7 @@ export function RegisterDialog(props: {
       onClose={props.onClose}
       foot={
         <>
-          {mode === "new" && info ? <Button kind="text" onClick={() => props.onIgnore(info.stable_id)}>{t.dontSetUp}</Button> : <span />}
+          {mode === "new" && info ? <Button kind="text" onClick={() => props.onIgnore(info.stable_id, info.device_name)}>{t.dontSetUp}</Button> : <span />}
           <div className="h8">
             <Button large className="w1" onClick={props.onClose}>{mode === "new" ? t.notNow : t.cancel}</Button>
             <Button kind="primary" large className="w1" disabled={busy || !name.trim()} onClick={save}>{mode === "new" ? t.setUpDone : t.save}</Button>

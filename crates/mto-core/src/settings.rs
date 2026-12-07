@@ -150,6 +150,9 @@ pub struct Settings {
     /// 「今後聞かない」にした機器（`TargetInfo::stable_id`）。
     #[serde(default)]
     pub ignored: Vec<String>,
+    /// 「今後聞かない」にした機器の名前（設定の画面で見分けるため）。
+    #[serde(default)]
+    pub ignored_names: BTreeMap<String, String>,
     /// 目印（`.mto`）が読めない経路 → 機器の ID。今はモバイル連携だけ（`phone_link_key`）。
     /// docs/device-connections.md: 経路を覚えておき、どの経路で現れても同じ機器として扱う。
     #[serde(default)]

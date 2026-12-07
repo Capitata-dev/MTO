@@ -304,8 +304,8 @@ export function App() {
           device={registering.device}
           mode={registering.mode}
           onClose={() => setRegistering(null)}
-          onIgnore={async (stableId) => {
-            setSettings(await api.ignoreDevice(stableId));
+          onIgnore={async (stableId, name) => {
+            setSettings(await api.ignoreDevice(stableId, name));
             setRegistering(null);
             await refreshDevices();
           }}

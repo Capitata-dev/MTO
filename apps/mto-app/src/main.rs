@@ -529,8 +529,15 @@ fn update_device(
 
 /// 「今後聞かない」。
 #[tauri::command]
-fn ignore_device(state: State<'_, AppState>, stable_id: String) -> Res<Settings> {
+fn ignore_device(
+    state: State<'_, AppState>,
+    stable_id: String,
+    name: Option<String>,
+) -> Res<Settings> {
     state.update(|s| {
+        if let Some(n) = name.filter(|n| !n.is_empty()) {
+            s.ignored_names.insert(stable_id.clone(), n);
+        }
         if !s.ignored.contains(&stable_id) {
             s.ignored.push(stable_id);
         }
@@ -869,7 +876,10 @@ async fn ffmpeg_info(state: State<'_, AppState>) -> Res<FfmpegInfo> {
 /// 「登録しない機器」を元に戻す（つないだときにまた知らせる）。
 #[tauri::command]
 fn unignore_device(state: State<'_, AppState>, stable_id: String) -> Res<Settings> {
-    state.update(|s| s.ignored.retain(|i| *i != stable_id))
+    state.update(|s| {
+        s.ignored.retain(|i| *i != stable_id);
+        s.ignored_names.remove(&stable_id);
+    })
 }
 
 #[tauri::command]
