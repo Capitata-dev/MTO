@@ -8,6 +8,31 @@ use std::path::{Path, PathBuf};
 
 // ---- ドライブ ----
 
+/// 機器へ一度に書く量。
+const WRITE_CHUNK: usize = 1 << 20;
+
+/// `src` を読み切って `dst` に書く。読んだ分を `WRITE_CHUNK` までためてから書く。
+fn copy_in_chunks(src: &mut impl Read, dst: &mut impl Write) -> io::Result<u64> {
+    let mut buf = vec![0u8; WRITE_CHUNK];
+    let mut total = 0u64;
+    loop {
+        let mut filled = 0;
+        while filled < buf.len() {
+            match src.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if filled == 0 {
+            return Ok(total);
+        }
+        dst.write_all(&buf[..filled])?;
+        total += filled as u64;
+    }
+}
+
 /// ドライブ文字で見える保存領域（`F:\` など）。
 pub struct DriveStorage {
     /// `\\?\F:\` の形。長いパスでも扱えるようにする。
@@ -73,7 +98,9 @@ impl DeviceStorage for DriveStorage {
         let part = Self::part_name(&dest);
         let result = (|| {
             let mut f = std::fs::File::create(&part)?;
-            let n = io::copy(&mut src.take(size), &mut f)?;
+            // Windows は USB ストレージをキャッシュなしで書くため、細かく書くと機器との往復が増えて遅い。
+            // 1 MB ずつまとめて書く。
+            let n = copy_in_chunks(&mut src.take(size), &mut f)?;
             if n != size {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -253,5 +280,51 @@ impl DeviceStorage for MtpStorage {
 
     fn exists(&self, path: &[String]) -> io::Result<bool> {
         Ok(self.resolve(path)?.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 少しずつしか返さない読み元。
+    struct Trickle<'a>(&'a [u8]);
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.len().min(buf.len()).min(1000);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    /// 書いた回数を数える書き先。
+    struct Counter(Vec<u8>, usize);
+    impl Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.1 += 1;
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn copies_everything_in_large_writes() {
+        let data: Vec<u8> = (0..WRITE_CHUNK * 2 + 123).map(|i| i as u8).collect();
+        let mut out = Counter(Vec::new(), 0);
+        let n = copy_in_chunks(&mut Trickle(&data), &mut out).unwrap();
+        assert_eq!(n, data.len() as u64);
+        assert_eq!(out.0, data);
+        assert_eq!(out.1, 3); // 1 MB、1 MB、残り
+    }
+
+    #[test]
+    fn empty_source_writes_nothing() {
+        let mut out = Counter(Vec::new(), 0);
+        assert_eq!(copy_in_chunks(&mut Trickle(&[]), &mut out).unwrap(), 0);
+        assert_eq!(out.1, 0);
     }
 }
