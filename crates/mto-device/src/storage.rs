@@ -207,6 +207,10 @@ impl DeviceStorage for MtpStorage {
         self.label.clone()
     }
 
+    fn leaves_partial_files(&self) -> bool {
+        false
+    }
+
     fn free_bytes(&self) -> Option<u64> {
         self.device
             .storages()

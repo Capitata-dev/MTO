@@ -550,6 +550,10 @@ impl DeviceStorage for AoaStorage {
         format!("{}（AOA）", self.phone_info().model)
     }
 
+    fn leaves_partial_files(&self) -> bool {
+        false
+    }
+
     fn free_bytes(&self) -> Option<u64> {
         self.call(json!({"op": "info"}), Body::None, ANSWER_TIMEOUT)
             .ok()

@@ -392,6 +392,7 @@ pub fn execute_with(
         .collect();
     let total = work.len();
     let mut since_save = 0;
+    remove_partial_files(storage, plan);
 
     for (index, item) in work.into_iter().enumerate() {
         if cancel() {
@@ -509,6 +510,31 @@ pub fn execute_with(
     }
     save(manifest)?;
     Ok(out)
+}
+
+/// 前の同期が途中で切れて残った書きかけのファイル（`.mto-part`）を、同期の対象のフォルダから消す。
+/// 消せなくても同期は続ける。
+fn remove_partial_files(storage: &dyn DeviceStorage, plan: &Plan) {
+    if !storage.leaves_partial_files() {
+        return;
+    }
+    let dirs: std::collections::BTreeSet<&[String]> = plan
+        .items
+        .iter()
+        .filter_map(|i| i.dest.split_last().map(|(_, dir)| dir))
+        .collect();
+    for dir in dirs {
+        let Ok(entries) = storage.list(dir) else {
+            continue;
+        };
+        for e in entries {
+            if !e.is_dir && e.name.ends_with(".mto-part") {
+                let mut p = dir.to_vec();
+                p.push(e.name);
+                let _ = storage.remove(&p);
+            }
+        }
+    }
 }
 
 fn send(
@@ -741,6 +767,28 @@ mod tests {
         assert!(!s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         assert!(s.exists(&split_path("Music/A/X/01 renamed.mp3")).unwrap());
         assert_eq!(m.files.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removes_partial_files_left_by_an_interrupted_sync() {
+        let (lib, root) = lib_with(&[("a.mp3", "A", "X", 1, b"1"), ("b.mp3", "A", "X", 2, b"2")]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        // 前の同期が、別の名前の曲を書いている途中で切れたとする。
+        let (_, dir) = p.items[0].dest.split_last().unwrap();
+        let mut left = dir.to_vec();
+        s.create_dir_all(dir).unwrap();
+        left.push("09 gone.mp3.mto-part".into());
+        s.write_bytes(&left, b"").unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+        assert!(!s.exists(&left).unwrap());
+        assert_eq!(s.list(dir).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(root);
     }
 

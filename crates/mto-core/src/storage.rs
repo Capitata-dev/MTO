@@ -90,6 +90,12 @@ pub trait DeviceStorage {
         self.write_file(path, &mut r, size)
     }
 
+    /// 書きかけのファイル（`<名前>.mto-part`）を作る経路か。作る経路では、同期の初めに、
+    /// 前に途中で切れて残ったものを片付ける。フォルダの一覧が遅い経路（MTP など）は false にする。
+    fn leaves_partial_files(&self) -> bool {
+        true
+    }
+
     /// 利用者の確認が要るため止めた操作（AOA では、ほかの経路で入れたファイルの置き換えや削除）を、
     /// まとめて 1 回確かめてもらう。返り値は（確かめた数, 許可されたか）。確かめる仕組みがない経路は None。
     fn ask_pending_consent(&self) -> io::Result<Option<(usize, bool)>> {
