@@ -140,8 +140,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* ---- 進み具合・帯グラフ・ホログラム ---- */
 @keyframes mto-holo { 0% { background-position: 300% 50%; } 100% { background-position: 0% 50%; } }
 .mto-holo { background: var(--holo); background-size: 300% 100%; animation: mto-holo 6s linear infinite; }
-.c-prog { height: 2px; background: rgba(255, 255, 255, 0.12); position: relative; }
+.c-prog { height: 2px; background: rgba(255, 255, 255, 0.12); position: relative; overflow: hidden; }
 .c-prog > div { position: absolute; left: 0; top: 0; bottom: 0; }
+/* 同期のバー。長さは変えず、横に滑らせて進める（1 px に満たない動きもなめらかに描かれる）。 */
+.c-prog-fill { width: 100%; transform: translateX(-100%); will-change: transform; }
 /* 容量の帯：ほかのファイル（斜線）· MTO の曲（銀）· 次回の同期で追加（虹）· 空き。1 つの要素のグラデーションで描く。 */
 .c-bar {
   height: 4px;

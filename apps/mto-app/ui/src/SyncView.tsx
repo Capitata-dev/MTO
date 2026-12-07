@@ -18,8 +18,9 @@ function syncRatio(s: SyncState): number {
 }
 
 /**
- * バーを毎フレーム、なめらかに動かす。実際の進みより少し（約 2 秒分）遅れて付いていき、
- * 動く速さはゆっくりとしか変えない。知らせが曲の切れ目で途切れても、止まったり跳ねたりしない。
+ * バーを毎フレーム少しずつ動かす。知らせは曲の切れ目などで途切れるので、
+ * 最近の進む速さから少し先を見込み、そこへ寄せていく。戻ることはしない。
+ * 長さを変えるのではなく、枠の中で横に滑らせて描く。1 px に満たない動きも途切れずに見える。
  * 数値ではなくバーの見た目のためのもので、正確な割合とは少しずれてよい。
  */
 function useSmoothBar(ratio: number) {
@@ -28,24 +29,33 @@ function useSmoothBar(ratio: number) {
   latest.current = ratio;
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const LAG_MS = 2000; // 実際の進みから、この時間分ほど遅れて付いていく
-    const EASE_MS = 1500; // 速さを変えるときの、なじませる時間
     let shown = latest.current;
-    let speed = 0; // 割合 / ミリ秒
-    let prev = performance.now();
+    let known = latest.current;
+    let knownAt = performance.now();
+    let rate = 0; // 割合 / ミリ秒
+    let prev = knownAt;
     let raf = 0;
     const frame = (now: number) => {
-      const dt = Math.min(now - prev, 100);
-      prev = now;
       const actual = latest.current;
+      if (actual !== known) {
+        const dt = now - knownAt;
+        if (dt > 0 && actual > known) {
+          const r = (actual - known) / dt;
+          rate = rate ? rate * 0.7 + r * 0.3 : r;
+        }
+        known = actual;
+        knownAt = now;
+      }
       if (reduce) {
         shown = Math.max(shown, actual);
       } else {
-        const want = Math.max(0, actual - shown) / LAG_MS;
-        speed += (want - speed) * (1 - Math.exp(-dt / EASE_MS));
-        shown = Math.min(actual, shown + speed * dt);
+        // 知らせが途切れても 1.5 秒までは同じ速さで進むとみなす。
+        const target = Math.min(1, actual + rate * Math.min(now - knownAt, 1500));
+        const k = 1 - Math.exp(-(now - prev) / 250);
+        shown = Math.max(shown, shown + (target - shown) * k);
       }
-      if (bar.current) bar.current.style.width = `${(Math.min(shown, 1) * 100).toFixed(3)}%`;
+      prev = now;
+      if (bar.current) bar.current.style.transform = `translateX(${((Math.min(shown, 1) - 1) * 100).toFixed(4)}%)`;
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -104,7 +114,7 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
           <span className="t-sub"> %</span>
         </span>
         <div className="c-prog" role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <div className="mto-holo" ref={bar} style={{ width: 0 }} />
+          <div className="mto-holo c-prog-fill" ref={bar} />
         </div>
       </div>
 
