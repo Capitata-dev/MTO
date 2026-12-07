@@ -34,6 +34,12 @@ pub struct CdRelease {
     pub tracks: Vec<CdTrackInfo>,
     /// Disc ID がそのまま登録されていたか（false なら長さが近い盤）。
     pub exact: bool,
+    /// 並べ替え用の名前（「Sawano, Hiroyuki」の形）。`add_details` で埋める。
+    pub artist_sort: Option<String>,
+    pub label: Option<String>,
+    pub genre: Option<String>,
+    /// リリースグループの種類（Soundtrack など）。
+    pub secondary_types: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +48,12 @@ pub struct CdTrackInfo {
     pub title: String,
     pub artist: String,
     pub recording_id: Option<String>,
+    /// 以下は `add_details` で埋める。
+    pub artist_sort: Option<String>,
+    pub composers: Vec<String>,
+    pub lyricists: Vec<String>,
+    pub vocalists: Vec<String>,
+    pub isrc: Option<String>,
 }
 
 #[derive(Debug)]
@@ -142,6 +154,11 @@ pub fn parse(body: &Value, disc_id: &str, track_count: usize) -> Vec<CdRelease> 
                                 artist
                             },
                             recording_id: str_of(&t["recording"]["id"]),
+                            artist_sort: None,
+                            composers: Vec::new(),
+                            lyricists: Vec::new(),
+                            vocalists: Vec::new(),
+                            isrc: None,
                         }
                     })
                     .collect()
@@ -165,11 +182,156 @@ pub fn parse(body: &Value, disc_id: &str, track_count: usize) -> Vec<CdRelease> 
             disc_title: str_of(&medium["title"]),
             tracks,
             exact,
+            artist_sort: None,
+            label: None,
+            genre: None,
+            secondary_types: r["release-group"]["secondary-types"]
+                .as_array()
+                .map(|a| a.iter().filter_map(str_of).collect())
+                .unwrap_or_default(),
         });
     }
     // Disc ID がそのまま合うものを先に。
     out.sort_by_key(|r| !r.exact);
     out
+}
+
+/// 作曲者・作詞者・ボーカル・ISRC・レーベル・ジャンル・並べ替え用の名前を足す。
+/// 盤の問い合わせ（discid）ではこれらを頼めないので、リリースをもう1回問い合わせる。
+pub fn add_details(r: &mut CdRelease) -> Result<(), LookupError> {
+    let url = format!("https://musicbrainz.org/ws/2/release/{}", r.release_id);
+    let body = get_json(
+        &url,
+        &[
+            (
+                "inc",
+                "artist-credits recordings labels genres recording-level-rels work-rels work-level-rels artist-rels",
+            ),
+            ("fmt", "json"),
+        ],
+    )?;
+    apply_details(r, &body);
+    Ok(())
+}
+
+/// 問い合わせる。混んでいる（503）ときは少し待って3回まで試す。
+fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, LookupError> {
+    let mut wait = Duration::from_millis(1200);
+    for attempt in 0..3 {
+        let mut req = agent().get(url);
+        for (k, v) in query {
+            req = req.query(*k, *v);
+        }
+        match req.call() {
+            Ok(mut resp) => {
+                return serde_json::from_reader(resp.body_mut().as_reader())
+                    .map_err(|e| LookupError::Format(e.to_string()));
+            }
+            Err(ureq::Error::StatusCode(503)) if attempt < 2 => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            Err(e) => return Err(LookupError::Network(e.to_string())),
+        }
+    }
+    Err(LookupError::Network("MusicBrainz が混んでいます".into()))
+}
+
+/// リリースの答えから、詳しい情報を写す。
+pub fn apply_details(r: &mut CdRelease, body: &Value) {
+    r.artist_sort = sort_credit(&body["artist-credit"]);
+    r.label = body["label-info"]
+        .as_array()
+        .and_then(|ls| ls.iter().find_map(|l| str_of(&l["label"]["name"])));
+    r.genre = top_genre(&body["genres"]).or_else(|| {
+        r.secondary_types
+            .iter()
+            .any(|t| t == "Soundtrack")
+            .then(|| "Soundtrack".to_string())
+    });
+    let Some(medium) = body["media"].as_array().and_then(|ms| {
+        ms.iter()
+            .find(|m| m["position"].as_u64() == Some(r.disc_number as u64))
+    }) else {
+        return;
+    };
+    let Some(tracks) = medium["tracks"].as_array() else {
+        return;
+    };
+    for t in tracks {
+        let Some(n) = t["position"].as_u64() else {
+            continue;
+        };
+        let Some(info) = r.tracks.iter_mut().find(|x| x.number as u64 == n) else {
+            continue;
+        };
+        let rec = &t["recording"];
+        info.artist_sort = sort_credit(&t["artist-credit"]).or_else(|| r.artist_sort.clone());
+        info.isrc = rec["isrcs"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(str_of);
+        let rels = rec["relations"].as_array().cloned().unwrap_or_default();
+        info.vocalists = names(&rels, &["vocal"]);
+        for w in rels.iter().filter(|x| x["work"].is_object()) {
+            let wrels = w["work"]["relations"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            push_new(&mut info.composers, names(&wrels, &["composer", "writer"]));
+            push_new(&mut info.lyricists, names(&wrels, &["lyricist", "writer"]));
+        }
+        // 歌った人が曲のクレジットにいなければ「feat.」で足す。
+        let missing: Vec<String> = info
+            .vocalists
+            .iter()
+            .filter(|v| !info.artist.contains(v.as_str()))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            info.artist = format!("{} feat. {}", info.artist, missing.join(", "));
+        }
+    }
+}
+
+/// 関係の一覧から、その種類の人の名前を重ねずに取り出す。
+fn names(rels: &[Value], types: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for x in rels {
+        if types.iter().any(|t| x["type"] == *t)
+            && let Some(n) = str_of(&x["artist"]["name"])
+            && !out.contains(&n)
+        {
+            out.push(n);
+        }
+    }
+    out
+}
+
+fn push_new(to: &mut Vec<String>, from: Vec<String>) {
+    for n in from {
+        if !to.contains(&n) {
+            to.push(n);
+        }
+    }
+}
+
+/// 並べ替え用の名前。連名は「 / 」でつなぐ。
+fn sort_credit(v: &Value) -> Option<String> {
+    let parts: Vec<String> = v
+        .as_array()?
+        .iter()
+        .filter_map(|p| str_of(&p["artist"]["sort-name"]))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" / "))
+}
+
+/// 票のいちばん多いジャンル。
+fn top_genre(v: &Value) -> Option<String> {
+    v.as_array()?
+        .iter()
+        .max_by_key(|g| g["count"].as_u64().unwrap_or(0))
+        .and_then(|g| str_of(&g["name"]))
 }
 
 /// 表のジャケット（500px 程度）。なければ None。
@@ -265,5 +427,48 @@ mod tests {
         assert_eq!(credit_count(&joint), 2);
         assert_eq!(credit_count(&feat), 1);
         assert_eq!(credit_count(&one), 1);
+    }
+
+    #[test]
+    fn details_add_composer_vocal_and_sort_names() {
+        let lookup = serde_json::json!({"releases": [{
+            "id": "rel", "title": "OST",
+            "artist-credit": [{"name": "A", "joinphrase": " / "}, {"name": "B"}],
+            "release-group": {"secondary-types": ["Soundtrack"]},
+            "media": [{"position": 1, "format": "CD", "discs": [{"id": "disc"}], "tracks": [
+                {"position": 1, "title": "Song", "artist-credit": [{"name": "B"}], "recording": {"id": "r1"}}
+            ]}]
+        }]});
+        let mut r = parse(&lookup, "disc", 1).remove(0);
+        let details = serde_json::json!({
+            "artist-credit": [{"artist": {"sort-name": "A, a"}}, {"artist": {"sort-name": "B, b"}}],
+            "label-info": [{"label": {"name": "Label"}}],
+            "genres": [],
+            "media": [{"position": 1, "tracks": [{
+                "position": 1,
+                "artist-credit": [{"artist": {"sort-name": "B, b"}}],
+                "recording": {
+                    "isrcs": ["JP0000000001"],
+                    "relations": [
+                        {"type": "vocal", "artist": {"name": "V"}},
+                        {"type": "performance", "work": {"relations": [
+                            {"type": "composer", "artist": {"name": "B"}},
+                            {"type": "lyricist", "artist": {"name": "L1"}},
+                            {"type": "lyricist", "artist": {"name": "L2"}}
+                        ]}}
+                    ]
+                }
+            }]}]
+        });
+        apply_details(&mut r, &details);
+        let t = &r.tracks[0];
+        assert_eq!(t.artist, "B feat. V");
+        assert_eq!(t.composers, ["B"]);
+        assert_eq!(t.lyricists, ["L1", "L2"]);
+        assert_eq!(t.isrc.as_deref(), Some("JP0000000001"));
+        assert_eq!(t.artist_sort.as_deref(), Some("B, b"));
+        assert_eq!(r.artist_sort.as_deref(), Some("A, a / B, b"));
+        assert_eq!(r.label.as_deref(), Some("Label"));
+        assert_eq!(r.genre.as_deref(), Some("Soundtrack"));
     }
 }

@@ -156,10 +156,16 @@ pub async fn cd_info(
         let looked = match cached.filter(|l| l.disc_id == disc_id) {
             Some(l) => l,
             None => {
-                let (releases, lookup_error) = match musicbrainz::lookup(&toc) {
+                let (mut releases, lookup_error) = match musicbrainz::lookup(&toc) {
                     Ok(r) => (r, None),
                     Err(e) => (Vec::new(), Some(e.to_string())),
                 };
+                // 作曲者などは候補ごとにもう1回問い合わせる。MusicBrainz は1秒に1回までなので間を空ける。
+                // 取れなくても取り込みはできるので、失敗は無視する。
+                for r in releases.iter_mut().take(4) {
+                    std::thread::sleep(std::time::Duration::from_millis(1100));
+                    let _ = musicbrainz::add_details(r);
+                }
                 Arc::new(Looked {
                     disc_id: disc_id.clone(),
                     releases,

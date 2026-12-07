@@ -8,7 +8,7 @@ use crate::musicbrainz::CdRelease;
 use libflac_sys::*;
 use lofty::config::WriteOptions;
 use lofty::picture::{Picture, PictureType};
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt, TagItem, TagType};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
@@ -28,6 +28,14 @@ pub struct RipMeta {
     pub date: Option<String>,
     pub release_id: Option<String>,
     pub recording_id: Option<String>,
+    /// 並べ替え用の名前（「Yamamoto, Kohta」の形）。
+    pub artist_sort: Option<String>,
+    pub album_artist_sort: Option<String>,
+    pub composers: Vec<String>,
+    pub lyricists: Vec<String>,
+    pub isrc: Option<String>,
+    pub label: Option<String>,
+    pub genre: Option<String>,
 }
 
 impl RipMeta {
@@ -55,6 +63,15 @@ impl RipMeta {
             date: r.date.clone(),
             release_id: Some(r.release_id.clone()),
             recording_id: t.and_then(|t| t.recording_id.clone()),
+            artist_sort: t.and_then(|t| t.artist_sort.clone()),
+            album_artist_sort: (!r.multiple_artists)
+                .then(|| r.artist_sort.clone())
+                .flatten(),
+            composers: t.map(|t| t.composers.clone()).unwrap_or_default(),
+            lyricists: t.map(|t| t.lyricists.clone()).unwrap_or_default(),
+            isrc: t.and_then(|t| t.isrc.clone()),
+            label: r.label.clone(),
+            genre: r.genre.clone(),
         }
     }
 
@@ -399,6 +416,27 @@ pub fn write_tags(path: &Path, meta: &RipMeta, cover: Option<&[u8]>) -> io::Resu
     }
     if let Some(id) = &meta.recording_id {
         tag.insert_text(ItemKey::MusicBrainzRecordingId, id.clone());
+    }
+    let one = [
+        (ItemKey::TrackArtistSortOrder, &meta.artist_sort),
+        (ItemKey::AlbumArtistSortOrder, &meta.album_artist_sort),
+        (ItemKey::Isrc, &meta.isrc),
+        (ItemKey::Label, &meta.label),
+        (ItemKey::Genre, &meta.genre),
+    ];
+    for (key, value) in one {
+        if let Some(v) = value {
+            tag.insert_text(key, v.clone());
+        }
+    }
+    // 作曲者・作詞者は1人ずつ別の項目にする（Vorbis コメントの決まり）。
+    for (key, people) in [
+        (ItemKey::Composer, &meta.composers),
+        (ItemKey::Lyricist, &meta.lyricists),
+    ] {
+        for p in people {
+            tag.push(TagItem::new(key, ItemValue::Text(p.clone())));
+        }
     }
     if let Some(bytes) = cover
         && let Ok(mut pic) = Picture::from_reader(&mut &bytes[..])
