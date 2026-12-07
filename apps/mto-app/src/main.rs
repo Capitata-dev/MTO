@@ -1107,6 +1107,14 @@ fn main() {
         .ok()
         .map(Arc::new);
     tauri::Builder::default()
+        // 2つ目を開こうとしたら、開いている窓を前に出す（同じ設定ファイルを2つで書き合わないように）。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
