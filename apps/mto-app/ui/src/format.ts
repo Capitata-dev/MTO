@@ -60,3 +60,10 @@ export function when(unixSecs: number): string {
   if (isJa) return sameYear ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
   return d.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
 }
+
+/** 日付だけ（「2026年11月24日」「Nov 24, 2026」）。 */
+export function dateText(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  if (isJa) return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+}

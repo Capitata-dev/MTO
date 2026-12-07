@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
-import { Library } from "./Library";
+import { Library, useCovers, type Filter, type Sort } from "./Library";
+import { AlbumDetail } from "./AlbumDetail";
+import { SettingsPage } from "./SettingsPage";
+import { when } from "./format";
 import { DevicePanel } from "./DevicePanel";
 import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
-import { SettingsDialog } from "./SettingsDialog";
 import { kindIcon, kindLabel, t } from "./text";
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -25,7 +27,10 @@ export function App() {
   const [query, setQuery] = useState("");
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" }>({ kind: "albums" });
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("artist");
+  const covers = useCovers(library);
   const prompted = useRef(new Set<string>());
   const autoSelected = useRef(false);
   const statusSeq = useRef(0);
@@ -110,18 +115,20 @@ export function App() {
     await loadLibrary(true);
   };
 
-  const toggleAlbum = async (key: string, include: boolean) => {
-    if (!current?.id) return;
-    const s = await api.setAlbumIncluded(current.id, key, include);
+  const toggleFor = async (id: string, key: string, include: boolean) => {
+    const s = await api.setAlbumIncluded(id, key, include);
     setSettings(s);
-    setDevices((ds) => ds?.map((d) => (d.id === current.id ? { ...d, settings: s.devices[current.id!] ?? d.settings } : d)) ?? ds);
+    setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
+  };
+  const toggleAlbum = (key: string, include: boolean) => {
+    if (current?.id) void toggleFor(current.id, key, include);
   };
 
-  const startSync = async () => {
+  const startSync = async (skipEncode = false) => {
     if (!current?.id || !current.info) return;
     const target = current.info.target;
     const id = current.id;
-    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, bytesDone: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null });
+    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, okCount: 0, bytesDone: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null });
     const un = await api.onSync((e) => {
       setSync((s) => {
         if (!s) return s;
@@ -136,6 +143,7 @@ export function App() {
             return {
               ...s,
               finished: s.finished + 1,
+              okCount: s.okCount + (e.ok ? 1 : 0),
               bytesDone: s.bytesDone + (e.ok ? (s.pendingBytes ?? 0) : 0),
               doneByAlbum: { ...s.doneByAlbum, [e.album]: (s.doneByAlbum[e.album] ?? 0) + 1 },
             };
@@ -143,7 +151,7 @@ export function App() {
       });
     });
     try {
-      const outcome = await api.startSync(target, id);
+      const outcome = await api.startSync(target, id, skipEncode);
       setSync((s) => (s ? { ...s, outcome, endedAt: Date.now() / 1000 } : s));
     } catch (err) {
       setSync((s) => (s ? { ...s, error: String(err), endedAt: Date.now() / 1000 } : s));
@@ -160,6 +168,7 @@ export function App() {
   };
 
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
+  const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const panelOpen = !!current;
 
   return (
@@ -168,11 +177,14 @@ export function App() {
       <header className="topbar">
         <span className="logo">{t.appName}</span>
         <div className="mid">
-          <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={setQuery} />
+          <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={(q) => {
+            setQuery(q);
+            if (view.kind !== "albums") setView({ kind: "albums" });
+          }} />
         </div>
         <div className="end">
           <IconButton icon="refresh" label={t.reload} disabled={syncing || !settings?.library} onClick={() => void loadLibrary(true)} />
-          <IconButton icon="settings" label={t.settings} onClick={() => setShowSettings(true)} />
+          <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => setView({ kind: "settings" })} />
         </div>
       </header>
 
@@ -188,7 +200,7 @@ export function App() {
         <nav className="side">
           <div className="grp">
             <span className="t-cap">LIBRARY</span>
-            <button type="button" className="nav-a" aria-current="page">
+            <button type="button" className="nav-a" aria-current={view.kind !== "settings" ? "page" : undefined} onClick={() => setView({ kind: "albums" })}>
               <Icon name="album" />
               {t.albums}
             </button>
@@ -205,7 +217,8 @@ export function App() {
               const key = deviceKey(d);
               const isSyncing = syncing && sync?.deviceKey === key;
               const kind = d.settings ? kindLabel[d.settings.kind][0] : t.notSetUp;
-              const sub = isSyncing ? t.syncingPct(syncPct(sync!)) : !d.settings ? t.notSetUp : null;
+              const seenAt = d.settings?.last_seen?.at;
+              const sub = isSyncing ? t.syncingPct(syncPct(sync!)) : !d.settings ? t.notSetUp : !d.connected && seenAt ? t.connectedAgo(when(seenAt)) : null;
               const label = d.connected ? kind : `${kind} · ${t.notConnected}`;
               return (
                 <button
@@ -228,24 +241,51 @@ export function App() {
           </div>
         </nav>
 
-        <Library
-          library={library}
-          libState={libState}
-          libError={libError}
-          query={query}
-          device={current}
-          status={status}
-          sync={syncHere ? sync : null}
-          hasLibraryFolder={!!settings?.library}
-          libraryPath={settings?.library ?? null}
-          onChooseLibrary={chooseLibrary}
-          onReload={() => void loadLibrary(true)}
-          onToggle={toggleAlbum}
-        />
+        {view.kind === "settings" && settings ? (
+          <SettingsPage
+            settings={settings}
+            devices={devices ?? []}
+            onChange={setSettings}
+            onChooseLibrary={chooseLibrary}
+            onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
+          />
+        ) : view.kind === "album" && openAlbum ? (
+          <AlbumDetail
+            album={openAlbum}
+            cover={covers[openAlbum.key]}
+            devices={devices ?? []}
+            current={current}
+            status={status}
+            busy={syncing}
+            onBack={() => setView({ kind: "albums" })}
+            onToggle={(id, key, include) => void toggleFor(id, key, include)}
+          />
+        ) : (
+          <Library
+            library={library}
+            libState={libState}
+            libError={libError}
+            query={query}
+            device={current}
+            status={status}
+            sync={syncHere ? sync : null}
+            covers={covers}
+            filter={filter}
+            sort={sort}
+            hasLibraryFolder={!!settings?.library}
+            libraryPath={settings?.library ?? null}
+            onFilter={setFilter}
+            onSort={setSort}
+            onOpen={(key) => setView({ kind: "album", key })}
+            onChooseLibrary={chooseLibrary}
+            onReload={() => void loadLibrary(true)}
+            onToggle={toggleAlbum}
+          />
+        )}
 
         {panelOpen &&
           (syncHere ? (
-            <SyncPanel sync={sync} device={current} onCancel={() => void api.cancelSync()} onClose={closeSync} />
+            <SyncPanel sync={sync} device={current} onCancel={() => void api.cancelSync()} onClose={closeSync} onResume={() => void startSync()} />
           ) : (
             <DevicePanel
               device={current}
@@ -254,7 +294,7 @@ export function App() {
               busy={syncing}
               onSync={startSync}
               onEdit={() => setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
-              onSettings={() => setShowSettings(true)}
+              onSettings={() => setView({ kind: "settings" })}
             />
           ))}
       </div>
@@ -276,9 +316,6 @@ export function App() {
             if (id) setSelected(id);
           }}
         />
-      )}
-      {showSettings && settings && (
-        <SettingsDialog settings={settings} onChange={setSettings} onChooseLibrary={chooseLibrary} onClose={() => setShowSettings(false)} />
       )}
     </div>
   );

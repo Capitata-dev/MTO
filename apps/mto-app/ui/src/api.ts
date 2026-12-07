@@ -18,7 +18,7 @@ export interface TargetInfo {
 }
 
 export interface LastSync { at: number; copied: number; failed: number }
-export interface SeenInfo { transport: string; storage_name: string; total_bytes: number; free_bytes: number; mto_tracks: number; mto_bytes: number }
+export interface SeenInfo { transport: string; storage_name: string; total_bytes: number; free_bytes: number; mto_tracks: number; mto_bytes: number; at: number; synced_albums: string[] }
 
 export interface DeviceSettings {
   name: string;
@@ -45,7 +45,11 @@ export interface Settings {
   ignored: string[];
 }
 
-export interface AlbumView { key: string; title: string; artist: string; year: string | null; tracks: number; bytes: number }
+export interface AlbumView { key: string; title: string; artist: string; year: string | null; tracks: number; bytes: number; added: number | null; genre: string | null; duration_ms: number }
+export interface TrackView { id: string; no: number | null; disc: number | null; title: string; artist: string | null; duration_ms: number; format: string }
+export interface AlbumDetail { formats: string[]; location: string; tracks: TrackView[] }
+export interface TrackPlan { state: "in" | "add" | "conflict"; convert: string | null }
+export interface FfmpegInfo { path: string; version: string; is_gpl: boolean }
 export interface LibraryView { root: string; songs: number; albums: AlbumView[]; unreadable: number }
 export interface MusicDirCandidate { path: string; songs: number; preferred: boolean }
 
@@ -72,7 +76,8 @@ export type SyncEvent =
   | { kind: "encoding"; tag: string }
   | { kind: "finished"; index: number; total: number; album: string; ok: boolean; error: string | null };
 
-export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: [string, string][]; cancelled: boolean }
+export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
+export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean }
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -90,7 +95,12 @@ export const api = {
   deviceStatus: (target: string, id: string, total: number, free: number) =>
     invoke<DeviceStatus>("device_status", { target, id, total, free }),
   estimatePresets: (kind: DeviceKind) => invoke<Record<PresetName, number>>("estimate_presets", { kind }),
-  startSync: (target: string, id: string) => invoke<Outcome>("start_sync", { target, id }),
+  startSync: (target: string, id: string, skipEncode = false) => invoke<Outcome>("start_sync", { target, id, skipEncode }),
+  albumDetail: (key: string) => invoke<AlbumDetail>("album_detail", { key }),
+  albumPlan: (key: string, target: string, id: string) => invoke<Record<string, TrackPlan>>("album_plan", { key, target, id }),
+  ffmpegInfo: () => invoke<FfmpegInfo>("ffmpeg_info"),
+  unignoreDevice: (stableId: string) => invoke<Settings>("unignore_device", { stableId }),
+  appVersion: () => invoke<string>("app_version"),
   cancelSync: () => invoke<void>("cancel_sync"),
   onSync: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync", (e) => f(e.payload)),
 };

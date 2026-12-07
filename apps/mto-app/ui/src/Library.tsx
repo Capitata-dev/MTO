@@ -1,33 +1,30 @@
 // 中央：アルバムの一覧。機器を選んでいるときは、その機器との同期状態をジャケット右下の印で見せる。
+// ジャケットを押すとアルバムの詳細を開く。印を押すと同期の対象に入れたり外したりする。
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
 import { bytesText, count } from "./format";
 import type { SyncState } from "./SyncView";
-import { Button, Icon, Seg } from "./ui";
+import { Button, Icon, Seg, Select } from "./ui";
 import { t } from "./text";
 
-type Filter = "all" | "synced" | "adding" | "out";
+export type Filter = "all" | "synced" | "adding" | "out";
+export type Sort = "artist" | "album" | "added" | "year";
 
-export function Library(props: {
-  library: LibraryView | null;
-  libState: "idle" | "loading" | "error";
-  libError: string | null;
-  query: string;
-  device: DeviceView | null;
-  status: DeviceStatus | null;
-  sync: SyncState | null;
-  hasLibraryFolder: boolean;
-  libraryPath: string | null;
-  onChooseLibrary: (path: string) => void;
-  onReload: () => void;
-  onToggle: (key: string, include: boolean) => void;
-}) {
-  const { library, device, status, sync } = props;
-  const [filter, setFilter] = useState<Filter>("all");
+/** 機器ごとのアルバムの状態。つながっていれば機器を調べた結果、つながっていなければ最後に見たときの記録と同期の対象から。 */
+export function albumState(key: string, device: DeviceView | null, status: DeviceStatus | null): AlbumState | null {
+  const s = device?.settings;
+  if (!s) return null;
+  if (status && device?.connected) return status.album_states[key] ?? "out";
+  const inScope = s.scope.kind === "all" || s.scope.albums.includes(key);
+  const synced = s.last_seen?.synced_albums?.includes(key) ?? false;
+  if (inScope) return synced ? "in" : "add";
+  return synced ? "kept" : "out";
+}
+
+/** ジャケットを少しずつ読む（同時に 3 つまで）。読んだものは覚えておく。 */
+export function useCovers(library: LibraryView | null): Record<string, string | null> {
   const [covers, setCovers] = useState<Record<string, string | null>>({});
-
-  // ジャケットを少しずつ読む（同時に 3 つまで）。
   useEffect(() => {
     if (!library) return;
     let stop = false;
@@ -44,30 +41,67 @@ export function Library(props: {
       stop = true;
     };
   }, [library]); // eslint-disable-line react-hooks/exhaustive-deps
+  return covers;
+}
 
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function sortAlbums(list: AlbumView[], sort: Sort): AlbumView[] {
+  const by = (a: AlbumView, b: AlbumView) => collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
+  const out = [...list];
+  if (sort === "artist") out.sort(by);
+  if (sort === "album") out.sort((a, b) => collator.compare(a.title, b.title) || by(a, b));
+  if (sort === "added") out.sort((a, b) => (b.added ?? 0) - (a.added ?? 0) || by(a, b));
+  if (sort === "year") out.sort((a, b) => (b.year ?? "").localeCompare(a.year ?? "") || by(a, b));
+  return out;
+}
+
+export function Cover({ url, title, out, size }: { url: string | null | undefined; title: string; out?: boolean; size?: number }) {
+  const style = size ? { width: size, height: size } : undefined;
+  return url ? (
+    <img className={out ? "cover out" : "cover"} src={url} alt="" draggable={false} style={style} />
+  ) : (
+    <div className={out ? "cover empty out" : "cover empty"} style={style}>{url === null ? title : ""}</div>
+  );
+}
+
+export function Library(props: {
+  library: LibraryView | null;
+  libState: "idle" | "loading" | "error";
+  libError: string | null;
+  query: string;
+  device: DeviceView | null;
+  status: DeviceStatus | null;
+  sync: SyncState | null;
+  covers: Record<string, string | null>;
+  filter: Filter;
+  sort: Sort;
+  hasLibraryFolder: boolean;
+  libraryPath: string | null;
+  onFilter: (f: Filter) => void;
+  onSort: (s: Sort) => void;
+  onOpen: (key: string) => void;
+  onChooseLibrary: (path: string) => void;
+  onReload: () => void;
+  onToggle: (key: string, include: boolean) => void;
+}) {
+  const { library, device, status, sync, covers, filter } = props;
   const registered = !!device?.settings;
-  useEffect(() => {
-    if (!registered) setFilter("all");
-  }, [registered]);
-
-  const stateOf = (a: AlbumView): AlbumState | null => {
-    if (!device?.settings) return null;
-    if (status) return status.album_states[a.key] ?? "out";
-    const scope = device.settings.scope;
-    return scope.kind === "all" || scope.albums.includes(a.key) ? "add" : "out";
-  };
+  const stateOf = (a: AlbumView) => albumState(a.key, device, status);
 
   const albums = useMemo(() => {
     const q = props.query.trim().toLowerCase();
-    return (library?.albums ?? []).filter((a) => {
+    const list = (library?.albums ?? []).filter((a) => {
       if (q && !`${a.title} ${a.artist}`.toLowerCase().includes(q)) return false;
+      if (!registered) return true;
       const s = stateOf(a);
       if (filter === "synced") return s === "in" || s === "kept";
       if (filter === "adding") return s === "add";
       if (filter === "out") return s === "out";
       return true;
     });
-  }, [library, props.query, filter, status, device]); // eslint-disable-line react-hooks/exhaustive-deps
+    return sortAlbums(list, props.sort);
+  }, [library, props.query, filter, props.sort, status, device]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chooseFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
@@ -102,19 +136,35 @@ export function Library(props: {
           <h1 className="t-title">{t.albums}</h1>
           {library && <span className="t-sub tnum">{t.librarySummary(count(library.albums.length), count(library.songs), bytesText(totalBytes))}</span>}
         </div>
-        {registered && (
-          <Seg<Filter>
-            value={filter}
-            label={t.filterLabel(name)}
-            onChange={setFilter}
+        <div className="h8">
+          {registered && (
+            <span title={t.filterCompared(name)}>
+              <Seg<Filter>
+                value={filter}
+                label={t.filterLabel(name)}
+                onChange={props.onFilter}
+                options={[
+                  ["all", t.filterAll],
+                  ["synced", t.filterSynced],
+                  ["adding", t.filterAdding],
+                  ["out", t.filterNotSynced],
+                ]}
+              />
+            </span>
+          )}
+          <Select<Sort>
+            width="w1"
+            value={props.sort}
+            label={t.sortLabel}
+            onChange={props.onSort}
             options={[
-              ["all", t.filterAll],
-              ["synced", t.filterSynced],
-              ["adding", t.filterAdding],
-              ["out", t.filterNotSynced],
+              ["artist", t.sortArtist],
+              ["album", t.sortAlbum],
+              ["added", t.sortAdded],
+              ["year", t.sortYear],
             ]}
           />
-        )}
+        </div>
       </div>
 
       {!library && <span className="t-sub">{props.libState === "error" ? props.libError : t.readingLibrary}</span>}
@@ -126,17 +176,14 @@ export function Library(props: {
           const included = s === "in" || s === "add";
           const busy = busyAlbum === a.key;
           const done = sync?.doneByAlbum[a.key] ?? 0;
-          const cover = covers[a.key] ? (
-            <img className={s === "out" ? "cover out" : "cover"} src={covers[a.key]!} alt="" draggable={false} />
-          ) : (
-            <div className={s === "out" ? "cover empty out" : "cover empty"}>{covers[a.key] === null ? a.title : ""}</div>
-          );
           const badgeLabel = s === "in" || s === "kept" ? t.badgeSynced : s === "add" ? t.badgeAdding : t.badgeAdd;
           const badgeTitle = s === "in" || s === "kept" ? t.filterSynced : s === "add" ? t.filterAdding : t.badgeAdd;
           return (
             <div key={a.key} className="album">
               <div className="art">
-                {cover}
+                <button type="button" className="cover-btn" aria-label={t.albumDetails(a.title)} onClick={() => props.onOpen(a.key)}>
+                  <Cover url={covers[a.key]} title={a.title} out={s === "out"} />
+                </button>
                 {s !== null && !busy && (
                   <button
                     type="button"

@@ -43,6 +43,19 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn mtime_secs(t: &library::Track) -> Option<u64> {
+    t.modified
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+}
+
 /// 読み込んだライブラリ（同じフォルダなら使い回す）。
 struct LoadedLibrary {
     root: String,
@@ -139,6 +152,10 @@ struct AlbumView {
     year: Option<String>,
     tracks: usize,
     bytes: u64,
+    /// ライブラリに入った日（曲のファイルの更新日時のうち、いちばん新しいもの。UNIX 秒）。
+    added: Option<u64>,
+    genre: Option<String>,
+    duration_ms: u64,
 }
 
 #[derive(Serialize)]
@@ -158,13 +175,19 @@ async fn load_library(state: State<'_, AppState>, force: bool) -> Res<LibraryVie
         unreadable: lib.errors.len(),
         albums: albums
             .iter()
-            .map(|a| AlbumView {
-                key: a.key.clone(),
-                title: a.title.clone(),
-                artist: a.artist.clone(),
-                year: a.year.clone(),
-                tracks: a.tracks,
-                bytes: a.bytes,
+            .map(|a| {
+                let ts = a.track_indexes.iter().map(|&i| &lib.tracks[i]);
+                AlbumView {
+                    key: a.key.clone(),
+                    title: a.title.clone(),
+                    artist: a.artist.clone(),
+                    year: a.year.clone(),
+                    tracks: a.tracks,
+                    bytes: a.bytes,
+                    added: ts.clone().filter_map(mtime_secs).max(),
+                    genre: ts.clone().find_map(|t| t.extra.genre.clone()),
+                    duration_ms: ts.map(|t| t.duration_ms).sum(),
+                }
             })
             .collect(),
     })
@@ -203,6 +226,163 @@ async fn album_cover(state: State<'_, AppState>, key: String) -> Res<Option<Stri
         Ok(cache
             .get(&lib, album)
             .map(|b| format!("data:image/jpeg;base64,{}", base64(&b))))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct TrackView {
+    /// 機器ごとの状態を引く鍵（ライブラリからの相対パス）。
+    id: String,
+    no: Option<u32>,
+    disc: Option<u32>,
+    title: String,
+    /// アルバムのアーティストと違うときだけ。
+    artist: Option<String>,
+    duration_ms: u64,
+    format: String,
+}
+
+#[derive(Serialize)]
+struct AlbumDetail {
+    /// 形式の一覧（`FLAC · 24 bit / 96 kHz` など。混ざっていれば複数）。
+    formats: Vec<String>,
+    location: String,
+    tracks: Vec<TrackView>,
+}
+
+fn format_text(t: &library::Track) -> String {
+    let name = format!("{:?}", t.format).to_uppercase();
+    match (t.bit_depth, t.sample_rate) {
+        (Some(b), Some(r)) => format!("{name} · {b} bit / {} kHz", khz(r)),
+        (None, Some(r)) => format!("{name} · {} kHz", khz(r)),
+        _ => name,
+    }
+}
+
+fn khz(r: u32) -> String {
+    let k = r as f64 / 1000.0;
+    if k.fract() == 0.0 {
+        format!("{k:.0}")
+    } else {
+        format!("{k:.1}")
+    }
+}
+
+fn rel_key(t: &library::Track) -> String {
+    t.rel_path.to_string_lossy().replace('\\', "/")
+}
+
+/// アルバムの詳細（曲の一覧、形式、場所）。
+#[tauri::command]
+async fn album_detail(state: State<'_, AppState>, key: String) -> Res<AlbumDetail> {
+    let (lib, albums) = ensure_library(&state, false).await?;
+    let album = albums
+        .iter()
+        .find(|a| a.key == key)
+        .ok_or("アルバムが見つかりません")?;
+    let mut ts: Vec<&library::Track> = album
+        .track_indexes
+        .iter()
+        .map(|&i| &lib.tracks[i])
+        .collect();
+    ts.sort_by_key(|t| {
+        (
+            t.tags.disc.unwrap_or(1),
+            t.tags.track.unwrap_or(u32::MAX),
+            t.stem(),
+        )
+    });
+    let mut formats: Vec<String> = Vec::new();
+    for t in &ts {
+        let f = format_text(t);
+        if !formats.contains(&f) {
+            formats.push(f);
+        }
+    }
+    let location = ts
+        .first()
+        .and_then(|t| t.path.parent())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(AlbumDetail {
+        formats,
+        location,
+        tracks: ts
+            .iter()
+            .map(|t| {
+                let artist = t.tags.artist.clone().filter(|a| *a != album.artist);
+                TrackView {
+                    id: rel_key(t),
+                    no: t.tags.track,
+                    disc: t.tags.disc,
+                    title: t.tags.title.clone().unwrap_or_else(|| t.stem()),
+                    artist,
+                    duration_ms: t.duration_ms,
+                    format: format_text(t),
+                }
+            })
+            .collect(),
+    })
+}
+
+#[derive(Serialize)]
+struct TrackPlan {
+    /// `in`（入っている）/ `add`（次回の同期で追加）/ `conflict`（同じ名前のファイルがあって入れない）
+    state: &'static str,
+    /// 変換して入れるなら、変換後の形（`24/48`、`MP3 320` など）。
+    convert: Option<String>,
+}
+
+fn convert_short(d: &Decision) -> Option<String> {
+    match d {
+        Decision::Encode(e) => Some(
+            match (e.codec, e.bit_depth, e.sample_rate, e.bitrate_kbps) {
+                (format::Codec::Flac, Some(b), Some(r), _) => format!("{b}/{}", khz(r)),
+                (c, _, _, Some(k)) => format!("{} {k}", format!("{c:?}").to_uppercase()),
+                (c, _, _, _) => format!("{c:?}").to_uppercase(),
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// つながっている機器で、アルバムの曲ごとの状態（同期の対象に入っている曲だけ）。
+#[tauri::command]
+async fn album_plan(
+    state: State<'_, AppState>,
+    key: String,
+    target: String,
+    id: String,
+) -> Res<BTreeMap<String, TrackPlan>> {
+    let dev = state
+        .snapshot()
+        .devices
+        .get(&id)
+        .cloned()
+        .ok_or("この機器はまだ登録されていません")?;
+    let (full, _) = ensure_library(&state, false).await?;
+    blocking(move || {
+        let p = prepare(&full, &dev, &target)?;
+        let mut out = BTreeMap::new();
+        for i in &p.plan.items {
+            let t = &p.lib.tracks[i.track];
+            if library::album_key(t) != key {
+                continue;
+            }
+            let state = match i.action {
+                Action::Skip | Action::Adopt => "in",
+                Action::Copy | Action::Update => "add",
+                Action::Conflict => "conflict",
+            };
+            let convert = if state == "add" {
+                convert_short(&i.decision)
+            } else {
+                None
+            };
+            out.insert(rel_key(t), TrackPlan { state, convert });
+        }
+        Ok(out)
     })
     .await
 }
@@ -277,6 +457,8 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
                         free_bytes: info.free_bytes,
                         mto_tracks: prev.as_ref().map(|p| p.mto_tracks).unwrap_or(0),
                         mto_bytes: prev.as_ref().map(|p| p.mto_bytes).unwrap_or(0),
+                        at: now_secs(),
+                        synced_albums: prev.map(|p| p.synced_albums).unwrap_or_default(),
                     });
                 }
             }
@@ -533,12 +715,19 @@ async fn device_status(
     })
     .await?;
     let (mb, mt) = (st.mto_bytes, st.mto_tracks);
+    let synced: Vec<String> = st
+        .album_states
+        .iter()
+        .filter(|(_, s)| matches!(**s, "in" | "kept"))
+        .map(|(k, _)| k.clone())
+        .collect();
     let _ = state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id)
             && let Some(seen) = d.last_seen.as_mut()
         {
             seen.mto_bytes = mb;
             seen.mto_tracks = mt;
+            seen.synced_albums = synced;
         }
     });
     Ok(st)
@@ -615,14 +804,29 @@ enum SyncEvent {
 }
 
 #[derive(Serialize)]
+struct FailedView {
+    album: String,
+    title: String,
+    /// `encode`（変換に失敗）/ `read`（元のファイルを読めない）/ `other`
+    reason: &'static str,
+    detail: String,
+}
+
+#[derive(Serialize)]
 struct OutcomeView {
     copied: usize,
     adopted: usize,
     encoded: usize,
     replaced: usize,
     bytes: u64,
-    failed: Vec<(String, String)>,
+    failed: Vec<FailedView>,
     cancelled: bool,
+    /// 途中で機器が外れた。
+    disconnected: bool,
+}
+
+fn still_connected(target: &str) -> bool {
+    targets::list_targets().iter().any(|t| t.target == target)
 }
 
 fn convert_label(d: &Decision) -> Option<String> {
@@ -640,6 +844,39 @@ fn convert_label(d: &Decision) -> Option<String> {
     }
 }
 
+#[derive(Serialize)]
+struct FfmpegInfo {
+    path: String,
+    version: String,
+    is_gpl: bool,
+}
+
+/// 使う FFmpeg（見つからなければエラーの文）。
+#[tauri::command]
+async fn ffmpeg_info(state: State<'_, AppState>) -> Res<FfmpegInfo> {
+    let settings = state.snapshot();
+    blocking(move || {
+        let f = find_ffmpeg(&settings)?;
+        Ok(FfmpegInfo {
+            path: f.path.to_string_lossy().into_owned(),
+            version: f.version,
+            is_gpl: f.is_gpl,
+        })
+    })
+    .await
+}
+
+/// 「登録しない機器」を元に戻す（つないだときにまた知らせる）。
+#[tauri::command]
+fn unignore_device(state: State<'_, AppState>, stable_id: String) -> Res<Settings> {
+    state.update(|s| s.ignored.retain(|i| *i != stable_id))
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[tauri::command]
 fn cancel_sync(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
@@ -651,13 +888,16 @@ async fn start_sync(
     state: State<'_, AppState>,
     target: String,
     id: String,
+    skip_encode: Option<bool>,
 ) -> Res<OutcomeView> {
+    let skip_encode = skip_encode.unwrap_or(false);
     if state.syncing.swap(true, Ordering::SeqCst) {
         return Err("ほかの同期が動いています".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
     let settings = state.snapshot();
-    let result: Res<sync::Outcome> = async {
+    let tgt = target.clone();
+    let result: Res<(sync::Outcome, Vec<FailedView>)> = async {
         let dev = settings
             .devices
             .get(&id)
@@ -667,6 +907,12 @@ async fn start_sync(
         let cancel = state.cancel.clone();
         blocking(move || {
             let mut p = prepare(&full, &dev, &target)?;
+            // 「変換しない曲だけ同期」：変換が要る曲を今回は外す。
+            if skip_encode {
+                p.plan
+                    .items
+                    .retain(|i| !matches!(i.decision, Decision::Encode(_)));
+            }
             let cache = if p.plan.to_encode() > 0 {
                 Some(
                     TranscodeCache::new(TranscodeCache::default_dir(), find_ffmpeg(&settings)?)
@@ -762,18 +1008,67 @@ async fn start_sync(
                 },
             )
             .map_err(err)?;
-            Ok(out)
+            // 失敗した曲を、アルバム・曲名と理由の種類にする。
+            let failed = out
+                .failed
+                .iter()
+                .map(|(dest, e)| {
+                    let item = p.plan.items.iter().find(|i| &i.dest == dest);
+                    let t = item.map(|i| &p.lib.tracks[i.track]);
+                    let reason = match (item, t) {
+                        (_, Some(t)) if !t.path.is_file() => "read",
+                        (Some(i), _) if matches!(i.decision, Decision::Encode(_)) => "encode",
+                        _ => "other",
+                    };
+                    FailedView {
+                        album: t.and_then(|t| t.tags.album.clone()).unwrap_or_default(),
+                        title: t
+                            .map(|t| t.tags.title.clone().unwrap_or_else(|| t.stem()))
+                            .unwrap_or_else(|| dest.join("/")),
+                        reason,
+                        detail: e.clone(),
+                    }
+                })
+                .collect();
+            Ok((out, failed))
         })
         .await
     }
     .await;
     state.syncing.store(false, Ordering::SeqCst);
-    let out = result?;
+    let (out, failed) = match result {
+        Ok(r) => r,
+        // 途中で機器が外れたら、エラーではなく「接続が切れました」として返す。
+        Err(e) => {
+            let t = tgt.clone();
+            if blocking(move || Ok(still_connected(&t)))
+                .await
+                .unwrap_or(true)
+            {
+                return Err(e);
+            }
+            return Ok(OutcomeView {
+                copied: 0,
+                adopted: 0,
+                encoded: 0,
+                replaced: 0,
+                bytes: 0,
+                failed: Vec::new(),
+                cancelled: false,
+                disconnected: true,
+            });
+        }
+    };
+    let disconnected = if failed.is_empty() {
+        false
+    } else {
+        let t = tgt.clone();
+        !blocking(move || Ok(still_connected(&t)))
+            .await
+            .unwrap_or(true)
+    };
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = now_secs();
     let _ = state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id) {
             d.last_sync = Some(LastSync {
@@ -789,12 +1084,9 @@ async fn start_sync(
         encoded: out.encoded,
         replaced: out.replaced,
         bytes: out.bytes,
-        failed: out
-            .failed
-            .into_iter()
-            .map(|(p, e)| (p.join("/"), e))
-            .collect(),
+        failed,
         cancelled: out.cancelled,
+        disconnected,
     })
 }
 
@@ -827,6 +1119,11 @@ fn main() {
             set_ffmpeg,
             load_library,
             album_cover,
+            album_detail,
+            album_plan,
+            ffmpeg_info,
+            unignore_device,
+            app_version,
             list_devices,
             music_dirs,
             register_device,

@@ -93,6 +93,12 @@ pub struct SeenInfo {
     pub mto_tracks: usize,
     #[serde(default)]
     pub mto_bytes: u64,
+    /// 最後につないだ時刻（UNIX 秒）。
+    #[serde(default)]
+    pub at: u64,
+    /// 最後に見たとき機器に入っていたアルバムの鍵（MTO が入れたもの）。つないでいないときの表示用。
+    #[serde(default)]
+    pub synced_albums: Vec<String>,
 }
 
 /// 入れる範囲。

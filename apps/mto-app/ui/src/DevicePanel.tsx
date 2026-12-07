@@ -24,7 +24,8 @@ export function DeviceHead({ device, disabled, onEdit }: { device: DeviceView; d
         <span className="dim" role="img" aria-label={kind} title={kind}>
           <Icon name={s ? kindIcon[s.kind] : "devices"} />
         </span>
-        <h2 className="t-head ellipsis">{s?.name ?? device.info?.device_name ?? ""}</h2>
+        <h2 className={device.connected ? "t-head ellipsis" : "t-head ellipsis dim"}>{s?.name ?? device.info?.device_name ?? ""}</h2>
+        {!device.connected && <span className="t-sub mute" style={{ whiteSpace: "nowrap" }}>{t.notConnected}</span>}
       </div>
       {s && <IconButton icon="tune" label={t.deviceSettings} disabled={disabled} onClick={onEdit} />}
     </div>
@@ -36,7 +37,7 @@ export function DevicePanel(props: {
   status: DeviceStatus | null;
   statusError: string | null;
   busy: boolean;
-  onSync: () => void;
+  onSync: (skipEncode?: boolean) => void;
   onEdit: () => void;
   onSettings: () => void;
 }) {
@@ -96,7 +97,8 @@ export function DevicePanel(props: {
   const freeAfter = free - next;
   const overflow = freeAfter < 0 ? -freeAfter : 0;
   const [freeN, freeU] = bytesParts(free);
-  const canSync = !props.busy && !!status && status.next_tracks > 0 && overflow === 0;
+  const noFfmpeg = !!status?.ffmpeg_missing && status.to_encode > 0;
+  const canSync = !props.busy && !!status && status.next_tracks > 0 && overflow === 0 && !noFfmpeg;
 
   return (
     <aside className="panel" aria-label={name}>
@@ -139,7 +141,8 @@ export function DevicePanel(props: {
       {status?.ffmpeg_missing && (
         <div className="v16" style={{ gap: 8 }}>
           <Message error sub={t.noFfmpegSub(status.to_encode)}>{t.noFfmpeg}</Message>
-          <Button kind="text" onClick={props.onSettings}>{t.locateFfmpeg}</Button>
+          <span className="t-sub">{t.noFfmpegHint}</span>
+          <Button className="w1" onClick={props.onSettings}>{t.locateFfmpeg}</Button>
         </div>
       )}
       {props.statusError && <Message error>{props.statusError}</Message>}
@@ -161,7 +164,11 @@ export function DevicePanel(props: {
       )}
 
       <div className="c-acts">
-        <Button kind="primary" large icon="sync" disabled={!canSync} onClick={props.onSync}>{t.sync}</Button>
+        {noFfmpeg && status.next_tracks > status.to_encode ? (
+          <Button kind="primary" large icon="sync" disabled={props.busy || overflow > 0} onClick={() => props.onSync(true)}>{t.syncWithoutConvert}</Button>
+        ) : (
+          <Button kind="primary" large icon="sync" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
+        )}
         {status && <Button kind="text" onClick={() => setReview((v) => !v)}>{t.reviewSync}</Button>}
       </div>
       {last}

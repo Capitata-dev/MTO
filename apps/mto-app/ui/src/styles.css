@@ -235,3 +235,33 @@ ul { margin: 0; padding: 0; list-style: none; }
 .badge { position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; display: grid; place-items: center; border: 0; padding: 0; background: rgba(11, 11, 13, 0.82); color: var(--silver-hi); cursor: pointer; }
 .badge.add-hover { opacity: 0; }
 .album .art:hover .badge.add-hover, .badge.add-hover:focus-visible { opacity: 1; }
+
+.cover-btn { display: block; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.cover-btn:active .cover { transform: scale(0.98); }
+
+/* ---- アルバムの詳細 ---- */
+.detail-head { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; }
+.kvd { margin: 0; display: grid; grid-template-columns: 72px 1fr; gap: 8px 16px; font-size: 12px; }
+.kvd dt { color: var(--text-3); }
+.kvd dd { margin: 0; }
+.chip { height: 32px; padding: 0 12px 0 8px; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--text-3); font-size: 12px; cursor: pointer; }
+.chip:hover { background: var(--f1); }
+.chip[aria-pressed="true"] { background: var(--f1); color: var(--silver-hi); }
+.chip:disabled { opacity: 0.4; cursor: not-allowed; }
+.trow { display: grid; grid-template-columns: 32px minmax(0, 1fr) 180px 56px 140px; gap: 16px; align-items: center; height: 40px; padding: 0 8px; font-size: 13px; }
+.trow.hd { height: 32px; font-size: 12px; color: var(--text-3); }
+.trow:not(.hd):hover { background: var(--f1); }
+.trow .r { text-align: right; }
+
+/* ---- 結果・空の状態の大きな数字 ---- */
+.res-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+.res-num { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
+.fail { display: flex; flex-direction: column; gap: 12px; }
+.fail li { display: flex; flex-direction: column; gap: 2px; }
+
+/* ---- 設定の画面 ---- */
+.srow { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 12px 0; align-items: start; }
+.srow > .rl { display: flex; flex-direction: column; gap: 4px; }
+.srow .rt { font-size: 13px; font-weight: 400; }
+.srow .rd { font-size: 12px; line-height: 1.7; color: var(--text-3); }
+.c-btn.back { margin-left: -8px; }
