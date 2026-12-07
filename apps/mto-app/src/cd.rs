@@ -1,0 +1,381 @@
+//! CD の取り込み。目次を読み、MusicBrainz で曲名を調べ、FLAC にしてライブラリに書く。
+//!
+//! 調べた結果は盤（Disc ID）ごとに覚えておき、同じ盤なら調べ直さない（画面は数秒ごとに様子を見に来る）。
+
+use crate::{AppState, Res, base64, blocking, err};
+use mto_core::discid::Toc;
+use mto_core::musicbrainz::{self, CdRelease};
+use mto_core::rip::{self, RipMeta, Unreadable};
+use mto_device::cdrom::{self, CdReader};
+use serde::Serialize;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+/// 調べた盤。
+struct Looked {
+    disc_id: String,
+    releases: Vec<CdRelease>,
+    lookup_error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct CdState {
+    last: Mutex<Option<Arc<Looked>>>,
+    /// 取り込み中は true。同時に2つ走らせない。
+    ripping: AtomicBool,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Serialize)]
+pub struct DriveView {
+    drive: String,
+    name: String,
+}
+
+/// CD ドライブの一覧（盤が入っていなくても出す）。
+#[tauri::command]
+pub async fn cd_drives() -> Res<Vec<DriveView>> {
+    blocking(|| {
+        Ok(cdrom::list_drives()
+            .into_iter()
+            .map(|d| DriveView {
+                drive: d.drive,
+                name: d.name,
+            })
+            .collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct TrackView {
+    number: u8,
+    seconds: f64,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseTrackView {
+    number: u32,
+    title: String,
+    artist: String,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseView {
+    release_id: String,
+    title: String,
+    artist: String,
+    date: Option<String>,
+    country: Option<String>,
+    exact: bool,
+    disc_number: u32,
+    disc_total: u32,
+    tracks: Vec<ReleaseTrackView>,
+    /// 取り込み先のフォルダ（ライブラリの中）。
+    folder: String,
+    /// もうライブラリにある曲の番号。
+    existing: Vec<u8>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum DiscView {
+    /// 盤が入っていない。
+    NoDisc,
+    /// 音楽の入っていない盤。
+    NoAudio,
+    Ready {
+        drive: String,
+        product: Option<String>,
+        disc_id: String,
+        tracks: Vec<TrackView>,
+        total_seconds: f64,
+        /// 候補。Disc ID が一致したものが先。
+        releases: Vec<ReleaseView>,
+        /// 候補がないときの取り込み先と、もうある曲。
+        unknown_folder: String,
+        unknown_existing: Vec<u8>,
+        /// MusicBrainz につながらなかった。
+        lookup_error: Option<String>,
+    },
+}
+
+fn meta_for(r: Option<&CdRelease>, disc_id: &str, number: u8, count: usize) -> RipMeta {
+    match r {
+        Some(r) => RipMeta::from_release(r, number as u32),
+        None => RipMeta::unknown(disc_id, number as u32, count as u32),
+    }
+}
+
+fn folder_and_existing(
+    r: Option<&CdRelease>,
+    toc: &Toc,
+    disc_id: &str,
+    library: Option<&Path>,
+) -> (String, Vec<u8>) {
+    let Some(lib) = library else {
+        return (String::new(), Vec::new());
+    };
+    let count = toc.track_count();
+    let numbers = toc.first_track..=toc.last_track;
+    let folder = meta_for(r, disc_id, toc.first_track, count)
+        .library_path(lib)
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let existing = numbers
+        .filter(|&n| meta_for(r, disc_id, n, count).library_path(lib).exists())
+        .collect();
+    (folder, existing)
+}
+
+/// 入っている盤の様子。盤が変わったときだけ MusicBrainz で調べる。
+#[tauri::command]
+pub async fn cd_info(
+    state: State<'_, AppState>,
+    cd: State<'_, CdState>,
+    drive: String,
+) -> Res<DiscView> {
+    if cd.ripping.load(Ordering::SeqCst) {
+        return Err("取り込み中です".into());
+    }
+    let library = state.snapshot().library;
+    let cached = cd.last.lock().unwrap().clone();
+    let (view, looked) = blocking(move || {
+        let reader = CdReader::open(&drive).map_err(err)?;
+        let toc = match reader.read_toc() {
+            Ok(t) => t,
+            Err(e) if e.to_string().contains("音楽の入っていない") => {
+                return Ok((DiscView::NoAudio, None));
+            }
+            Err(_) => return Ok((DiscView::NoDisc, None)),
+        };
+        let disc_id = toc.musicbrainz_id();
+        let looked = match cached.filter(|l| l.disc_id == disc_id) {
+            Some(l) => l,
+            None => {
+                let (releases, lookup_error) = match musicbrainz::lookup(&toc) {
+                    Ok(r) => (r, None),
+                    Err(e) => (Vec::new(), Some(e.to_string())),
+                };
+                Arc::new(Looked {
+                    disc_id: disc_id.clone(),
+                    releases,
+                    lookup_error,
+                })
+            }
+        };
+        let lib = library.as_deref().map(Path::new);
+        let releases = looked
+            .releases
+            .iter()
+            .map(|r| {
+                let (folder, existing) = folder_and_existing(Some(r), &toc, &disc_id, lib);
+                ReleaseView {
+                    release_id: r.release_id.clone(),
+                    title: r.title.clone(),
+                    artist: r.artist.clone(),
+                    date: r.date.clone(),
+                    country: r.country.clone(),
+                    exact: r.exact,
+                    disc_number: r.disc_number,
+                    disc_total: r.disc_total,
+                    tracks: r
+                        .tracks
+                        .iter()
+                        .map(|t| ReleaseTrackView {
+                            number: t.number,
+                            title: t.title.clone(),
+                            artist: t.artist.clone(),
+                        })
+                        .collect(),
+                    folder,
+                    existing,
+                }
+            })
+            .collect();
+        let (unknown_folder, unknown_existing) = folder_and_existing(None, &toc, &disc_id, lib);
+        let view = DiscView::Ready {
+            product: reader.product_name(),
+            drive,
+            tracks: (toc.first_track..=toc.last_track)
+                .map(|n| TrackView {
+                    number: n,
+                    seconds: toc.track_seconds(n).unwrap_or(0.0),
+                })
+                .collect(),
+            total_seconds: toc.total_seconds(),
+            disc_id,
+            releases,
+            unknown_folder,
+            unknown_existing,
+            lookup_error: looked.lookup_error.clone(),
+        };
+        Ok((view, Some(looked)))
+    })
+    .await?;
+    if let Some(l) = looked {
+        *cd.last.lock().unwrap() = Some(l);
+    }
+    Ok(view)
+}
+
+/// 盤のジャケット（data URL）。なければ None。
+#[tauri::command]
+pub async fn cd_cover(release_id: String) -> Res<Option<String>> {
+    blocking(move || {
+        Ok(musicbrainz::front_cover(&release_id).map(|b| {
+            let mime = if b.starts_with(b"\x89PNG") {
+                "image/png"
+            } else {
+                "image/jpeg"
+            };
+            format!("data:{mime};base64,{}", base64(&b))
+        }))
+    })
+    .await
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum RipEvent {
+    /// この曲を読み始めた。
+    Track { number: u8 },
+    /// 読んだ割合（0〜1）。
+    Progress { number: u8, ratio: f64 },
+    /// 書き終えた（`existed` はもうあったので読まなかった）。
+    Done { number: u8, existed: bool },
+}
+
+#[derive(Serialize)]
+pub struct Unread {
+    track: u8,
+    seconds: f64,
+}
+
+#[derive(Serialize)]
+pub struct RipOutcome {
+    done: Vec<u8>,
+    cancelled: bool,
+    /// 読めない所があって止めた。
+    unreadable: Option<Unread>,
+}
+
+#[tauri::command(async)]
+pub fn cd_cancel(cd: State<'_, CdState>) {
+    cd.cancel.store(true, Ordering::SeqCst);
+}
+
+/// 選んだ曲を取り込む。`release_id` がなければ曲名の分からない盤として取り込む。
+/// 読めない所があれば、無音で埋めずにその曲で止める。
+#[tauri::command]
+pub async fn cd_rip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cd: State<'_, CdState>,
+    drive: String,
+    release_id: Option<String>,
+    tracks: Vec<u8>,
+) -> Res<RipOutcome> {
+    let library = state
+        .snapshot()
+        .library
+        .ok_or("ライブラリのフォルダを選んでください")?;
+    if cd.ripping.swap(true, Ordering::SeqCst) {
+        return Err("取り込み中です".into());
+    }
+    cd.cancel.store(false, Ordering::SeqCst);
+    let looked = cd.last.lock().unwrap().clone();
+    let cancel = cd.cancel.clone();
+    let result = blocking(move || {
+        let mut reader = CdReader::open(&drive).map_err(err)?;
+        let toc = reader.read_toc().map_err(err)?;
+        let disc_id = toc.musicbrainz_id();
+        let release = looked
+            .as_ref()
+            .filter(|l| l.disc_id == disc_id)
+            .and_then(|l| {
+                release_id
+                    .as_ref()
+                    .and_then(|id| l.releases.iter().find(|r| &r.release_id == id))
+            })
+            .cloned();
+        let cover = release
+            .as_ref()
+            .and_then(|r| musicbrainz::front_cover(&r.release_id));
+        let lib = Path::new(&library);
+        let mut out = RipOutcome {
+            done: Vec::new(),
+            cancelled: false,
+            unreadable: None,
+        };
+        for n in tracks {
+            if cancel.load(Ordering::SeqCst) {
+                out.cancelled = true;
+                break;
+            }
+            let meta = meta_for(release.as_ref(), &disc_id, n, toc.track_count());
+            let target = meta.library_path(lib);
+            if target.exists() {
+                let _ = app.emit(
+                    "rip",
+                    RipEvent::Done {
+                        number: n,
+                        existed: true,
+                    },
+                );
+                out.done.push(n);
+                continue;
+            }
+            let _ = app.emit("rip", RipEvent::Track { number: n });
+            let mut last = std::time::Instant::now();
+            let path = rip::rip_track(
+                &mut reader,
+                &toc,
+                n,
+                &target,
+                &|| cancel.load(Ordering::SeqCst),
+                &mut |done, total| {
+                    if last.elapsed() >= std::time::Duration::from_millis(200) {
+                        last = std::time::Instant::now();
+                        let ratio = done as f64 / total.max(1) as f64;
+                        let _ = app.emit("rip", RipEvent::Progress { number: n, ratio });
+                    }
+                },
+            );
+            match path {
+                Ok(path) => {
+                    rip::write_tags(&path, &meta, cover.as_deref()).map_err(err)?;
+                    let _ = app.emit(
+                        "rip",
+                        RipEvent::Done {
+                            number: n,
+                            existed: false,
+                        },
+                    );
+                    out.done.push(n);
+                }
+                Err(_) if cancel.load(Ordering::SeqCst) => {
+                    out.cancelled = true;
+                    break;
+                }
+                Err(e) => match Unreadable::of(&e) {
+                    Some(u) => {
+                        out.unreadable = Some(Unread {
+                            track: u.track,
+                            seconds: u.seconds,
+                        });
+                        break;
+                    }
+                    None => return Err(err(e)),
+                },
+            }
+        }
+        Ok(out)
+    })
+    .await;
+    cd.ripping.store(false, Ordering::SeqCst);
+    result
+}

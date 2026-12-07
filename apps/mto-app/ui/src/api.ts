@@ -83,6 +83,41 @@ export type SyncEvent =
 export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
 export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean; free_bytes: number | null }
 
+export interface CdDriveView { drive: string; name: string }
+export interface CdReleaseView {
+  release_id: string;
+  title: string;
+  artist: string;
+  date: string | null;
+  country: string | null;
+  exact: boolean;
+  disc_number: number;
+  disc_total: number;
+  tracks: { number: number; title: string; artist: string }[];
+  folder: string;
+  existing: number[];
+}
+export type DiscView =
+  | { state: "no-disc" }
+  | { state: "no-audio" }
+  | {
+      state: "ready";
+      drive: string;
+      product: string | null;
+      disc_id: string;
+      tracks: { number: number; seconds: number }[];
+      total_seconds: number;
+      releases: CdReleaseView[];
+      unknown_folder: string;
+      unknown_existing: number[];
+      lookup_error: string | null;
+    };
+export type RipEvent =
+  | { kind: "track"; number: number }
+  | { kind: "progress"; number: number; ratio: number }
+  | { kind: "done"; number: number; existed: boolean };
+export interface RipOutcome { done: number[]; cancelled: boolean; unreadable: { track: number; seconds: number } | null }
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setLibrary: (path: string) => invoke<Settings>("set_library", { path }),
@@ -107,4 +142,10 @@ export const api = {
   appVersion: () => invoke<string>("app_version"),
   cancelSync: () => invoke<void>("cancel_sync"),
   onSync: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync", (e) => f(e.payload)),
+  cdDrives: () => invoke<CdDriveView[]>("cd_drives"),
+  cdInfo: (drive: string) => invoke<DiscView>("cd_info", { drive }),
+  cdCover: (releaseId: string) => invoke<string | null>("cd_cover", { releaseId }),
+  cdRip: (drive: string, releaseId: string | null, tracks: number[]) => invoke<RipOutcome>("cd_rip", { drive, releaseId, tracks }),
+  cdCancel: () => invoke<void>("cd_cancel"),
+  onRip: (f: (e: RipEvent) => void): Promise<UnlistenFn> => listen<RipEvent>("rip", (e) => f(e.payload)),
 };

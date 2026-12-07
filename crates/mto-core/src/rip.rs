@@ -273,6 +273,40 @@ impl Drop for FlacWriter {
     }
 }
 
+/// 読めなかった場所。[`rip_track`] のエラー（`io::Error`）の中身として返す。
+#[derive(Debug)]
+pub struct Unreadable {
+    /// 曲番号。
+    pub track: u8,
+    /// 曲の頭から何秒の所か。
+    pub seconds: f64,
+    /// ドライブが返したエラー。
+    pub detail: String,
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.seconds as u32;
+        write!(
+            f,
+            "{} 曲目の {}:{:02} 付近を読めません: {}",
+            self.track,
+            s / 60,
+            s % 60,
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+impl Unreadable {
+    /// `rip_track` のエラーが読めなかったことによるものなら、その場所。
+    pub fn of(e: &io::Error) -> Option<&Unreadable> {
+        e.get_ref().and_then(|i| i.downcast_ref::<Unreadable>())
+    }
+}
+
 /// CD のセクタを読むもの。OS ごとの実装は mto-device にある。
 pub trait SectorSource {
     /// `lba` から `count` セクタ（1セクタ 2352 バイト）を `buf` に読む。
@@ -325,7 +359,11 @@ pub fn rip_track(
                 if let Some(e) = last {
                     return Err(io::Error::new(
                         e.kind(),
-                        format!("{number} 曲目のセクタ {} を読めません: {e}", lba + i),
+                        Unreadable {
+                            track: number,
+                            seconds: (lba + i - start) as f64 / 75.0,
+                            detail: e.to_string(),
+                        },
                     ));
                 }
             }
@@ -465,7 +503,11 @@ mod tests {
             fails: [(10, 99)].into_iter().collect(),
         };
         let t1 = dir.join("01.flac");
-        assert!(rip_track(&mut bad, &toc, 1, &t1, &|| false, &mut |_, _| {}).is_err());
+        let e = rip_track(&mut bad, &toc, 1, &t1, &|| false, &mut |_, _| {}).unwrap_err();
+        // どこを読めなかったかが分かる（セクタ 10 = 曲の頭から 10/75 秒）。
+        let at = Unreadable::of(&e).expect("読めなかった場所");
+        assert_eq!(at.track, 1);
+        assert!((at.seconds - 10.0 / 75.0).abs() < 1e-9);
         assert!(!t1.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 

@@ -2,7 +2,7 @@
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { api, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
+import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, useCovers, type Filter, type Sort } from "./Library";
 import { AlbumDetail } from "./AlbumDetail";
@@ -13,6 +13,7 @@ import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
+import { CdImport } from "./CdImport";
 import { bytesText } from "./format";
 import { kindIcon, kindLabel, t } from "./text";
 
@@ -36,7 +37,8 @@ export function App() {
   const [query, setQuery] = useState("");
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
-  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" }>({ kind: "albums" });
+  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" }>({ kind: "albums" });
+  const [cdDrive, setCdDrive] = useState<CdDriveView | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("artist");
   const covers = useCovers(library);
@@ -101,6 +103,8 @@ export function App() {
       if (s.library) void loadLibrary(false);
     });
     void refreshDevices();
+    // CD ドライブ（あれば最初の1台）。サイドバーの「CD を取り込む」に出す。
+    api.cdDrives().then((ds) => setCdDrive(ds[0] ?? null), console.error);
   }, [loadLibrary, refreshDevices]);
 
   // つないだり外したりに気づくため、同期中でなければ数秒ごとに機器を見直す。
@@ -302,10 +306,18 @@ export function App() {
         <nav className="side">
           <div className="grp">
             <span className="t-cap">LIBRARY</span>
-            <button type="button" className="nav-a" aria-current={view.kind !== "settings" ? "page" : undefined} onClick={() => setView({ kind: "albums" })}>
+            <button type="button" className="nav-a" aria-current={view.kind === "albums" || view.kind === "album" ? "page" : undefined} onClick={() => setView({ kind: "albums" })}>
               <Icon name="album" />
               {t.albums}
             </button>
+            {cdDrive && (
+              <button type="button" className="nav-a" aria-current={view.kind === "cd" ? "page" : undefined} onClick={() => setView({ kind: "cd" })}>
+                <Icon name="input" />
+                {t.importCd}
+                <span style={{ flex: 1 }} />
+                <span className="mute" style={{ fontSize: 12 }}>{cdDrive.drive}</span>
+              </button>
+            )}
           </div>
           <div className="grp">
             <span className="t-cap">DEVICES</span>
@@ -351,6 +363,8 @@ export function App() {
             onChooseLibrary={chooseLibrary}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
           />
+        ) : view.kind === "cd" && cdDrive ? (
+          <CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} onImported={() => void loadLibrary(true)} />
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}

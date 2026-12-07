@@ -4,6 +4,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cd;
+
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
 use mto_core::layout::LayoutOptions;
@@ -405,8 +407,7 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
     let found = blocking(move || {
         let mut out = Vec::new();
         for info in targets::list_targets() {
-            let read = targets::open(&info.target)
-                .and_then(|s| marker::read_marker(s.as_ref()));
+            let read = targets::open(&info.target).and_then(|s| marker::read_marker(s.as_ref()));
             let id = match read {
                 Ok(m) => m.map(|m| m.id),
                 // つないだ直後のドライブは、中を読めないことがある。登録していない機器と
@@ -1169,6 +1170,7 @@ fn main() {
             syncing: AtomicBool::new(false),
             cancel: Arc::new(AtomicBool::new(false)),
         })
+        .manage(cd::CdState::default())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_library,
@@ -1190,7 +1192,12 @@ fn main() {
             device_status,
             estimate_presets,
             cancel_sync,
-            start_sync
+            start_sync,
+            cd::cd_drives,
+            cd::cd_info,
+            cd::cd_cover,
+            cd::cd_cancel,
+            cd::cd_rip
         ])
         .run(tauri::generate_context!())
         .expect("Music Take-Out を起動できませんでした");
