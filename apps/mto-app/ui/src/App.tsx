@@ -124,17 +124,21 @@ export function App() {
     if (current?.id) void toggleFor(current.id, key, include);
   };
 
-  const startSync = async (skipEncode = false) => {
+  const startSync = async (skipEncode = false, resume = false) => {
     if (!current?.id || !current.info) return;
     const target = current.info.target;
     const id = current.id;
-    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: 0, totalBytes: 0, index: 0, finished: 0, okCount: 0, bytesDone: 0, curBytes: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null });
+    // 再開のときは、中止や切断までに送った分を引き継いで、続きから数える。
+    const carry = resume && sync && sync.deviceKey === deviceKey(current) ? sync : null;
+    const carriedOk = carry?.okCount ?? 0;
+    const carriedBytes = carry?.bytesDone ?? 0;
+    setSync({ deviceKey: deviceKey(current), deviceName: deviceName(current), albums: [], totalTracks: carry?.totalTracks ?? 0, totalBytes: carry?.totalBytes ?? 0, index: 0, finished: carriedOk, okCount: carriedOk, bytesDone: carriedBytes, curBytes: 0, doneByAlbum: {}, currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null, carriedOk, carriedBytes });
     const un = await api.onSync((e) => {
       setSync((s) => {
         if (!s) return s;
         switch (e.kind) {
           case "started":
-            return { ...s, albums: e.albums, totalTracks: e.total_tracks, totalBytes: e.total_bytes };
+            return { ...s, albums: e.albums, totalTracks: e.total_tracks + (s.carriedOk ?? 0), totalBytes: e.total_bytes + (s.carriedBytes ?? 0) };
           case "track":
             return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes, curBytes: 0 };
           case "bytes":
@@ -290,7 +294,7 @@ export function App() {
 
         {panelOpen &&
           (syncHere ? (
-            <SyncPanel sync={sync} device={current} onCancel={() => void api.cancelSync()} onClose={closeSync} onResume={() => void startSync()} />
+            <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} />
           ) : (
             <DevicePanel
               device={current}

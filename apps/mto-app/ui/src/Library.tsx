@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
 import { bytesText, count } from "./format";
-import type { SyncState } from "./SyncView";
+import { albumRatio, GlideBar, type SyncState } from "./SyncView";
 import { Button, Icon, Seg, Select } from "./ui";
 import { t } from "./text";
 
@@ -175,7 +175,7 @@ export function Library(props: {
           const s = stateOf(a);
           const included = s === "in" || s === "add";
           const busy = busyAlbum === a.key;
-          const done = sync?.doneByAlbum[a.key] ?? 0;
+          const ratio = sync && busy ? albumRatio(sync, a.key, a.tracks) : 0;
           const badgeLabel = s === "in" || s === "kept" ? t.badgeSynced : s === "add" ? t.badgeAdding : t.badgeAdd;
           const badgeTitle = s === "in" || s === "kept" ? t.filterSynced : s === "add" ? t.filterAdding : t.badgeAdd;
           return (
@@ -198,13 +198,7 @@ export function Library(props: {
                   </button>
                 )}
                 {busy && (
-                  <span
-                    role="progressbar"
-                    aria-label={`${t.transferring} ${Math.round((done / a.tracks) * 100)}%`}
-                    style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 4, background: "rgba(11,11,13,0.6)" }}
-                  >
-                    <span className="mto-holo" style={{ display: "block", height: "100%", width: `${Math.min(100, (done / a.tracks) * 100)}%` }} />
-                  </span>
+                  <GlideBar ratio={ratio} className="cover-prog" role="progressbar" aria-label={`${t.transferring} ${Math.floor(ratio * 100)}%`} />
                 )}
               </div>
               <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>

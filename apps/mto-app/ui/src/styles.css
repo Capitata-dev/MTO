@@ -144,6 +144,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-prog > div { position: absolute; left: 0; top: 0; bottom: 0; }
 /* 同期のバー。長さは変えず、横に滑らせて進める（1 px に満たない動きもなめらかに描かれる）。 */
 .c-prog-fill { width: 100%; transform: translateX(-100%); will-change: transform; }
+/* ジャケットの下に重ねる、アルバムごとの進み具合。 */
+.c-prog.cover-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(11, 11, 13, 0.6); }
 /* 容量の帯：ほかのファイル（斜線）· MTO の曲（銀）· 次回の同期で追加（虹）· 空き。1 つの要素のグラデーションで描く。 */
 .c-bar {
   height: 4px;

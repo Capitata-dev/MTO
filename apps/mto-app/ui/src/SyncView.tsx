@@ -1,5 +1,5 @@
 // 同期中と同期の結果。アルバムの一覧はそのまま残し、右のパネルだけを進み具合に切り替える。
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type HTMLAttributes } from "react";
 import type { DeviceView, Outcome, SyncAlbumRow } from "./api";
 import { DeviceHead } from "./DevicePanel";
 import { bytesParts, bytesText, count, when } from "./format";
@@ -64,6 +64,29 @@ function useSmoothBar(ratio: number) {
   return bar;
 }
 
+/** なめらかに伸びるバー。`ratio` は 0〜1。 */
+export function GlideBar({ ratio, className, ...rest }: { ratio: number } & HTMLAttributes<HTMLDivElement>) {
+  const bar = useSmoothBar(ratio);
+  return (
+    <div {...rest} className={className ? `c-prog ${className}` : "c-prog"}>
+      <div className="mto-holo c-prog-fill" ref={bar} />
+    </div>
+  );
+}
+
+/**
+ * アルバムの進み具合（0〜1）。前から入っている曲と、送っている曲の書き進めた分も含める。
+ * `albumTracks` はライブラリでのそのアルバムの曲数。
+ */
+export function albumRatio(s: SyncState, key: string, albumTracks: number): number {
+  if (albumTracks <= 0) return 0;
+  const row = s.albums.find((r) => r.key === key);
+  const before = albumTracks - (row?.tracks ?? albumTracks);
+  const done = s.doneByAlbum[key] ?? 0;
+  const part = s.currentAlbum === key && s.pendingBytes ? Math.min(1, s.curBytes / s.pendingBytes) : 0;
+  return Math.min(1, (before + done + part) / albumTracks);
+}
+
 export function syncPct(s: SyncState): number {
   return Math.floor(syncRatio(s) * 100);
 }
@@ -89,6 +112,11 @@ export interface SyncState {
   endedAt: number | null;
   /** 転送できた曲の数（失敗を除く）。 */
   okCount: number;
+  /** 中止を押した（転送中の曲を書き終えるまで待っている）。 */
+  canceling?: boolean;
+  /** 再開したとき、前の同期から引き継いだ曲数と量。 */
+  carriedOk?: number;
+  carriedBytes?: number;
 }
 
 export function SyncPanel({ sync, device, onCancel, onClose, onResume }: { sync: SyncState; device: DeviceView; onCancel: () => void; onClose: () => void; onResume: () => void }) {
@@ -103,7 +131,6 @@ export function SyncPanel({ sync, device, onCancel, onClose, onResume }: { sync:
 
 function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void }) {
   const pct = syncPct(sync);
-  const bar = useSmoothBar(syncRatio(sync));
   const albumTitle = sync.albums.find((a) => a.key === sync.currentAlbum)?.title;
   const [doneN, doneU] = bytesParts(syncBytes(sync));
   return (
@@ -113,9 +140,7 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
           <span className="n-hero">{pct}</span>
           <span className="t-sub"> %</span>
         </span>
-        <div className="c-prog" role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <div className="mto-holo c-prog-fill" ref={bar} />
-        </div>
+        <GlideBar ratio={syncRatio(sync)} role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} />
       </div>
 
       {sync.currentTitle && (
@@ -136,9 +161,9 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
       </div>
 
       <div className="c-acts">
-        <Button large icon="stop" onClick={onCancel}>{t.cancelSync}</Button>
+        <Button large icon="stop" disabled={sync.canceling} onClick={onCancel}>{sync.canceling ? t.cancelingSync : t.cancelSync}</Button>
       </div>
-      <span className="t-sub mute" style={{ textAlign: "center" }}>{t.cancelSyncSub}</span>
+      <span className="t-sub mute" style={{ textAlign: "center" }}>{sync.canceling ? t.cancelingSyncSub : t.cancelSyncSub}</span>
     </>
   );
 }
@@ -146,7 +171,7 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
 function Result({ sync, device, onClose, onResume }: { sync: SyncState; device: DeviceView; onClose: () => void; onResume: () => void }) {
   const o = sync.outcome;
   const failed = o?.failed.length ?? 0;
-  const sent = o ? o.copied + o.adopted : 0;
+  const sent = (sync.carriedOk ?? 0) + (o ? o.copied + o.adopted : 0);
   const done = sync.okCount;
   const close = <Button kind="text" onClick={onClose}>{t.close}</Button>;
 

@@ -1,5 +1,5 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
-// 文言はデザイン側の ui-text.md（第17版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
+// 文言はデザイン側の ui-text.md（第18版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
 import type { DeviceKind, InfoEncoding, PresetName } from "./api";
 
@@ -91,6 +91,8 @@ const ja = {
   nowSending: "転送中の曲",
   cancelSync: "同期を中止",
   cancelSyncSub: "転送済みの曲は残ります",
+  cancelingSync: "中止しています…",
+  cancelingSyncSub: "転送中の曲を書き終えてから止めます",
   regionDevices: "機器",
   regionProgress: "同期の進み具合",
   // 同期の結果
@@ -252,6 +254,8 @@ const en: Text = {
   nowSending: "Now sending",
   cancelSync: "Cancel sync",
   cancelSyncSub: "Transferred songs stay on the device",
+  cancelingSync: "Canceling…",
+  cancelingSyncSub: "Stops once the current song is written",
   regionDevices: "Devices",
   regionProgress: "Sync progress",
   syncComplete: "Sync complete",

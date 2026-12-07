@@ -891,7 +891,8 @@ fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-#[tauri::command]
+/// 主スレッドは同期中の知らせで混むので、そこを通さずにすぐ受け付ける。
+#[tauri::command(async)]
 fn cancel_sync(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
