@@ -149,6 +149,7 @@ export const api = {
   cdCover: (releaseId: string) => invoke<string | null>("cd_cover", { releaseId }),
   cdRip: (drive: string, releaseId: string | null, tracks: number[]) => invoke<RipOutcome>("cd_rip", { drive, releaseId, tracks }),
   cdCancel: () => invoke<void>("cd_cancel"),
+  removeDevice: (id: string) => invoke<Settings>("remove_device", { id }),
   propsRead: (album: string | null, ids: string[]) => invoke<PropsView>("props_read", { album, ids }),
   propsSave: (album: string | null, ids: string[], changes: Record<string, string>) => invoke<void>("props_save", { album, ids, changes }),
   reveal: (album: string | null, ids: string[]) => invoke<void>("reveal", { album, ids }),

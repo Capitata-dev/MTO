@@ -535,6 +535,19 @@ fn update_device(
     })
 }
 
+/// 機器の登録を解除する（設定から消すだけ。機器の中の曲と目印には触れない）。
+/// 目印が残るので、もう一度登録すれば同じ機器として扱える。
+#[tauri::command]
+fn remove_device(state: State<'_, AppState>, id: String) -> Res<Settings> {
+    if state.syncing.load(Ordering::SeqCst) {
+        return Err("同期中は登録を解除できません".into());
+    }
+    state.update(|s| {
+        s.devices.remove(&id);
+        s.links.retain(|_, v| *v != id);
+    })
+}
+
 /// 「今後聞かない」。
 #[tauri::command]
 fn ignore_device(
@@ -1190,6 +1203,7 @@ fn main() {
             register_device,
             update_device,
             ignore_device,
+            remove_device,
             set_album_included,
             set_scope,
             device_status,
