@@ -125,7 +125,7 @@ export function SettingsPage(props: {
         <div className="srow">
           <span className="rl"><span className="rt">{t.yourDevices}</span></span>
           <span className="v16" style={{ gap: 8 }}>
-            {registered.length === 0 && <span className="t-sub mute" style={{ paddingTop: 6 }}>{t.noneYet}</span>}
+            {registered.length === 0 && <span className="t-sub mute" style={{ lineHeight: "32px" }}>{t.noneYet}</span>}
             {registered.map((d) => (
               <span key={d.id} className="h8">
                 <span className="c-field w3">
@@ -143,7 +143,7 @@ export function SettingsPage(props: {
             <span className="rd">{t.ignoredSub}</span>
           </span>
           <span className="v16" style={{ gap: 8 }}>
-            {settings.ignored.length === 0 && <span className="t-sub mute" style={{ paddingTop: 6 }}>{t.noneYet}</span>}
+            {settings.ignored.length === 0 && <span className="t-sub mute" style={{ lineHeight: "32px" }}>{t.noneYet}</span>}
             {settings.ignored.map((id) => (
               <span key={id} className="h8">
                 <ReadField text={settings.ignored_names?.[id] ?? id} />

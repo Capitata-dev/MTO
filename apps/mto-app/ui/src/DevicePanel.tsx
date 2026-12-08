@@ -19,8 +19,8 @@ export function DeviceHead({ device, disabled, onEdit }: { device: DeviceView; d
   const s = device.settings;
   const kind = s ? kindLabel[s.kind][0] : t.notSetUp;
   return (
-    <div className="h8" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-      <div className="h8" style={{ minWidth: 0, paddingTop: 4 }}>
+    <div className="h8" style={{ justifyContent: "space-between", alignItems: "center" }}>
+      <div className="h8" style={{ minWidth: 0 }}>
         <span className="dim" role="img" aria-label={kind} title={kind}>
           <Icon name={s ? kindIcon[s.kind] : "devices"} />
         </span>
