@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cd;
+mod player;
 mod props;
 
 use mto_core::covers::{self, CoverCache};
@@ -1172,6 +1173,7 @@ fn main() {
             cancel: Arc::new(AtomicBool::new(false)),
         })
         .manage(cd::CdState::default())
+        .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_library,
@@ -1203,7 +1205,16 @@ fn main() {
             props::props_save,
             props::reveal,
             cd::cd_toggle_tray,
-            cd::cd_rip
+            cd::cd_rip,
+            player::player_play,
+            player::player_play_next,
+            player::player_toggle,
+            player::player_next,
+            player::player_prev,
+            player::player_seek,
+            player::player_set_shuffle,
+            player::player_set_repeat,
+            player::player_state
         ])
         .run(tauri::generate_context!())
         .expect("Music Take-Out を起動できませんでした");

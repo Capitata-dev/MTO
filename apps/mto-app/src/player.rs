@@ -1,0 +1,938 @@
+//! 再生。曲は FFmpeg でほどき（PCM にして）、cpal で Windows の既定の出力に流す。
+//!
+//! - 音を流すスレッド（cpal のストリームを持つ）と、ほどくスレッド（FFmpeg を読む）の2つを使う。
+//!   間はロックのない輪のバッファ（2ch の f32）でつなぐ。
+//! - ほどくスレッドは、曲が終わるとすぐ次の曲をほどき始める（曲と曲の間に隙間を作らない）。
+//!   そのため再生の順番は聞こえている曲より先に進む。画面に出す曲と位置は、バッファの中の
+//!   「ここから次の曲」の印と、流し終えた量から求める。
+//! - 一時停止はストリームを止めずに無音を流す（輪のバッファを空にするときに待てるように）。
+//! - 出力は Windows の共有モードなので、機器の今のサンプリング周波数に合わせてほどく。
+
+use crate::{AppState, Res, blocking, ensure_library, err, find_ffmpeg, rel_key};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
+use mto_core::library::{self, Library};
+use mto_core::queue::{Queue, Repeat};
+use mto_core::transcode::Ffmpeg;
+use ringbuf::traits::{Consumer, Producer, Split};
+use ringbuf::{HeapCons, HeapProd, HeapRb};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State};
+
+/// 輪のバッファの長さ（秒）。ほどく側が少し先まで用意しておく量。
+const BUFFER_SECS: usize = 2;
+/// 「前の曲」で、これより進んでいたら曲の頭に戻す。
+const PREV_RESTARTS_AFTER_MS: u64 = 3000;
+
+/// 曲の情報（再生に要るものだけ）。
+#[derive(Clone)]
+struct TrackInfo {
+    path: PathBuf,
+    len_ms: u64,
+    title: String,
+    artist: String,
+    album_key: String,
+}
+
+/// バッファの中の「ここから次の曲」の印。
+#[derive(Clone)]
+struct Mark {
+    /// 流し始めのサンプルの通し番号（2ch で2つずつ進む）。
+    at: u64,
+    id: String,
+    start_ms: u64,
+    /// 再生順の何番目か。
+    queue_pos: usize,
+}
+
+/// ほどくスレッドへの頼みごと。
+struct Job {
+    id: String,
+    start_ms: u64,
+}
+
+struct Ctl {
+    queue: Queue,
+    tracks: HashMap<String, TrackInfo>,
+    job: Option<Job>,
+    marks: Vec<Mark>,
+    /// 最後の曲を流し終える位置。そこを過ぎたら止まっている。
+    end_at: Option<u64>,
+    ffmpeg: Option<Ffmpeg>,
+}
+
+/// スレッドの間で分け合うもの。
+struct Shared {
+    ctl: Mutex<Ctl>,
+    wake: Condvar,
+    paused: AtomicBool,
+    /// 流し終えた（または捨てた）サンプルの数。
+    consumed: AtomicU64,
+    /// バッファに入れたサンプルの数。
+    pushed: AtomicU64,
+    /// 頼みごとが来るたびに増える。ほどく側はこれが変わったら今の曲をやめる。
+    generation: AtomicU64,
+    flush_req: AtomicU64,
+    flush_ack: AtomicU64,
+    /// 出力のサンプリング周波数。
+    rate: AtomicU64,
+}
+
+/// 再生の状態（アプリに1つ）。
+#[derive(Default)]
+pub struct PlayerState {
+    shared: Mutex<Option<Arc<Shared>>>,
+}
+
+/// 画面に送る今の状態。
+#[derive(Serialize, Clone, PartialEq)]
+pub struct PlayerView {
+    id: Option<String>,
+    title: String,
+    artist: String,
+    album_key: Option<String>,
+    pos_ms: u64,
+    len_ms: u64,
+    playing: bool,
+    shuffle: bool,
+    repeat: Repeat,
+}
+
+impl Shared {
+    fn view(&self) -> PlayerView {
+        let ctl = self.ctl.lock().unwrap();
+        let c = self.consumed.load(Ordering::Acquire);
+        let rate = self.rate.load(Ordering::Relaxed).max(1);
+        let mark = ctl.marks.iter().rev().find(|m| m.at <= c);
+        let ended = ctl.end_at.is_some_and(|e| c >= e);
+        let (id, info, pos_ms) = match mark {
+            Some(m) => {
+                let info = ctl.tracks.get(&m.id);
+                let pos = m.start_ms + (c - m.at) / 2 * 1000 / rate;
+                (Some(m.id.clone()), info, pos)
+            }
+            None => {
+                let id = ctl.queue.current().map(str::to_string);
+                let info = id.as_ref().and_then(|i| ctl.tracks.get(i));
+                (id, info, 0)
+            }
+        };
+        let len_ms = info.map_or(0, |i| i.len_ms);
+        PlayerView {
+            pos_ms: if ended {
+                len_ms
+            } else if len_ms > 0 {
+                pos_ms.min(len_ms)
+            } else {
+                pos_ms
+            },
+            len_ms,
+            title: info.map(|i| i.title.clone()).unwrap_or_default(),
+            artist: info.map(|i| i.artist.clone()).unwrap_or_default(),
+            album_key: info.map(|i| i.album_key.clone()),
+            id,
+            playing: mark.is_some() && !ended && !self.paused.load(Ordering::Relaxed),
+            shuffle: ctl.queue.shuffle(),
+            repeat: ctl.queue.repeat(),
+        }
+    }
+
+    /// 聞こえている曲の印。
+    fn heard(&self, ctl: &Ctl) -> Option<(Mark, u64)> {
+        let c = self.consumed.load(Ordering::Acquire);
+        let rate = self.rate.load(Ordering::Relaxed).max(1);
+        ctl.marks
+            .iter()
+            .rev()
+            .find(|m| m.at <= c)
+            .map(|m| (m.clone(), m.start_ms + (c - m.at) / 2 * 1000 / rate))
+    }
+
+    /// ほどくスレッドに、`id` を `start_ms` から流すよう頼む。
+    fn start(&self, ctl: &mut Ctl, id: String, start_ms: u64) {
+        ctl.job = Some(Job { id, start_ms });
+        ctl.end_at = None;
+        self.paused.store(false, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.wake.notify_all();
+    }
+
+    /// すぐ止める（バッファに残っている分も捨てる）。
+    fn stop(&self, ctl: &mut Ctl) {
+        ctl.job = None;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.flush_req.fetch_add(1, Ordering::AcqRel);
+        ctl.end_at = Some(0);
+        self.wake.notify_all();
+    }
+}
+
+// ---- 音を流す ----
+
+/// 音を流すスレッドを立てる。ストリームは Windows では別のスレッドに渡せないので、そのスレッドに持たせたままにする。
+fn open_output(shared: Arc<Shared>) -> Res<HeapProd<f32>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Res<HeapProd<f32>>>();
+    std::thread::Builder::new()
+        .name("mto-audio".into())
+        .spawn(move || {
+            let built = (|| -> Res<(cpal::Stream, HeapProd<f32>)> {
+                let host = cpal::default_host();
+                let device = host
+                    .default_output_device()
+                    .ok_or("音を出す機器が見つかりません")?;
+                let supported = device.default_output_config().map_err(err)?;
+                let format = supported.sample_format();
+                let config: cpal::StreamConfig = supported.into();
+                let rate = config.sample_rate;
+                shared.rate.store(rate as u64, Ordering::Relaxed);
+                let rb = HeapRb::<f32>::new(rate as usize * 2 * BUFFER_SECS);
+                let (prod, cons) = rb.split();
+                let stream = match format {
+                    cpal::SampleFormat::F32 => build::<f32>(&device, &config, cons, shared.clone()),
+                    cpal::SampleFormat::I16 => build::<i16>(&device, &config, cons, shared.clone()),
+                    cpal::SampleFormat::I32 => build::<i32>(&device, &config, cons, shared.clone()),
+                    cpal::SampleFormat::U16 => build::<u16>(&device, &config, cons, shared.clone()),
+                    f => Err(format!("この出力の形式には対応していません: {f}")),
+                }?;
+                stream.play().map_err(err)?;
+                Ok((stream, prod))
+            })();
+            match built {
+                Ok((stream, prod)) => {
+                    let _ = tx.send(Ok(prod));
+                    // アプリが閉じるまでストリームを持っておく。
+                    loop {
+                        std::thread::park();
+                        let _ = &stream;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                }
+            }
+        })
+        .map_err(err)?;
+    rx.recv().map_err(err)?
+}
+
+fn build<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut cons: HeapCons<f32>,
+    shared: Arc<Shared>,
+) -> Res<cpal::Stream>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let channels = config.channels as usize;
+    let mut buf = vec![0f32; 8192];
+    device
+        .build_output_stream(
+            *config,
+            move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+                let req = shared.flush_req.load(Ordering::Acquire);
+                if req != shared.flush_ack.load(Ordering::Relaxed) {
+                    let n = cons.clear();
+                    shared.consumed.fetch_add(n as u64, Ordering::AcqRel);
+                    shared.flush_ack.store(req, Ordering::Release);
+                }
+                if shared.paused.load(Ordering::Relaxed) {
+                    out.fill(T::from_sample(0.0));
+                    return;
+                }
+                for frames in out.chunks_mut(channels * (buf.len() / 2)) {
+                    let want = frames.len() / channels * 2;
+                    let got = cons.pop_slice(&mut buf[..want]);
+                    shared.consumed.fetch_add(got as u64, Ordering::AcqRel);
+                    for (i, frame) in frames.chunks_mut(channels).enumerate() {
+                        let (l, r) = if i * 2 + 1 < got {
+                            (buf[i * 2], buf[i * 2 + 1])
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        for (c, s) in frame.iter_mut().enumerate() {
+                            // 3ch 以上の機器では、左右だけに出す。1ch なら混ぜる。
+                            let v = match (channels, c) {
+                                (1, _) => (l + r) * 0.5,
+                                (_, 0) => l,
+                                (_, 1) => r,
+                                _ => 0.0,
+                            };
+                            *s = T::from_sample(v);
+                        }
+                    }
+                }
+            },
+            |e| eprintln!("再生のストリーム: {e}"),
+            None,
+        )
+        .map_err(err)
+}
+
+// ---- ほどく ----
+
+fn decoder_loop(shared: Arc<Shared>, mut prod: HeapProd<f32>) {
+    loop {
+        let job = {
+            let mut ctl = shared.ctl.lock().unwrap();
+            loop {
+                if let Some(j) = ctl.job.take() {
+                    break j;
+                }
+                ctl = shared.wake.wait(ctl).unwrap();
+            }
+        };
+        let generation = shared.generation.load(Ordering::Acquire);
+        flush(&shared);
+        let mut next = Some(job);
+        let mut failures = 0usize;
+        while let Some(Job { id, start_ms }) = next.take() {
+            let (info, ffmpeg) = {
+                let mut ctl = shared.ctl.lock().unwrap();
+                let at = shared.pushed.load(Ordering::Acquire);
+                let queue_pos = ctl.queue.position();
+                // 捨てた先読みの印を消す。
+                ctl.marks.retain(|m| m.at < at);
+                ctl.marks.push(Mark {
+                    at,
+                    id: id.clone(),
+                    start_ms,
+                    queue_pos,
+                });
+                // 古い印は、聞こえている曲の印だけ残す。
+                let c = shared.consumed.load(Ordering::Acquire);
+                if let Some(keep) = ctl.marks.iter().rposition(|m| m.at <= c) {
+                    ctl.marks.drain(..keep);
+                }
+                (ctl.tracks.get(&id).cloned(), ctl.ffmpeg.clone())
+            };
+            let rate = shared.rate.load(Ordering::Relaxed) as u32;
+            let outcome = match (info, ffmpeg) {
+                (Some(info), Some(ff)) => {
+                    pump(&shared, &mut prod, &ff, &info, start_ms, rate, generation)
+                }
+                _ => Pumped::Failed,
+            };
+            match outcome {
+                Pumped::Interrupted => break,
+                Pumped::Finished | Pumped::Failed => {
+                    if matches!(outcome, Pumped::Failed) {
+                        failures += 1;
+                    } else {
+                        failures = 0;
+                    }
+                    let mut ctl = shared.ctl.lock().unwrap();
+                    if shared.generation.load(Ordering::Acquire) != generation {
+                        break;
+                    }
+                    let limit = ctl.queue.in_order().len().max(1);
+                    next = if failures >= limit {
+                        None
+                    } else {
+                        ctl.queue.advance().map(|id| Job {
+                            id: id.to_string(),
+                            start_ms: 0,
+                        })
+                    };
+                    if next.is_none() {
+                        ctl.end_at = Some(shared.pushed.load(Ordering::Acquire));
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum Pumped {
+    Finished,
+    Failed,
+    Interrupted,
+}
+
+/// 1曲をほどいてバッファに入れる。
+fn pump(
+    shared: &Shared,
+    prod: &mut HeapProd<f32>,
+    ff: &Ffmpeg,
+    info: &TrackInfo,
+    start_ms: u64,
+    rate: u32,
+    generation: u64,
+) -> Pumped {
+    let Ok(mut child) = ff.decode(&info.path, start_ms, rate) else {
+        return Pumped::Failed;
+    };
+    let Some(mut out) = child.stdout.take() else {
+        let _ = child.kill();
+        return Pumped::Failed;
+    };
+    let mut bytes = vec![0u8; 64 * 1024];
+    let mut carry = 0usize;
+    let mut samples = vec![0f32; bytes.len() / 4];
+    let mut any = false;
+    let result = loop {
+        if shared.generation.load(Ordering::Acquire) != generation {
+            break Pumped::Interrupted;
+        }
+        let n = match out.read(&mut bytes[carry..]) {
+            Ok(0) => {
+                break if any {
+                    Pumped::Finished
+                } else {
+                    Pumped::Failed
+                };
+            }
+            Ok(n) => n,
+            Err(_) => break Pumped::Failed,
+        };
+        any = true;
+        let total = carry + n;
+        let whole = total / 4;
+        for (i, s) in samples[..whole].iter_mut().enumerate() {
+            *s = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        carry = total - whole * 4;
+        bytes.copy_within(whole * 4..total, 0);
+        let mut done = 0;
+        while done < whole {
+            if shared.generation.load(Ordering::Acquire) != generation {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Pumped::Interrupted;
+            }
+            let k = prod.push_slice(&samples[done..whole]);
+            shared.pushed.fetch_add(k as u64, Ordering::AcqRel);
+            done += k;
+            if done < whole {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+/// バッファを空にする（音を流す側に頼み、空になるまで少し待つ）。
+fn flush(shared: &Shared) {
+    let req = shared.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
+    for _ in 0..50 {
+        if shared.flush_ack.load(Ordering::Acquire) >= req {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// 画面に状態を送る（再生中は 0.25 秒ごと、止まっていれば変わったときだけ）。
+fn ticker(shared: Arc<Shared>, app: AppHandle) {
+    let mut last: Option<PlayerView> = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let v = shared.view();
+        if last.as_ref() != Some(&v) {
+            let _ = app.emit("player", v.clone());
+            last = Some(v);
+        }
+    }
+}
+
+// ---- コマンド ----
+
+impl PlayerState {
+    /// 初めて使うときに、音の出口とスレッドを用意する。
+    fn ensure(&self, app: &AppHandle) -> Res<Arc<Shared>> {
+        let mut g = self.shared.lock().unwrap();
+        if let Some(s) = g.as_ref() {
+            return Ok(s.clone());
+        }
+        let shared = spawn_engine()?;
+        let s = shared.clone();
+        let a = app.clone();
+        std::thread::Builder::new()
+            .name("mto-player-tick".into())
+            .spawn(move || ticker(s, a))
+            .map_err(err)?;
+        *g = Some(shared.clone());
+        Ok(shared)
+    }
+
+    fn get(&self) -> Option<Arc<Shared>> {
+        self.shared.lock().unwrap().clone()
+    }
+}
+
+/// 音の出口と、ほどくスレッドを用意する。
+fn spawn_engine() -> Res<Arc<Shared>> {
+    let shared = Arc::new(Shared {
+        ctl: Mutex::new(Ctl {
+            queue: Queue::new(seed()),
+            tracks: HashMap::new(),
+            job: None,
+            marks: Vec::new(),
+            end_at: None,
+            ffmpeg: None,
+        }),
+        wake: Condvar::new(),
+        paused: AtomicBool::new(false),
+        consumed: AtomicU64::new(0),
+        pushed: AtomicU64::new(0),
+        generation: AtomicU64::new(0),
+        flush_req: AtomicU64::new(0),
+        flush_ack: AtomicU64::new(0),
+        rate: AtomicU64::new(48_000),
+    });
+    let prod = open_output(shared.clone())?;
+    let s = shared.clone();
+    std::thread::Builder::new()
+        .name("mto-decode".into())
+        .spawn(move || decoder_loop(s, prod))
+        .map_err(err)?;
+    Ok(shared)
+}
+
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15)
+}
+
+fn info_of(t: &library::Track) -> TrackInfo {
+    TrackInfo {
+        path: t.path.clone(),
+        len_ms: t.duration_ms,
+        title: t.tags.title.clone().unwrap_or_else(|| t.stem()),
+        artist: t
+            .tags
+            .artist
+            .clone()
+            .or_else(|| t.tags.album_artist.clone())
+            .unwrap_or_default(),
+        album_key: library::album_key(t),
+    }
+}
+
+/// アルバムなら曲順（ディスク・曲番号）に、曲の id なら渡された順に並べる。
+fn resolve(
+    lib: &Library,
+    albums: &[library::AlbumInfo],
+    album: Option<&str>,
+    ids: &[String],
+) -> Res<Vec<(String, TrackInfo)>> {
+    let ts: Vec<&library::Track> = match album {
+        Some(key) => {
+            let a = albums
+                .iter()
+                .find(|a| a.key == key)
+                .ok_or("アルバムが見つかりません")?;
+            let mut ts: Vec<&library::Track> =
+                a.track_indexes.iter().map(|&i| &lib.tracks[i]).collect();
+            ts.sort_by_key(|t| {
+                (
+                    t.tags.disc.unwrap_or(1),
+                    t.tags.track.unwrap_or(u32::MAX),
+                    t.stem(),
+                )
+            });
+            ts
+        }
+        None => {
+            let by_id: HashMap<String, &library::Track> =
+                lib.tracks.iter().map(|t| (rel_key(t), t)).collect();
+            ids.iter().filter_map(|i| by_id.get(i).copied()).collect()
+        }
+    };
+    if ts.is_empty() {
+        return Err("曲が見つかりません".into());
+    }
+    Ok(ts.iter().map(|t| (rel_key(t), info_of(t))).collect())
+}
+
+/// 曲を探して、FFmpeg と音の出口を用意する。
+async fn prepare(
+    state: &AppState,
+    player: &PlayerState,
+    app: &AppHandle,
+    album: Option<String>,
+    ids: Vec<String>,
+) -> Res<(Arc<Shared>, Vec<(String, TrackInfo)>)> {
+    let (lib, albums) = ensure_library(state, false).await?;
+    let settings = state.snapshot();
+    let shared = player.ensure(app)?;
+    let need_ffmpeg = shared.ctl.lock().unwrap().ffmpeg.is_none();
+    let (list, ff) = blocking(move || {
+        let list = resolve(&lib, &albums, album.as_deref(), &ids)?;
+        let ff = if need_ffmpeg {
+            Some(find_ffmpeg(&settings)?)
+        } else {
+            None
+        };
+        Ok((list, ff))
+    })
+    .await?;
+    if let Some(ff) = ff {
+        shared.ctl.lock().unwrap().ffmpeg = Some(ff);
+    }
+    Ok((shared, list))
+}
+
+/// 列を置き換えて再生する。`start` は列の何番目から始めるか。
+#[tauri::command]
+pub async fn player_play(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    player: State<'_, PlayerState>,
+    album: Option<String>,
+    ids: Vec<String>,
+    start: Option<usize>,
+) -> Res<PlayerView> {
+    let (shared, list) = prepare(&state, &player, &app, album, ids).await?;
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let order: Vec<String> = list.iter().map(|(id, _)| id.clone()).collect();
+        ctl.tracks.extend(list);
+        ctl.queue.play(order, start.unwrap_or(0));
+        let id = ctl.queue.current().map(str::to_string);
+        if let Some(id) = id {
+            shared.start(&mut ctl, id, 0);
+        }
+    }
+    Ok(shared.view())
+}
+
+/// 今の曲のあとに入れる。何も再生していなければ、それを再生する。
+#[tauri::command]
+pub async fn player_play_next(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    player: State<'_, PlayerState>,
+    album: Option<String>,
+    ids: Vec<String>,
+) -> Res<PlayerView> {
+    let (shared, list) = prepare(&state, &player, &app, album, ids).await?;
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let order: Vec<String> = list.iter().map(|(id, _)| id.clone()).collect();
+        ctl.tracks.extend(list);
+        let c = shared.consumed.load(Ordering::Acquire);
+        let ended = ctl.end_at.is_some_and(|e| c >= e);
+        match shared.heard(&ctl) {
+            // まだ何も鳴らしていない。
+            None => {
+                ctl.queue.play_next(order);
+                if let Some(id) = ctl.queue.current().map(str::to_string) {
+                    shared.start(&mut ctl, id, 0);
+                }
+            }
+            // 最後まで鳴らし終えている。入れた曲から再生する。
+            Some((m, _)) if ended => {
+                ctl.queue.set_position(m.queue_pos);
+                ctl.queue.play_next(order);
+                if let Some(id) = ctl.queue.skip_forward().map(str::to_string) {
+                    shared.start(&mut ctl, id, 0);
+                }
+            }
+            // 鳴っている。先読みで進んだ位置を、聞こえている曲に戻してから入れる。
+            // 次の曲をもうほどき始めていたら、下の resync で聞こえている曲の続きからほどき直す。
+            Some((m, _)) => {
+                ctl.queue.set_position(m.queue_pos);
+                ctl.queue.play_next(order);
+            }
+        }
+        if !ended {
+            resync(&shared, &mut ctl);
+        }
+    }
+    Ok(shared.view())
+}
+
+/// 再生と一時停止を切り替える。最後まで再生し終えていたら、今の曲の頭から。
+#[tauri::command]
+pub fn player_toggle(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let c = shared.consumed.load(Ordering::Acquire);
+        if ctl.end_at.is_some_and(|e| c >= e) {
+            let id = shared
+                .heard(&ctl)
+                .map(|(m, _)| m.id)
+                .or_else(|| ctl.queue.current().map(str::to_string));
+            if let Some(id) = id {
+                shared.start(&mut ctl, id, 0);
+            }
+        } else {
+            let p = shared.paused.load(Ordering::Relaxed);
+            shared.paused.store(!p, Ordering::Relaxed);
+        }
+    }
+    Ok(Some(shared.view()))
+}
+
+/// 次の曲。最後の曲でリピートがオフなら止める。
+#[tauri::command]
+pub fn player_next(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        if let Some((m, _)) = shared.heard(&ctl) {
+            ctl.queue.set_position(m.queue_pos);
+        }
+        match ctl.queue.skip_forward().map(str::to_string) {
+            Some(id) => shared.start(&mut ctl, id, 0),
+            None => shared.stop(&mut ctl),
+        }
+    }
+    Ok(Some(shared.view()))
+}
+
+/// 前の曲。3秒より進んでいたら、今の曲の頭に戻す。
+#[tauri::command]
+pub fn player_prev(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let heard = shared.heard(&ctl);
+        if let Some((m, pos)) = &heard {
+            ctl.queue.set_position(m.queue_pos);
+            if *pos > PREV_RESTARTS_AFTER_MS {
+                shared.start(&mut ctl, m.id.clone(), 0);
+                drop(ctl);
+                return Ok(Some(shared.view()));
+            }
+        }
+        if let Some(id) = ctl.queue.skip_back().map(str::to_string) {
+            shared.start(&mut ctl, id, 0);
+        }
+    }
+    Ok(Some(shared.view()))
+}
+
+/// 再生位置を変える。
+#[tauri::command]
+pub fn player_seek(player: State<'_, PlayerState>, ms: u64) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let paused = shared.paused.load(Ordering::Relaxed);
+        if let Some((m, _)) = shared.heard(&ctl) {
+            ctl.queue.set_position(m.queue_pos);
+            let len = ctl.tracks.get(&m.id).map_or(0, |i| i.len_ms);
+            shared.start(&mut ctl, m.id, ms.min(len.saturating_sub(500)));
+            // 一時停止中に動かしたら、一時停止のまま。
+            shared.paused.store(paused, Ordering::Relaxed);
+        }
+    }
+    Ok(Some(shared.view()))
+}
+
+#[tauri::command]
+pub fn player_set_shuffle(player: State<'_, PlayerState>, on: bool) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        ctl.queue.set_shuffle(on);
+    }
+    Ok(Some(shared.view()))
+}
+
+#[tauri::command]
+pub fn player_set_repeat(
+    player: State<'_, PlayerState>,
+    repeat: Repeat,
+) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        ctl.queue.set_repeat(repeat);
+    }
+    Ok(Some(shared.view()))
+}
+
+/// 順番の決まりを変えたとき、先読みしていた次の曲を捨てて、聞こえている曲の続きからほどき直す。
+fn resync(shared: &Shared, ctl: &mut Ctl) {
+    let c = shared.consumed.load(Ordering::Acquire);
+    if ctl.end_at.is_some_and(|e| c >= e) {
+        return;
+    }
+    if let Some((m, pos)) = shared.heard(ctl) {
+        ctl.queue.set_position(m.queue_pos);
+        if ctl.marks.last().is_some_and(|l| l.at > m.at) || ctl.end_at.is_some() {
+            let paused = shared.paused.load(Ordering::Relaxed);
+            shared.start(ctl, m.id, pos);
+            shared.paused.store(paused, Ordering::Relaxed);
+        }
+    }
+}
+
+/// 今の状態（画面を開き直したとき用）。
+#[tauri::command]
+pub fn player_state(player: State<'_, PlayerState>) -> Option<PlayerView> {
+    player.get().map(|s| s.view())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 実際に音を出して確かめる（スピーカーから音が出るので、ふだんは走らせない）。
+    /// `MTO_PLAY_TEST` に FLAC などのファイルを2つ以上、`;` で区切って入れる。
+    #[test]
+    #[ignore]
+    fn plays_seeks_and_moves_to_the_next_song() {
+        let files = std::env::var("MTO_PLAY_TEST").expect("MTO_PLAY_TEST");
+        let paths: Vec<PathBuf> = files.split(';').map(PathBuf::from).collect();
+        let shared = spawn_engine().unwrap();
+        let rate = shared.rate.load(Ordering::Relaxed);
+        eprintln!("出力 {rate} Hz");
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            ctl.ffmpeg = Some(Ffmpeg::find(None).unwrap());
+            let mut ids = Vec::new();
+            for (i, p) in paths.iter().enumerate() {
+                let id = format!("t{i}");
+                ctl.tracks.insert(
+                    id.clone(),
+                    TrackInfo {
+                        path: p.clone(),
+                        len_ms: 600_000,
+                        title: id.clone(),
+                        artist: String::new(),
+                        album_key: String::new(),
+                    },
+                );
+                ids.push(id);
+            }
+            ctl.queue.play(ids, 0);
+            shared.start(&mut ctl, "t0".into(), 0);
+        }
+        let show = |label: &str| {
+            let v = shared.view();
+            eprintln!("{label}: {:?} {} ms playing={}", v.id, v.pos_ms, v.playing);
+            v
+        };
+        std::thread::sleep(Duration::from_millis(1500));
+        let v = show("1.5 秒後");
+        assert_eq!(v.id.as_deref(), Some("t0"));
+        assert!(v.playing && (800..2200).contains(&v.pos_ms), "{}", v.pos_ms);
+
+        // 一時停止すると位置が止まる。
+        shared.paused.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        let a = show("一時停止").pos_ms;
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(show("一時停止 0.5 秒後").pos_ms, a);
+        shared.paused.store(false, Ordering::Relaxed);
+
+        // 60 秒へ移る。
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            shared.start(&mut ctl, "t0".into(), 60_000);
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+        let v = show("60 秒へ移って 1 秒後");
+        assert!((60_300..61_800).contains(&v.pos_ms), "{}", v.pos_ms);
+
+        // 次の曲へ。
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            let id = ctl.queue.skip_forward().unwrap().to_string();
+            shared.start(&mut ctl, id, 0);
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+        let v = show("次の曲");
+        assert_eq!(v.id.as_deref(), Some("t1"));
+        assert!(v.pos_ms < 1800, "{}", v.pos_ms);
+
+        // 曲の終わりまで 1 秒の所から流し、切れ目なく次へ進むか（最後の曲なら止まる）。
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            ctl.queue.set_position(0);
+            shared.start(&mut ctl, "t0".into(), 0);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            ctl.queue.set_position(0);
+            // 本当の長さが分からないので、FFmpeg に曲の後ろ 1 秒から始めさせる代わりに、
+            // 0.3 秒鳴らしたあとで止める動きだけを見る。
+            shared.stop(&mut ctl);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let v = show("止めた");
+        assert!(!v.playing);
+    }
+
+    /// 曲が終わったら切れ目なく次の曲へ進み、最後の曲のあとで止まるか（短い音を作って鳴らす）。
+    #[test]
+    #[ignore]
+    fn continues_into_the_next_song_and_stops_after_the_last() {
+        let ff = Ffmpeg::find(None).unwrap();
+        let dir = std::env::temp_dir().join("mto-play-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for (i, hz) in [440, 660].iter().enumerate() {
+            let p = dir.join(format!("tone{i}.flac"));
+            let ok = std::process::Command::new(&ff.path)
+                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("sine=frequency={hz}:duration=1.5"))
+                .args(["-af", "volume=0.1"])
+                .arg(&p)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            paths.push(p);
+        }
+        let shared = spawn_engine().unwrap();
+        {
+            let mut ctl = shared.ctl.lock().unwrap();
+            ctl.ffmpeg = Some(ff);
+            for (i, p) in paths.iter().enumerate() {
+                ctl.tracks.insert(
+                    format!("t{i}"),
+                    TrackInfo {
+                        path: p.clone(),
+                        len_ms: 1500,
+                        title: String::new(),
+                        artist: String::new(),
+                        album_key: String::new(),
+                    },
+                );
+            }
+            ctl.queue.play(vec!["t0".into(), "t1".into()], 0);
+            shared.start(&mut ctl, "t0".into(), 0);
+        }
+        std::thread::sleep(Duration::from_millis(2200));
+        let v = shared.view();
+        eprintln!("2.2 秒後: {:?} {} ms", v.id, v.pos_ms);
+        assert_eq!(v.id.as_deref(), Some("t1"));
+        assert!((400..1100).contains(&v.pos_ms), "{}", v.pos_ms);
+        std::thread::sleep(Duration::from_millis(1500));
+        let v = shared.view();
+        eprintln!("3.7 秒後: {:?} {} ms playing={}", v.id, v.pos_ms, v.playing);
+        assert!(!v.playing);
+        assert_eq!(v.pos_ms, 1500);
+    }
+}

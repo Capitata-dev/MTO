@@ -178,6 +178,42 @@ impl Ffmpeg {
             )))
         }
     }
+
+    /// 再生のために、曲を 32 bit 浮動小数・2ch・`rate` Hz の PCM にほどく引数。
+    /// 出力は標準出力に流す。`start_ms` から始める。
+    pub fn decode_args(src: &Path, start_ms: u64, rate: u32) -> Vec<String> {
+        let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+            .map(String::from)
+            .to_vec();
+        if start_ms > 0 {
+            a.extend(["-ss".into(), format!("{:.3}", start_ms as f64 / 1000.0)]);
+        }
+        a.extend([
+            "-i".into(),
+            src.to_string_lossy().into_owned(),
+            "-vn".into(),
+            "-map".into(),
+            "0:a:0".into(),
+            "-ac".into(),
+            "2".into(),
+            "-ar".into(),
+            rate.to_string(),
+            "-f".into(),
+            "f32le".into(),
+            "-".into(),
+        ]);
+        a
+    }
+
+    /// 曲をほどき始める。PCM は返した子プロセスの標準出力から読む。
+    pub fn decode(&self, src: &Path, start_ms: u64, rate: u32) -> io::Result<std::process::Child> {
+        ffmpeg_command(&self.path)
+            .args(Self::decode_args(src, start_ms, rate))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    }
 }
 
 /// FFmpeg を呼ぶコマンド。窓のアプリから呼んだときに、黒い画面が出ないようにする。
@@ -306,6 +342,17 @@ impl TranscodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_args_seek_before_input_and_stream_pcm() {
+        let a = Ffmpeg::decode_args(Path::new("a.flac"), 61_500, 48_000).join(" ");
+        assert_eq!(
+            a,
+            "-hide_banner -loglevel error -nostdin -ss 61.500 -i a.flac -vn -map 0:a:0 -ac 2 -ar 48000 -f f32le -"
+        );
+        let b = Ffmpeg::decode_args(Path::new("a.flac"), 0, 44_100).join(" ");
+        assert!(!b.contains("-ss"));
+    }
 
     #[test]
     fn flac_24bit_args() {

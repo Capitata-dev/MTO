@@ -155,4 +155,30 @@ export const api = {
   cdTray: (drive: string) => invoke<boolean | null>("cd_tray", { drive }),
   cdToggleTray: (drive: string) => invoke<boolean>("cd_toggle_tray", { drive }),
   onRip: (f: (e: RipEvent) => void): Promise<UnlistenFn> => listen<RipEvent>("rip", (e) => f(e.payload)),
+  // 再生。album を渡せばアルバムの曲順、ids なら渡した順。start は何曲目から。
+  playerPlay: (album: string | null, ids: string[], start = 0) => invoke<PlayerView>("player_play", { album, ids, start }),
+  playerPlayNext: (album: string | null, ids: string[]) => invoke<PlayerView>("player_play_next", { album, ids }),
+  playerToggle: () => invoke<PlayerView | null>("player_toggle"),
+  playerNext: () => invoke<PlayerView | null>("player_next"),
+  playerPrev: () => invoke<PlayerView | null>("player_prev"),
+  playerSeek: (ms: number) => invoke<PlayerView | null>("player_seek", { ms }),
+  playerSetShuffle: (on: boolean) => invoke<PlayerView | null>("player_set_shuffle", { on }),
+  playerSetRepeat: (repeat: Repeat) => invoke<PlayerView | null>("player_set_repeat", { repeat }),
+  playerState: () => invoke<PlayerView | null>("player_state"),
+  onPlayer: (f: (v: PlayerView) => void): Promise<UnlistenFn> => listen<PlayerView>("player", (e) => f(e.payload)),
+};
+
+export type Repeat = "off" | "all" | "one";
+
+/** 再生の今の状態（再生中は 0.25 秒ごとに "player" で届く）。 */
+export type PlayerView = {
+  id: string | null;
+  title: string;
+  artist: string;
+  album_key: string | null;
+  pos_ms: number;
+  len_ms: number;
+  playing: boolean;
+  shuffle: boolean;
+  repeat: Repeat;
 };

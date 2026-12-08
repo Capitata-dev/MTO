@@ -62,6 +62,13 @@ Foundation, BSD 3-Clause License), built from source through the
 `libflac-sys` crate (BSD 3-Clause License). Only the library is built; the
 FLAC command-line programs, which are under the GPL, are not.
 
+## Playback: cpal and ringbuf
+
+Songs are played through cpal (Copyright the cpal contributors, Apache
+License 2.0), which sends the sound to Windows' default output, and ringbuf
+(Copyright Alexey Gerasev, MIT License or Apache License 2.0). The songs are
+decoded by FFmpeg, run as a separate program as described below.
+
 ## CD lookups: ureq, native-tls, sha1, base64
 
 The CD's song titles and cover are looked up over HTTPS with ureq (MIT

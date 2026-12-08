@@ -9,6 +9,7 @@ pub mod marker;
 pub mod musicbrainz;
 pub mod pc_manifest;
 pub mod props;
+pub mod queue;
 pub mod register;
 pub mod retag;
 pub mod riff;
