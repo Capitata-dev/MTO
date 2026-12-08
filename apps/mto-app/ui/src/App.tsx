@@ -2,7 +2,8 @@
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
+import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type Settings } from "./api";
+import { Player, usePlayer } from "./Player";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
@@ -49,6 +50,7 @@ export function App() {
   const statusSeq = useRef(0);
   const [pops, setPops] = useState<Pop[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [player, setPlayer] = usePlayer();
   const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
   const connectedBefore = useRef<Set<string> | null>(null);
@@ -263,10 +265,11 @@ export function App() {
 
   // ---- 右クリックメニュー ----
   const closeMenu = useCallback(() => setMenu(null), []);
-  // 再生とプレイリストはまだないので、押せない形で出しておく。
-  const playItems: MenuItem[] = [
-    { icon: "play_arrow", label: t.play, kb: "Enter", disabled: true },
-    { icon: "queue_play_next", label: t.playNext, disabled: true },
+  // 再生と次に再生。album を渡せばアルバムの曲順、ids なら渡した曲。プレイリストはまだないので押せない形で出しておく。
+  const playAnd = (p: Promise<PlayerView>) => void p.then(setPlayer).catch(console.error).finally(() => setMenu(null));
+  const playItems = (album: string | null, ids: string[]): MenuItem[] => [
+    { icon: "play_arrow", label: t.play, kb: "Enter", onClick: () => playAnd(api.playerPlay(album, ids)) },
+    { icon: "queue_play_next", label: t.playNext, onClick: () => playAnd(api.playerPlayNext(album, ids)) },
     { icon: "playlist_add", label: t.addToPlaylist, disabled: true, checks: [] },
   ];
   const albumMenu = (e: React.MouseEvent, key: string) => {
@@ -281,7 +284,7 @@ export function App() {
     setMenu({
       ...menuPoint(e),
       items: [
-        ...playItems,
+        ...playItems(key, []),
         "gap",
         ...(checks.length > 0 ? ([{ icon: "sync", label: t.syncTo, checks }, "gap"] as MenuItem[]) : []),
         { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(key, []) },
@@ -293,7 +296,7 @@ export function App() {
     setMenu({
       ...menuPoint(e),
       items: [
-        ...playItems,
+        ...playItems(null, [id]),
         "gap",
         { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(null, [id]) },
         { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [id], title }) },
@@ -414,6 +417,7 @@ export function App() {
               );
             })}
           </div>
+          <Player view={player} onChange={setPlayer} />
         </nav>
 
         {view.kind === "settings" && settings ? (
@@ -438,6 +442,8 @@ export function App() {
             onToggle={(id, key, include) => void toggleFor(id, key, include)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
+            onPlay={(i) => void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error)}
+            playingId={player?.id ?? null}
           />
         ) : (
           <Library

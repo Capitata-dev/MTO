@@ -18,6 +18,9 @@ export function AlbumDetail(props: {
   /** 右クリック（メニューキー）と Alt+Enter（プロパティ）。曲は id、アルバムは null。 */
   onMenu: (e: React.MouseEvent, trackId: string | null, title: string) => void;
   onProps: (trackId: string | null, title: string) => void;
+  /** 曲をダブルクリック（Enter）したとき。アルバムの曲順で、その曲から再生する。 */
+  onPlay: (index: number) => void;
+  playingId: string | null;
 }) {
   const { album, current } = props;
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -130,13 +133,15 @@ export function AlbumDetail(props: {
           <span className="r">{t.colTime}</span>
           <span className="ellipsis">{showDeviceCol ? current!.settings!.name : ""}</span>
         </div>
-        {detail?.tracks.map((tr) => {
+        {detail?.tracks.map((tr, i) => {
           const p = plan?.[tr.id];
           return (
             <div
               key={tr.id}
               className="trow"
               tabIndex={0}
+              aria-current={tr.id === props.playingId ? "true" : undefined}
+              onDoubleClick={() => props.onPlay(i)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 props.onMenu(e, tr.id, tr.title);
@@ -145,6 +150,9 @@ export function AlbumDetail(props: {
                 if (e.key === "Enter" && e.altKey) {
                   e.preventDefault();
                   props.onProps(tr.id, tr.title);
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  props.onPlay(i);
                 }
               }}
             >

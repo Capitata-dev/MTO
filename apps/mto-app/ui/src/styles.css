@@ -238,6 +238,19 @@ ul { margin: 0; padding: 0; list-style: none; }
 .side { background: var(--panel); padding: 20px 0; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
 .side .grp { display: flex; flex-direction: column; }
 .side .grp > .t-cap { padding: 0 24px 6px; }
+/* 再生（サイドバーの一番下）：面を持たず、端はメニューの文字と同じ内側 24 にそろえる */
+.c-play { margin-top: auto; padding: 0 24px; display: flex; flex-direction: column; gap: 12px; }
+.c-play .song { display: flex; align-items: flex-start; gap: 8px; }
+.c-play .song > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.c-play .song .tt, .c-play .song .ar { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-play .song .tt { font-size: 13px; color: var(--text); }
+.c-play .song .ar { font-size: 12px; color: var(--text-2); }
+.c-play .pos { display: flex; flex-direction: column; gap: 6px; }
+.c-play .pos > .c-prog { overflow: visible; background: linear-gradient(var(--silver), var(--silver)) 0 0 / var(--p) 100% no-repeat, rgba(255, 255, 255, 0.12); }
+.c-play .pos > .c-prog.seek { cursor: pointer; }
+.c-play .pos > .c-prog.seek::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.c-play .tm { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); }
+.c-play .c-ops { display: flex; justify-content: space-between; margin: 0 -6px; }
 .nav-a { position: relative; display: flex; align-items: center; gap: 12px; min-height: 36px; width: 100%; padding: 0 24px; border: 0; background: transparent; color: var(--text-2); font-size: 13px; text-align: left; cursor: pointer; }
 .nav-a:hover { background: var(--f1); color: var(--text); }
 .nav-a[aria-current="page"] { background: linear-gradient(var(--silver), var(--silver)) 0 0 / 2px 100% no-repeat, var(--f2); color: var(--text); }
