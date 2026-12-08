@@ -117,6 +117,19 @@ export interface SyncState {
   /** 再開したとき、前の同期から引き継いだ曲数と量。 */
   carriedOk?: number;
   carriedBytes?: number;
+  /** 今回の同期で転送を始めた時刻（ミリ秒）と、そのときの転送済みの量。残り時間の見積もりに使う。 */
+  startedAt?: number;
+  startedBytes?: number;
+}
+
+/** 残り時間（分）。始めて 10 秒たつまでは、速さが落ち着かないので出さない。 */
+function minutesLeft(sync: SyncState): number | null {
+  if (!sync.startedAt) return null;
+  const secs = (Date.now() - sync.startedAt) / 1000;
+  const sent = syncBytes(sync) - (sync.startedBytes ?? 0);
+  if (secs < 10 || sent <= 0) return null;
+  const rest = Math.max(0, sync.totalBytes - syncBytes(sync));
+  return Math.max(1, Math.ceil(rest / (sent / secs) / 60));
 }
 
 export function SyncPanel({ sync, device, onCancel, onClose, onResume, onDecline }: { sync: SyncState; device: DeviceView; onCancel: () => void; onClose: () => void; onResume: () => void; onDecline: () => void }) {
@@ -133,6 +146,7 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
   const pct = syncPct(sync);
   const albumTitle = sync.albums.find((a) => a.key === sync.currentAlbum)?.title;
   const [doneN, doneU] = bytesParts(syncBytes(sync));
+  const left = minutesLeft(sync);
   return (
     <>
       <div className="v16" style={{ gap: 10 }}>
@@ -158,6 +172,12 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
         <span>{count(sync.finished)} / {count(sync.totalTracks)}</span>
         <span>{t.dataSent}</span>
         <span>{doneN} {doneU} / {bytesText(sync.totalBytes)}</span>
+        {left !== null && (
+          <>
+            <span>{t.timeLeft}</span>
+            <span>{t.aboutMin(String(left))}</span>
+          </>
+        )}
       </div>
 
       <div className="c-acts">
