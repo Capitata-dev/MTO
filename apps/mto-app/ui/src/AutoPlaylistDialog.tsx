@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { api, type AutoRule, type Mood, type PlaylistSummary, type PreviewView, type Refresh, type Tempo, type Vocals } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, Check, Dialog, Field, Icon, IconButton, Message, Select, Switch } from "./ui";
+import { Button, Check, Dialog, Field, IconButton, Message, Select, Switch } from "./ui";
+import { DeletePlaylistPop } from "./PlaylistDetail";
 import { t } from "./text";
 
 const MOODS: Mood[] = ["calm", "bright", "energetic", "wistful", "focus", "sleep"];
@@ -201,21 +202,7 @@ export function AutoPlaylistDialog(props: {
         {error && <Message error>{error}</Message>}
       </Dialog>
 
-      {confirmDelete && e && (
-        <div className="c-backdrop" style={{ zIndex: 30 }} onMouseDown={(ev) => ev.target === ev.currentTarget && !busy && setConfirmDelete(false)}>
-          <section className="c-pop" role="alertdialog" aria-labelledby="del-title">
-            <div className="hd">
-              <Icon name="delete" size={24} />
-              <span id="del-title" className="t-head">{t.deleteConfirm(e.name)}</span>
-            </div>
-            <span className="sub t-sub">{t.deleteConfirmSub}</span>
-            <div className="acts">
-              <Button kind="primary" disabled={busy} onClick={remove}>{t.deleteBtn}</Button>
-            </div>
-            <span className="x"><IconButton icon="close" label={t.close} onClick={() => setConfirmDelete(false)} /></span>
-          </section>
-        </div>
-      )}
+      {confirmDelete && e && <DeletePlaylistPop name={e.name} busy={busy} onDelete={remove} onClose={() => setConfirmDelete(false)} />}
     </>
   );
 }

@@ -153,6 +153,7 @@ export const api = {
   playlistCreate: (name: string, ids: string[]) => invoke<PlaylistSummary>("playlist_create", { name, ids }),
   playlistAdd: (id: string, ids: string[]) => invoke<PlaylistSummary>("playlist_add", { id, ids }),
   playlistSetTracks: (id: string, ids: string[]) => invoke<PlaylistSummary>("playlist_set_tracks", { id, ids }),
+  playlistRename: (id: string, name: string) => invoke<PlaylistSummary>("playlist_rename", { id, name }),
   playlistDelete: (id: string) => invoke<void>("playlist_delete", { id }),
   playlistCreateAuto: (s: AutoSettings) => invoke<PlaylistSummary>("playlist_create_auto", { ...s }),
   playlistUpdateAuto: (id: string, s: AutoSettings) => invoke<PlaylistSummary>("playlist_update_auto", { id, ...s }),

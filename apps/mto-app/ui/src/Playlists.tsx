@@ -50,8 +50,7 @@ export function Playlists(props: {
   error: string | null;
   covers: Record<string, string | null>;
   onNewAuto: () => void;
-  /** 自分で作るプレイリストの作り方はデザインがまだないので、渡さなければ押せない。 */
-  onNew?: () => void;
+  onNew: () => void;
   onOpen: (p: PlaylistSummary) => void;
   onMenu: (e: React.MouseEvent, p: PlaylistSummary) => void;
 }) {
@@ -78,7 +77,7 @@ export function Playlists(props: {
         </div>
         <div className="h8">
           <Button icon="autorenew" iconSize={16} onClick={props.onNewAuto}>{t.newAutoPlaylist}</Button>
-          <Button icon="add" iconSize={16} disabled={!props.onNew} onClick={props.onNew}>{t.newPlaylist}</Button>
+          <Button icon="add" iconSize={16} onClick={props.onNew}>{t.newPlaylist}</Button>
         </div>
       </div>
       {props.error && <span className="t-sub">{props.error}</span>}

@@ -234,6 +234,9 @@ export function Field(props: {
   width?: "w1" | "w2" | "w3";
   className?: string;
   type?: string;
+  autoFocus?: boolean;
+  /** Enter を押したとき（ダイアログの決定など）。 */
+  onEnter?: () => void;
   onChange: (v: string) => void;
 }) {
   const cls = ["c-field", props.bare && "bare", props.error && "err", props.width, props.className].filter(Boolean).join(" ");
@@ -245,7 +248,9 @@ export function Field(props: {
         value={props.value}
         placeholder={props.placeholder}
         aria-label={props.label ?? props.placeholder}
+        autoFocus={props.autoFocus}
         onChange={(e) => props.onChange(e.target.value)}
+        onKeyDown={props.onEnter ? (e) => e.key === "Enter" && !e.nativeEvent.isComposing && props.onEnter!() : undefined}
       />
     </label>
   );

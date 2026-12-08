@@ -5,6 +5,7 @@ import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
+import { DeletePlaylistPop, PlaylistDetail, PlaylistNameDialog } from "./PlaylistDetail";
 import { Player, usePlayer } from "./Player";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, useCovers, type Filter, type Sort } from "./Library";
@@ -42,7 +43,7 @@ export function App() {
   const [query, setQuery] = useState("");
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
-  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" }>({ kind: "albums" });
+  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" } | { kind: "playlist"; id: string }>({ kind: "albums" });
   const [cdDrive, setCdDrive] = useState<CdDriveView | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("artist");
@@ -58,6 +59,10 @@ export function App() {
   const [playlistError, setPlaylistError] = useState<string | null>(null);
   const [playlistSongs, setPlaylistSongs] = useState<Record<string, SongRow[]>>({});
   const [autoDialog, setAutoDialog] = useState<{ edit: PlaylistSummary | null } | null>(null);
+  // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
+  const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
+  const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
   const connectedBefore = useRef<Set<string> | null>(null);
@@ -321,7 +326,12 @@ export function App() {
   const playItems = (album: string | null, ids: string[]): MenuItem[] => [
     { icon: "play_arrow", label: t.play, kb: "Enter", onClick: () => playAnd(api.playerPlay(album, ids)) },
     { icon: "queue_play_next", label: t.playNext, onClick: () => playAnd(api.playerPlayNext(album, ids)) },
-    { icon: "playlist_add", label: t.addToPlaylist, disabled: !(playlists ?? []).some((p) => !p.rule), checks: playlistChecks(album, ids) },
+    {
+      icon: "playlist_add",
+      label: t.addToPlaylist,
+      checks: playlistChecks(album, ids),
+      subAction: { icon: "add", label: t.newPlaylistMenu, onClick: () => setNameDialog({ album, ids }) },
+    },
   ];
   const playlistMenu = (e: React.MouseEvent, p: PlaylistSummary) => {
     const playIds = async () => (await api.playlistTracks(p.id)).map((s) => s.id);
@@ -363,6 +373,60 @@ export function App() {
         { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [id], title }) },
       ],
     });
+  // プレイリストの中身の行。曲のメニューに「このプレイリストから外す」を足す。
+  const removeAt = async (p: PlaylistSummary, index: number) => {
+    try {
+      const keep = (playlistSongs[p.id] ?? []).filter((_, i) => i !== index).map((s) => s.id);
+      await api.playlistSetTracks(p.id, keep);
+      await loadPlaylists();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+  const playlistRowMenu = (e: React.MouseEvent, p: PlaylistSummary, index: number) => {
+    const song = playlistSongs[p.id]?.[index];
+    if (!song) return;
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        { icon: "play_arrow", label: t.play, kb: "Enter", onClick: () => playAnd(api.playerPlay(null, (playlistSongs[p.id] ?? []).map((s) => s.id), index)) },
+        ...playItems(null, [song.id]).slice(1),
+        "gap",
+        { icon: "playlist_remove", label: t.removeFromPlaylist, kb: "Delete", onClick: () => void removeAt(p, index) },
+        "gap",
+        { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(null, [song.id]) },
+        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [song.id], title: song.title }) },
+      ],
+    });
+  };
+  const saveName = async (name: string) => {
+    const d = nameDialog;
+    if (!d) return;
+    if (d.rename) {
+      await api.playlistRename(d.rename.id, name);
+    } else if (d.album !== undefined || d.ids) {
+      const ids = d.album ? (await api.albumDetail(d.album)).tracks.map((x) => x.id) : (d.ids ?? []);
+      await api.playlistCreate(name, ids);
+    } else {
+      const made = await api.playlistCreate(name, []);
+      setView({ kind: "playlist", id: made.id });
+    }
+    setNameDialog(null);
+    await loadPlaylists();
+  };
+  const deletePlaylist = async () => {
+    if (!deleteOf) return;
+    setDeleting(true);
+    try {
+      await api.playlistDelete(deleteOf.id);
+      if (view.kind === "playlist" && view.id === deleteOf.id) setView({ kind: "playlists" });
+      setDeleteOf(null);
+      await loadPlaylists();
+    } catch (e) {
+      console.error(e);
+    }
+    setDeleting(false);
+  };
   const deviceMenu = (e: React.MouseEvent, d: DeviceView) => {
     const key = deviceKey(d);
     const ready = d.connected && !!d.id && !!d.settings && !syncing;
@@ -379,6 +443,7 @@ export function App() {
 
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
+  const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
   // CD の取り込みでは機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
   const panelOpen = !!current && view.kind !== "cd";
 
@@ -431,7 +496,7 @@ export function App() {
               <Icon name="album" />
               {t.albums}
             </button>
-            <button type="button" className="nav-a" aria-current={view.kind === "playlists" ? "page" : undefined} onClick={() => setView({ kind: "playlists" })}>
+            <button type="button" className="nav-a" aria-current={view.kind === "playlists" || view.kind === "playlist" ? "page" : undefined} onClick={() => setView({ kind: "playlists" })}>
               <Icon name="queue_music" />
               {t.playlists}
             </button>
@@ -491,8 +556,26 @@ export function App() {
             error={playlistError}
             covers={covers}
             onNewAuto={() => setAutoDialog({ edit: null })}
-            onOpen={(p) => p.rule && setAutoDialog({ edit: p })}
+            onNew={() => setNameDialog({})}
+            onOpen={(p) => (p.rule ? setAutoDialog({ edit: p }) : setView({ kind: "playlist", id: p.id }))}
             onMenu={playlistMenu}
+          />
+        ) : view.kind === "playlist" && openPlaylist ? (
+          <PlaylistDetail
+            playlist={openPlaylist}
+            songs={playlistSongs[openPlaylist.id]}
+            covers={covers}
+            playingId={player?.id ?? null}
+            onBack={() => setView({ kind: "playlists" })}
+            onRename={() => setNameDialog({ rename: openPlaylist })}
+            onDelete={() => setDeleteOf(openPlaylist)}
+            onPlay={(i) => void api.playerPlay(null, (playlistSongs[openPlaylist.id] ?? []).map((s) => s.id), i).then(setPlayer).catch(console.error)}
+            onRemove={(i) => void removeAt(openPlaylist, i)}
+            onMenu={(e, i) => playlistRowMenu(e, openPlaylist, i)}
+            onProps={(i) => {
+              const s = playlistSongs[openPlaylist.id]?.[i];
+              if (s) setPropsOf({ album: null, ids: [s.id], title: s.title });
+            }}
           />
         ) : view.kind === "settings" && settings ? (
           <SettingsPage
@@ -609,6 +692,8 @@ export function App() {
           }}
         />
       )}
+      {nameDialog && <PlaylistNameDialog rename={nameDialog.rename} onClose={() => setNameDialog(null)} onSave={saveName} />}
+      {deleteOf && <DeletePlaylistPop name={deleteOf.name} busy={deleting} onDelete={() => void deletePlaylist()} onClose={() => setDeleteOf(null)} />}
       {propsOf && (
         <PropsDialog
           album={propsOf.album}

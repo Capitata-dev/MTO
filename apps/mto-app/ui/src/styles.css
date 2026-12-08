@@ -325,6 +325,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .trow:not(.hd):hover { background: var(--f1); }
 .trow .r { text-align: right; }
 .trow.cd { grid-template-columns: 16px 24px minmax(0, 1fr) 180px 56px 140px; }
+/* プレイリストの中身：番号・タイトル・アーティスト・アルバム・時間 */
+.trow.pl { grid-template-columns: 32px minmax(0, 1fr) 200px 240px 56px; }
+/* プレイリストを作る・名前を変更：ボタン 2 つは名前の欄の幅を等分する */
+.pn-acts { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 /* ---- 結果・空の状態の大きな数字 ---- */
 .res-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 32px; }

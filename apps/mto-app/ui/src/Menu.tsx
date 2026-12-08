@@ -21,6 +21,8 @@ export type MenuItem =
       onClick?: () => void;
       /** 右に › を出し、チェックボックスの並びを開く。 */
       checks?: MenuCheck[];
+      /** チェックボックスの並びの下に、間をあけて置く項目（「新しいプレイリスト…」など）。 */
+      subAction?: { icon: IconName; label: string; onClick: () => void };
     };
 
 export interface MenuState {
@@ -134,6 +136,23 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
                     <span className="lb">{c.label}</span>
                   </button>
                 ))}
+                {it.subAction && (
+                  <>
+                    {it.checks.length > 0 && <span className="gap" role="separator" />}
+                    <button
+                      type="button"
+                      className="it"
+                      role="menuitem"
+                      onClick={() => {
+                        onClose();
+                        it.subAction!.onClick();
+                      }}
+                    >
+                      <Icon name={it.subAction.icon} size={18} />
+                      <span className="lb">{it.subAction.label}</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
