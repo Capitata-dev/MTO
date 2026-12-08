@@ -2,7 +2,9 @@
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type Settings } from "./api";
+import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
+import { Playlists } from "./Playlists";
+import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { Player, usePlayer } from "./Player";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, useCovers, type Filter, type Sort } from "./Library";
@@ -40,7 +42,7 @@ export function App() {
   const [query, setQuery] = useState("");
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
-  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" }>({ kind: "albums" });
+  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" }>({ kind: "albums" });
   const [cdDrive, setCdDrive] = useState<CdDriveView | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("artist");
@@ -51,6 +53,11 @@ export function App() {
   const [pops, setPops] = useState<Pop[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [player, setPlayer] = usePlayer();
+  // プレイリスト。自分で作ったものは、右クリックの「プレイリストに追加」で入っているかを見るため曲も持っておく。
+  const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [playlistSongs, setPlaylistSongs] = useState<Record<string, SongRow[]>>({});
+  const [autoDialog, setAutoDialog] = useState<{ edit: PlaylistSummary | null } | null>(null);
   const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
   const connectedBefore = useRef<Set<string> | null>(null);
@@ -263,15 +270,69 @@ export function App() {
     void refreshStatus();
   };
 
+  const loadPlaylists = useCallback(async () => {
+    try {
+      const lists = await api.playlists();
+      setPlaylists(lists);
+      setPlaylistError(null);
+      const mine = lists.filter((p) => !p.rule);
+      const songs = await Promise.all(mine.map((p) => api.playlistTracks(p.id).catch(() => [] as SongRow[])));
+      setPlaylistSongs(Object.fromEntries(mine.map((p, i) => [p.id, songs[i]])));
+    } catch (e) {
+      setPlaylistError(String(e));
+    }
+  }, []);
+  useEffect(() => {
+    if (library) void loadPlaylists();
+  }, [library, loadPlaylists]);
+
+  /** 自分で作ったプレイリストに曲を入れる・外す。album を渡せばアルバムの曲すべて。 */
+  const togglePlaylist = async (id: string, album: string | null, ids: string[], include: boolean) => {
+    try {
+      const cur = playlistSongs[id] ?? [];
+      if (include) {
+        const add = album ? (await api.albumDetail(album)).tracks.map((x) => x.id) : ids;
+        await api.playlistAdd(id, add);
+      } else {
+        const keep = cur.filter((s) => (album ? s.album_key !== album : !ids.includes(s.id))).map((s) => s.id);
+        await api.playlistSetTracks(id, keep);
+      }
+      await loadPlaylists();
+    } catch (e) {
+      console.error(e);
+    }
+    setMenu(null);
+  };
+  const playlistChecks = (album: string | null, ids: string[]) =>
+    (playlists ?? [])
+      .filter((p) => !p.rule)
+      .map((p) => {
+        const songs = playlistSongs[p.id] ?? [];
+        const total = album ? (library?.albums.find((a) => a.key === album)?.tracks ?? 0) : ids.length;
+        const have = album ? songs.filter((s) => s.album_key === album).length : songs.filter((s) => ids.includes(s.id)).length;
+        const checked = total > 0 && have >= total;
+        return { label: p.name, checked, onToggle: () => void togglePlaylist(p.id, album, ids, !checked) };
+      });
+
   // ---- 右クリックメニュー ----
   const closeMenu = useCallback(() => setMenu(null), []);
-  // 再生と次に再生。album を渡せばアルバムの曲順、ids なら渡した曲。プレイリストはまだないので押せない形で出しておく。
+  // 再生と次に再生。album を渡せばアルバムの曲順、ids なら渡した曲。「プレイリストに追加」は自分で作ったプレイリストを並べる。
   const playAnd = (p: Promise<PlayerView>) => void p.then(setPlayer).catch(console.error).finally(() => setMenu(null));
   const playItems = (album: string | null, ids: string[]): MenuItem[] => [
     { icon: "play_arrow", label: t.play, kb: "Enter", onClick: () => playAnd(api.playerPlay(album, ids)) },
     { icon: "queue_play_next", label: t.playNext, onClick: () => playAnd(api.playerPlayNext(album, ids)) },
-    { icon: "playlist_add", label: t.addToPlaylist, disabled: true, checks: [] },
+    { icon: "playlist_add", label: t.addToPlaylist, disabled: !(playlists ?? []).some((p) => !p.rule), checks: playlistChecks(album, ids) },
   ];
+  const playlistMenu = (e: React.MouseEvent, p: PlaylistSummary) => {
+    const playIds = async () => (await api.playlistTracks(p.id)).map((s) => s.id);
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        { icon: "play_arrow", label: t.play, kb: "Enter", disabled: p.tracks === 0, onClick: () => void playIds().then((ids) => playAnd(api.playerPlay(null, ids))) },
+        { icon: "queue_play_next", label: t.playNext, disabled: p.tracks === 0, onClick: () => void playIds().then((ids) => playAnd(api.playerPlayNext(null, ids))) },
+      ],
+    });
+  };
   const albumMenu = (e: React.MouseEvent, key: string) => {
     const album = library?.albums.find((a) => a.key === key);
     if (!album) return;
@@ -370,6 +431,10 @@ export function App() {
               <Icon name="album" />
               {t.albums}
             </button>
+            <button type="button" className="nav-a" aria-current={view.kind === "playlists" ? "page" : undefined} onClick={() => setView({ kind: "playlists" })}>
+              <Icon name="queue_music" />
+              {t.playlists}
+            </button>
             {cdDrive && (
               <button type="button" className="nav-a" aria-current={view.kind === "cd" ? "page" : undefined} onClick={() => setView({ kind: "cd" })}>
                 <Icon name="input" />
@@ -420,7 +485,16 @@ export function App() {
           <Player view={player} onChange={setPlayer} />
         </nav>
 
-        {view.kind === "settings" && settings ? (
+        {view.kind === "playlists" ? (
+          <Playlists
+            lists={playlists}
+            error={playlistError}
+            covers={covers}
+            onNewAuto={() => setAutoDialog({ edit: null })}
+            onOpen={(p) => p.rule && setAutoDialog({ edit: p })}
+            onMenu={playlistMenu}
+          />
+        ) : view.kind === "settings" && settings ? (
           <SettingsPage
             settings={settings}
             devices={devices ?? []}
@@ -524,6 +598,17 @@ export function App() {
 
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
 
+      {autoDialog && (
+        <AutoPlaylistDialog
+          edit={autoDialog.edit}
+          covers={covers}
+          onClose={() => setAutoDialog(null)}
+          onSaved={() => {
+            setAutoDialog(null);
+            void loadPlaylists();
+          }}
+        />
+      )}
       {propsOf && (
         <PropsDialog
           album={propsOf.album}

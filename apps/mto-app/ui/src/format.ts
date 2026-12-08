@@ -44,6 +44,15 @@ export function duration(secs: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** プレイリストの長さ。「2時間04分」「35分」「2 hr 4 min」。 */
+export function lengthText(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  if (isJa) return h > 0 ? `${h}時間${String(mm).padStart(2, "0")}分` : `${mm}分`;
+  return h > 0 ? `${h} hr ${mm} min` : `${mm} min`;
+}
+
 /** 「今日 14:03」「昨日 9:12」「3日前」「12月1日」「2025年12月1日」。 */
 export function when(unixSecs: number): string {
   const d = new Date(unixSecs * 1000);

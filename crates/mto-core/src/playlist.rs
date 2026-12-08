@@ -78,6 +78,8 @@ pub enum AutoRule {
         vocals: Vocals,
     },
     Random,
+    /// 最近追加した曲（ライブラリに入った時刻の新しい順）。
+    Recent,
     /// 久しぶりの曲（`days` 日より前に再生した曲、または再生したことのない古い曲）。
     Forgotten {
         #[serde(default = "default_days")]
@@ -435,6 +437,14 @@ fn pick(
             rng.shuffle(&mut scored);
             scored.sort_by_key(|s| std::cmp::Reverse(s.0));
             scored.into_iter().map(|(_, i)| i).collect()
+        }
+        AutoRule::Recent => {
+            let mut v: Vec<(u64, usize)> = (0..lib.tracks.len())
+                .filter(|&i| usable(i))
+                .filter_map(|i| added_of(&lib.tracks[i]).map(|t| (t, i)))
+                .collect();
+            v.sort_by_key(|&(t, i)| (std::cmp::Reverse(t), i));
+            v.into_iter().map(|(_, i)| i).collect()
         }
         AutoRule::Forgotten { days } => {
             let limit = ctx.now.saturating_sub(*days as u64 * 86_400);
@@ -839,6 +849,21 @@ mod tests {
         assert_eq!(
             preview(&s, &l, &instrumental, 0, 0, 3),
             ["Hikari/Night/01 Moon.flac"]
+        );
+    }
+
+    #[test]
+    fn recent_is_newest_first() {
+        let mut l = lib();
+        l.tracks = vec![
+            t("a.flac", "A", "x", "", 1, None, None, 100),
+            t("b.flac", "B", "x", "", 1, None, None, 300),
+            t("c.flac", "C", "x", "", 1, None, None, 200),
+        ];
+        let s = PlaylistStore::default();
+        assert_eq!(
+            preview(&s, &l, &AutoRule::Recent, 2, 0, 1),
+            ["b.flac", "c.flac"]
         );
     }
 

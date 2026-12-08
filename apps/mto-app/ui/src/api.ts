@@ -120,7 +120,44 @@ export type RipEvent =
   | { kind: "done"; number: number; existed: boolean };
 export interface RipOutcome { done: number[]; cancelled: boolean; unreadable: { track: number; seconds: number } | null }
 
+export type Mood = "calm" | "bright" | "energetic" | "wistful" | "focus" | "sleep";
+export type Tempo = "any" | "slow" | "medium" | "fast";
+export type Vocals = "any" | "vocal" | "instrumental";
+export type AutoRule =
+  | { kind: "mood"; moods: Mood[]; tempo: Tempo; vocals: Vocals }
+  | { kind: "random" }
+  | { kind: "recent" }
+  | { kind: "forgotten"; days: number }
+  | { kind: "sync-added"; device: string; at: number };
+export type Refresh = "on-connect" | "daily" | "manual";
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  rule: AutoRule | null;
+  size: number | null;
+  refresh: Refresh | null;
+  exclude_previous: boolean | null;
+  tracks: number;
+  duration_ms: number;
+  album_keys: string[];
+  created: number;
+  updated: number;
+}
+export interface SongRow { id: string; title: string; artist: string; album: string; album_key: string; no: number | null; disc: number | null; duration_ms: number; year: string | null; genre: string | null; composer: string | null; added: number | null; format: string }
+export interface PreviewView { tracks: number; duration_ms: number; songs: SongRow[] }
+export interface AutoSettings { name: string; rule: AutoRule; size: number; refresh: Refresh; excludePrevious: boolean }
+
 export const api = {
+  playlists: () => invoke<PlaylistSummary[]>("playlists_list"),
+  playlistTracks: (id: string) => invoke<SongRow[]>("playlist_tracks", { id }),
+  playlistCreate: (name: string, ids: string[]) => invoke<PlaylistSummary>("playlist_create", { name, ids }),
+  playlistAdd: (id: string, ids: string[]) => invoke<PlaylistSummary>("playlist_add", { id, ids }),
+  playlistSetTracks: (id: string, ids: string[]) => invoke<PlaylistSummary>("playlist_set_tracks", { id, ids }),
+  playlistDelete: (id: string) => invoke<void>("playlist_delete", { id }),
+  playlistCreateAuto: (s: AutoSettings) => invoke<PlaylistSummary>("playlist_create_auto", { ...s }),
+  playlistUpdateAuto: (id: string, s: AutoSettings) => invoke<PlaylistSummary>("playlist_update_auto", { id, ...s }),
+  playlistRefresh: (id: string) => invoke<PlaylistSummary>("playlist_refresh", { id }),
+  playlistPreview: (rule: AutoRule, size: number) => invoke<PreviewView>("playlist_preview", { rule, size }),
   getSettings: () => invoke<Settings>("get_settings"),
   setLibrary: (path: string) => invoke<Settings>("set_library", { path }),
   setFfmpeg: (path: string | null) => invoke<Settings>("set_ffmpeg", { path }),

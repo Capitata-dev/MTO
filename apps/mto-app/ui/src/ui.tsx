@@ -65,6 +65,7 @@ export function Button(props: {
   kind?: BtnKind;
   large?: boolean;
   icon?: IconName;
+  iconSize?: number;
   disabled?: boolean;
   title?: string;
   className?: string;
@@ -76,7 +77,7 @@ export function Button(props: {
     .join(" ");
   return (
     <button type="button" className={cls} disabled={props.disabled} title={props.title} onClick={props.onClick}>
-      {props.icon && <Icon name={props.icon} size={18} />}
+      {props.icon && <Icon name={props.icon} size={props.iconSize ?? 18} />}
       {props.children}
     </button>
   );
