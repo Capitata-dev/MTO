@@ -129,6 +129,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-menu { position: absolute; z-index: 30; background: var(--raised); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); padding: 4px 0; display: flex; flex-direction: column; min-width: 200px; }
 .c-menu .it { height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0; background: transparent; color: var(--silver-hi); font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
 .c-menu .it:hover { background: var(--f1); }
+.c-menu .it > .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.c-menu .it > .kb { font-size: 12px; color: var(--text-3); }
+.c-select:disabled { opacity: 0.4; cursor: not-allowed; }
 .c-menu .it[aria-selected="true"] { background: linear-gradient(var(--silver), var(--silver)) 0 0 / 2px 100% no-repeat, var(--f1); }
 
 /* ---- 入力欄：面と下の細い線 ---- */

@@ -188,7 +188,13 @@ export function Select<T extends string>(props: {
   value: T;
   options: [T, string][];
   width?: "w1" | "w2" | "w3";
+  /** 開いた一覧の幅（選ぶボタンより広くしたいとき）。 */
+  menuWidth?: "w1" | "w2" | "w3";
   label?: string;
+  title?: string;
+  disabled?: boolean;
+  /** 候補の右に出す補足（一致の度合いなど）。 */
+  subs?: Partial<Record<T, string>>;
   onChange: (v: T) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -198,12 +204,12 @@ export function Select<T extends string>(props: {
   const w = props.width ?? "w2";
   return (
     <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
-      <button type="button" className={`c-select ${w}`} aria-haspopup="listbox" aria-expanded={open} aria-label={props.label} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className={`c-select ${w}`} aria-haspopup="listbox" aria-expanded={open} aria-label={props.label} title={props.title} disabled={props.disabled} onClick={() => setOpen((o) => !o)}>
         <span>{current}</span>
-        <Icon name="expand_more" size={20} />
+        <Icon name={open ? "expand_less" : "expand_more"} size={20} />
       </button>
       {open && (
-        <div className={`c-menu ${w}`} role="listbox" style={{ top: 36, left: 0 }}>
+        <div className={`c-menu ${props.menuWidth ?? w}`} role="listbox" style={{ top: 36, left: 0 }}>
           {props.options.map(([v, text]) => (
             <button
               key={v}
@@ -216,7 +222,8 @@ export function Select<T extends string>(props: {
                 setOpen(false);
               }}
             >
-              {text}
+              {props.subs ? <span className="lb">{text}</span> : text}
+              {props.subs?.[v] && <span className="kb">{props.subs[v]}</span>}
             </button>
           ))}
         </div>

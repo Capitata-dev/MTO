@@ -2,9 +2,9 @@
 // 上に盤の情報と MusicBrainz の候補、真ん中に進み具合、下に曲の表。
 // 読めない所があれば無音で埋めずにその曲で止め、その曲だけ再試行できる。
 import { useEffect, useRef, useState } from "react";
-import { api, type DiscView, type RipEvent, type RipOutcome } from "./api";
+import { api, type CdReleaseView, type DiscView, type RipEvent, type RipOutcome } from "./api";
 import { count, duration } from "./format";
-import { Button, Check, Icon, IconButton, Radio, StateIcon } from "./ui";
+import { Button, Check, Icon, IconButton, Select, StateIcon } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
@@ -116,7 +116,16 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     </div>
   );
 
-  if (!disc) return <main className="main">{head}</main>;
+  if (!disc)
+    return (
+      <main className="main" style={{ position: "relative" }}>
+        {head}
+        <div className="c-state c-center">
+          <Icon name="album" size={48} />
+          <span className="t-head">{t.readingCd}</span>
+        </div>
+      </main>
+    );
   if (disc.state !== "ready") {
     return (
       <main className="main" style={{ position: "relative" }}>
@@ -132,7 +141,9 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   const rel = disc.releases.find((r) => r.release_id === release) ?? null;
   const existing = new Set(rel ? rel.existing : disc.unknown_existing);
   const folder = rel ? rel.folder : disc.unknown_folder;
-  const albumTitle = rel?.title ?? `Audio CD ${disc.disc_id.slice(0, 8)}`;
+  const albumTitle = rel?.title ?? "Audio CD";
+  const exact = disc.releases.some((r) => r.exact);
+  const relName = (r: CdReleaseView) => (r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title);
   const year = rel?.date?.slice(0, 4);
   const summary = [year, t.songsN(count(disc.tracks.length)), duration(disc.total_seconds), rel?.country].filter(Boolean).join(" · ");
   const secsOf = (n: number) => disc.tracks.find((x) => x.number === n)?.seconds ?? 0;
@@ -223,7 +234,7 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     <main className="main">
       {head}
 
-      <section aria-label={albumTitle} style={{ display: "grid", gridTemplateColumns: "160px minmax(0, 1fr) 280px", gap: 24, alignItems: "start" }}>
+      <section aria-label={albumTitle} style={{ display: "grid", gridTemplateColumns: "160px minmax(0, 1fr)", gap: 24, alignItems: "start" }}>
         {release && covers[release] ? (
           <img src={covers[release]!} alt="" width={160} height={160} style={{ objectFit: "cover" }} />
         ) : (
@@ -236,28 +247,37 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
           {rel && <span className="t-body dim">{rel.artist}</span>}
           <span className="t-sub mute tnum">{summary}</span>
           {folder && <span className="t-sub mute" style={{ marginTop: 8, wordBreak: "break-all" }}>{t.savingTo(folder, "FLAC")}</span>}
-        </div>
-        <div className="v16" style={{ gap: 8 }}>
-          <span className="t-sub">{t.matches}</span>
           {disc.releases.length > 0 ? (
-            <div role="radiogroup" aria-label={t.whichRelease} className="v16" style={{ gap: 0 }}>
-              {disc.releases.map((r) => (
-                <Radio
-                  key={r.release_id}
-                  checked={r.release_id === release}
+            <>
+              {/* 盤の候補はふだん確かめるだけ（ケ）なので、見出しなしのプルダウンにしまう */}
+              <div style={{ marginTop: 12 }}>
+                <Select<string>
+                  width="w2"
+                  menuWidth="w3"
+                  value={release ?? ""}
+                  label={t.whichRelease}
+                  title={t.whichRelease}
                   disabled={running}
-                  sub={<span className="tnum">{[r.date, r.exact ? t.exactMatch : t.similarLength].filter(Boolean).join(" · ")}</span>}
-                  onSelect={() => setRelease(r.release_id)}
-                >
-                  {r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title}
-                </Radio>
-              ))}
-            </div>
+                  options={disc.releases.map((r) => [r.release_id, relName(r)])}
+                  subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, r.exact ? t.exactMatch : t.similarLength]))}
+                  onChange={setRelease}
+                />
+              </div>
+              {/* 長さが近い盤しかないときは、間違っているかもしれないので一言だけ上げる */}
+              {!exact && <span className="t-sub" style={{ marginTop: 4, color: "var(--silver-hi)" }}>{t.noExactMatch}</span>}
+            </>
           ) : (
-            <span className="t-sub mute">{disc.lookup_error ? t.mbOffline : t.noMatches}</span>
+            !disc.lookup_error && <span className="t-sub" style={{ marginTop: 8 }}>{t.noMatches}</span>
           )}
         </div>
       </section>
+
+      {disc.lookup_error && (
+        <div className="h8" style={{ alignItems: "flex-start" }}>
+          <Icon name="error" className="err" />
+          <span className="t-body" style={{ paddingTop: 0.5 }}>{t.mbOffline}</span>
+        </div>
+      )}
 
       {run && (
         <div className="v16" style={{ gap: 10 }}>
