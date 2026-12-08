@@ -300,7 +300,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* プロパティ */
 .props-body { min-height: 560px; }
 .props-body .f { align-items: center; padding: 6px 0; }
-.props-body .f > .k { padding-top: 0; }
+.props-body .f { grid-template-columns: 144px minmax(0, 1fr); }
+.props-body .f > .k { padding-top: 0; white-space: nowrap; }
 .props-body .f .c-field { width: 100%; }
 .props-body .nn { display: flex; align-items: center; gap: 8px; }
 .props-body .nn .c-field { width: 64px; }
@@ -308,5 +309,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 .props-body .kvd { grid-template-columns: 128px 1fr; gap: 12px 16px; font-size: 13px; padding-top: 8px; }
 .props-body .kvd dt { color: var(--text-2); }
 .c-menu.ctx .c-check.on .box { background: var(--silver); border-color: var(--silver); color: var(--bg); }
+.c-menu.ctx .c-check.on .box .ms { color: var(--bg); }
 .trow[tabindex]:focus-visible, .detail-head > [tabindex]:focus-visible { outline: 2px solid var(--silver-hi); outline-offset: -2px; }
 .trow[tabindex]:hover { background: rgba(255, 255, 255, 0.03); }

@@ -101,7 +101,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
               disabled={it.disabled}
               onClick={() => {
                 if (it.checks) {
-                  setOpenSub(openSub === i ? null : i);
+                  // ポインターを載せた時点で開いているので、押しても閉じない（開くだけ）。
+                  setOpenSub(i);
                   return;
                 }
                 onClose();

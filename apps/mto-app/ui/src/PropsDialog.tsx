@@ -45,13 +45,14 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
 
   const readOnly = !view?.editable || busy;
   const value = (k: string) => edits[k] ?? view?.values[k] ?? "";
+  // 「（複数の値）」は広い欄だけ。曲番号のような狭い欄では空けておく（入りきらないので）。
   const placeholder = (k: string) => (view?.mixed.includes(k) ? t.multipleValues : undefined);
   const set = (k: string, v: string) => setEdits((e) => ({ ...e, [k]: v }));
   const changed = Object.keys(edits).filter((k) => edits[k] !== (view?.values[k] ?? ""));
 
   const input = (k: string, label: string, className?: string) => (
     <label className={className ? `c-field ${className}` : "c-field"}>
-      <input value={value(k)} placeholder={placeholder(k)} aria-label={label} readOnly={readOnly} onChange={(e) => set(k, e.target.value)} />
+      <input value={value(k)} placeholder={className === "tnum" ? undefined : placeholder(k)} aria-label={label} readOnly={readOnly} onChange={(e) => set(k, e.target.value)} />
     </label>
   );
   const row = ([k, label]: [string, string]) => (
