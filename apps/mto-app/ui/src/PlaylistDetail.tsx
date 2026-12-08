@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type AlbumView, type PlaylistSummary, type SongRow } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, Dialog, Field, Icon, IconButton, Message } from "./ui";
+import { Button, ConfirmPop, Dialog, Field, Icon, Message } from "./ui";
 import { t } from "./text";
 
 export function PlaylistDetail(props: {
@@ -133,21 +133,7 @@ export function PlaylistNameDialog(props: { rename?: PlaylistSummary; onClose: (
 
 /** プレイリストの削除の確認。PC の曲は消さない。 */
 export function DeletePlaylistPop(props: { name: string; busy: boolean; onDelete: () => void; onClose: () => void }) {
-  return (
-    <div className="c-backdrop" style={{ zIndex: 30 }} onMouseDown={(ev) => ev.target === ev.currentTarget && !props.busy && props.onClose()}>
-      <section className="c-pop" role="alertdialog" aria-labelledby="del-title">
-        <div className="hd">
-          <Icon name="delete" size={24} />
-          <span id="del-title" className="t-head">{t.deleteConfirm(props.name)}</span>
-        </div>
-        <span className="sub t-sub">{t.deleteConfirmSub}</span>
-        <div className="acts">
-          <Button kind="primary" disabled={props.busy} onClick={props.onDelete}>{t.deleteBtn}</Button>
-        </div>
-        <span className="x"><IconButton icon="close" label={t.close} onClick={props.onClose} /></span>
-      </section>
-    </div>
-  );
+  return <ConfirmPop icon="delete" title={t.deleteConfirm(props.name)} sub={t.deleteConfirmSub} action={t.deleteBtn} busy={props.busy} onConfirm={props.onDelete} onClose={props.onClose} />;
 }
 
 /** 「{name}」を編集（mode "edit"）と「{name}」に追加（mode "add"、作った直後に開く）。

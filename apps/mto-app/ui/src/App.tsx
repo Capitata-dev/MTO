@@ -8,7 +8,7 @@ import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
 import { DeletePlaylistPop, PlaylistDetail, PlaylistEditDialog, PlaylistNameDialog } from "./PlaylistDetail";
 import { Player, usePlayer } from "./Player";
-import { Field, HoloDefs, Icon, IconButton } from "./ui";
+import { ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
@@ -69,6 +69,8 @@ export function App() {
   // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
   const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
   const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
+  const [removeOf, setRemoveOf] = useState<DeviceView | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [editOf, setEditOf] = useState<{ p: PlaylistSummary; mode: "edit" | "add" } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
@@ -447,6 +449,7 @@ export function App() {
         { icon: "fact_check", label: t.reviewSync, disabled: !ready, onClick: () => { setSelected(key); if (view.kind === "cd" || view.kind === "settings") setView({ kind: "albums" }); } },
         "gap",
         { icon: "tune", label: t.deviceSettingsMenu, disabled: syncing, onClick: () => setRegistering({ device: d, mode: d.settings ? "edit" : "new" }) },
+        ...(d.id && d.settings ? (["gap", { icon: "delete", label: t.removeDeviceMenu, disabled: syncing, onClick: () => setRemoveOf(d) }] as MenuItem[]) : []),
       ],
     });
   };
@@ -724,6 +727,27 @@ export function App() {
           onSaved={() => {
             setEditOf(null);
             void loadPlaylists();
+          }}
+        />
+      )}
+      {removeOf && (
+        <ConfirmPop
+          icon="delete"
+          title={t.removeDeviceConfirm(deviceName(removeOf))}
+          sub={t.removeDeviceSub}
+          action={t.removeDeviceBtn}
+          busy={removing}
+          onClose={() => setRemoveOf(null)}
+          onConfirm={async () => {
+            setRemoving(true);
+            try {
+              setSettings(await api.removeDevice(removeOf.id!));
+              setRemoveOf(null);
+              await refreshDevices();
+            } catch (e) {
+              console.error(e);
+            }
+            setRemoving(false);
           }}
         />
       )}
