@@ -5,6 +5,7 @@ import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
+import { SearchSongs } from "./SearchSongs";
 import { DeletePlaylistPop, PlaylistDetail, PlaylistEditDialog, PlaylistNameDialog } from "./PlaylistDetail";
 import { Player, usePlayer } from "./Player";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
@@ -48,6 +49,12 @@ export function App() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("artist");
   const covers = useCovers(library);
+  // 検索の曲の候補に使う、ライブラリの曲すべて。ライブラリを読み直したら取り直す。
+  const [allSongs, setAllSongs] = useState<SongRow[] | null>(null);
+  useEffect(() => {
+    if (!library) return;
+    api.librarySongs().then((p) => setAllSongs(p.songs), () => setAllSongs(null));
+  }, [library]);
   const prompted = useRef(new Set<string>());
   const autoSelected = useRef(false);
   const statusSeq = useRef(0);
@@ -62,7 +69,7 @@ export function App() {
   // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
   const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
   const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
-  const [editOf, setEditOf] = useState<PlaylistSummary | null>(null);
+  const [editOf, setEditOf] = useState<{ p: PlaylistSummary; mode: "edit" | "add" } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
@@ -409,8 +416,10 @@ export function App() {
       const ids = d.album ? (await api.albumDetail(d.album)).tracks.map((x) => x.id) : (d.ids ?? []);
       await api.playlistCreate(name, ids);
     } else {
+      // 一覧から作ったときは、中身の画面を開いて、続けて「{name}」に追加を開く。
       const made = await api.playlistCreate(name, []);
       setView({ kind: "playlist", id: made.id });
+      setEditOf({ p: made, mode: "add" });
     }
     setNameDialog(null);
     await loadPlaylists();
@@ -469,10 +478,19 @@ export function App() {
       <header className="topbar" data-tauri-drag-region>
         <span className="logo" data-tauri-drag-region>{t.appName}</span>
         <div className="mid" data-tauri-drag-region>
-          <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={(q) => {
-            setQuery(q);
-            if (view.kind !== "albums") setView({ kind: "albums" });
-          }} />
+          <SearchSongs
+            query={query}
+            songs={allSongs}
+            covers={covers}
+            onOpen={(x) => setView({ kind: "album", key: x.album_key })}
+            onPlay={(x) => void api.playerPlay(null, [x.id]).then(setPlayer).catch(console.error)}
+            onMenu={(e, x) => trackMenu(e, x.id, x.title)}
+          >
+            <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={(q) => {
+              setQuery(q);
+              if (view.kind !== "albums") setView({ kind: "albums" });
+            }} />
+          </SearchSongs>
         </div>
         <div className="end" data-tauri-drag-region>
           <IconButton icon="refresh" label={t.reload} disabled={syncing || !settings?.library} onClick={() => void loadLibrary(true)} />
@@ -568,7 +586,7 @@ export function App() {
             covers={covers}
             playingId={player?.id ?? null}
             onBack={() => setView({ kind: "playlists" })}
-            onEdit={() => setEditOf(openPlaylist)}
+            onEdit={() => setEditOf({ p: openPlaylist, mode: "edit" })}
             onRename={() => setNameDialog({ rename: openPlaylist })}
             onDelete={() => setDeleteOf(openPlaylist)}
             onPlay={(i) => void api.playerPlay(null, (playlistSongs[openPlaylist.id] ?? []).map((s) => s.id), i).then(setPlayer).catch(console.error)}
@@ -697,8 +715,9 @@ export function App() {
       {nameDialog && <PlaylistNameDialog rename={nameDialog.rename} onClose={() => setNameDialog(null)} onSave={saveName} />}
       {editOf && (
         <PlaylistEditDialog
-          playlist={editOf}
-          songs={playlistSongs[editOf.id] ?? []}
+          mode={editOf.mode}
+          playlist={editOf.p}
+          songs={playlistSongs[editOf.p.id] ?? []}
           albums={sortAlbums(library?.albums ?? [], sort)}
           covers={covers}
           onClose={() => setEditOf(null)}

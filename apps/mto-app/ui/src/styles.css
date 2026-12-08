@@ -233,6 +233,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-win > button:hover { background: var(--f1); color: var(--text); }
 .c-win > button.x:hover { background: #e5534b; color: var(--text); }
 .topbar .search { width: 360px; max-width: 100%; }
+/* 検索の曲の候補：検索の欄の 4 px 下に、欄の左端にそろえて 480 px。8 曲より多いときは中でスクロール */
+.search-wrap { position: relative; min-width: 0; }
+.c-menu.sr { left: 0; top: 36px; width: 480px; max-width: calc(100vw - 32px); max-height: 392px; overflow-y: auto; }
+.sr .row { display: grid; grid-template-columns: 32px minmax(0, 1fr) max-content; gap: 12px; align-items: center; height: 48px; flex-shrink: 0; padding: 0 12px; border: 0; background: transparent; color: var(--silver-hi); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.sr .row:hover, .sr .row:focus-visible { background: var(--f1); outline: none; }
+.sr .row > i { display: block; width: 32px; height: 32px; background: var(--f1) center / cover no-repeat; }
+.sr .tt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sr .ar { display: block; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .body { flex: 1; min-height: 0; position: relative; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); }
 .body.with-panel { grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w); }
 .side { background: var(--panel); padding: 20px 0; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
@@ -345,6 +353,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 .pk-tr.c-check:hover { background: var(--f1); }
 .pk-tr.all { height: 32px; }
 .pk-tr .r { text-align: right; }
+.pk-sr.c-check { display: grid; grid-template-columns: 16px minmax(0, 1fr) 56px; gap: 16px; align-items: center; height: 48px; flex-shrink: 0; padding: 0 8px; color: var(--text); }
+.pk-sr.c-check:hover { background: var(--f1); }
+.pk-sr .tt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-sr .ar { display: block; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-sr .r { text-align: right; }
+/* 追加で、もう入っている曲：チェックが付いたまま薄く出し、押せない */
+.c-check.in:disabled { cursor: default; }
+.c-check.in:disabled:hover { background: transparent; }
 .pn-acts { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 /* ---- 結果・空の状態の大きな数字 ---- */
