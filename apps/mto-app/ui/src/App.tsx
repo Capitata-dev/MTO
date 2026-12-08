@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type Settings } from "./api";
 import { Field, HoloDefs, Icon, IconButton } from "./ui";
-import { Library, useCovers, type Filter, type Sort } from "./Library";
+import { Library, albumState, useCovers, type Filter, type Sort } from "./Library";
+import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
+import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
 import { SettingsPage } from "./SettingsPage";
 import { when } from "./format";
@@ -46,6 +48,8 @@ export function App() {
   const autoSelected = useRef(false);
   const statusSeq = useRef(0);
   const [pops, setPops] = useState<Pop[]>([]);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [propsOf, setPropsOf] = useState<{ album: string | null; ids: string[]; title: string } | null>(null);
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
   const connectedBefore = useRef<Set<string> | null>(null);
   const syncRef = useRef<SyncState | null>(null);
@@ -257,9 +261,62 @@ export function App() {
     void refreshStatus();
   };
 
+  // ---- 右クリックメニュー ----
+  const closeMenu = useCallback(() => setMenu(null), []);
+  // 再生とプレイリストはまだないので、押せない形で出しておく。
+  const playItems: MenuItem[] = [
+    { icon: "play_arrow", label: t.play, kb: "Enter", disabled: true },
+    { icon: "queue_play_next", label: t.playNext, disabled: true },
+    { icon: "playlist_add", label: t.addToPlaylist, disabled: true, checks: [] },
+  ];
+  const albumMenu = (e: React.MouseEvent, key: string) => {
+    const album = library?.albums.find((a) => a.key === key);
+    if (!album) return;
+    const registered = (devices ?? []).filter((d) => d.id && d.settings);
+    const checks = registered.map((d) => {
+      const s = albumState(key, d, d === current ? status : null);
+      const included = s === "in" || s === "add";
+      return { label: deviceName(d), checked: included, disabled: syncing, onToggle: () => void toggleFor(d.id!, key, !included).then(() => setMenu(null)) };
+    });
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        ...playItems,
+        "gap",
+        ...(checks.length > 0 ? ([{ icon: "sync", label: t.syncTo, checks }, "gap"] as MenuItem[]) : []),
+        { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(key, []) },
+        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: key, ids: [], title: album.title }) },
+      ],
+    });
+  };
+  const trackMenu = (e: React.MouseEvent, id: string, title: string) =>
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        ...playItems,
+        "gap",
+        { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(null, [id]) },
+        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [id], title }) },
+      ],
+    });
+  const deviceMenu = (e: React.MouseEvent, d: DeviceView) => {
+    const key = deviceKey(d);
+    const ready = d.connected && !!d.id && !!d.settings && !syncing;
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        { icon: "sync", label: t.sync, disabled: !ready, onClick: () => { setSelected(key); void startSyncFor(d); } },
+        { icon: "fact_check", label: t.reviewSync, disabled: !ready, onClick: () => { setSelected(key); if (view.kind === "cd" || view.kind === "settings") setView({ kind: "albums" }); } },
+        "gap",
+        { icon: "tune", label: t.deviceSettingsMenu, disabled: syncing, onClick: () => setRegistering({ device: d, mode: d.settings ? "edit" : "new" }) },
+      ],
+    });
+  };
+
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
-  const panelOpen = !!current;
+  // CD の取り込みでは機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
+  const panelOpen = !!current && view.kind !== "cd";
 
   // 最低幅は機器パネルを開いているかで変える。本文の上の並び（絞り込みと並び順）が1行に収まる幅。
   // パネルを開いたときにウィンドウがそれより狭ければ、その幅まで広げる。
@@ -295,7 +352,7 @@ export function App() {
       </header>
 
       <div className={panelOpen ? "body with-panel" : "body"}>
-        {panelOpen && (
+        {panelOpen && current && (
           <div className={current.connected ? "c-dir" : "c-dir off"} aria-hidden="true">
             <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
               <path d="M5.5 12H18.5M13 6.5L18.5 12L13 17.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -340,6 +397,10 @@ export function App() {
                   type="button"
                   className="nav-a dev"
                   aria-current={key === selected ? "page" : undefined}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    deviceMenu(e, d);
+                  }}
                   onClick={() => !syncing && setSelected((cur) => (cur === key ? null : key))}
                 >
                   <span role="img" aria-label={label} title={label} style={{ color: d.connected ? "var(--silver-hi)" : "#5e626a" }}>
@@ -375,6 +436,8 @@ export function App() {
             busy={syncing}
             onBack={() => setView({ kind: "albums" })}
             onToggle={(id, key, include) => void toggleFor(id, key, include)}
+            onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
+            onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
           />
         ) : (
           <Library
@@ -396,10 +459,16 @@ export function App() {
             onChooseLibrary={chooseLibrary}
             onReload={() => void loadLibrary(true)}
             onToggle={toggleAlbum}
+            onAlbumMenu={albumMenu}
+            onAlbumProps={(key) => {
+              const a = library?.albums.find((x) => x.key === key);
+              if (a) setPropsOf({ album: key, ids: [], title: a.title });
+            }}
           />
         )}
 
         {panelOpen &&
+          current &&
           (syncHere ? (
             <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
           ) : (
@@ -446,6 +515,18 @@ export function App() {
         }}
         onDismiss={dismissPop}
       />
+
+      {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
+
+      {propsOf && (
+        <PropsDialog
+          album={propsOf.album}
+          ids={propsOf.ids}
+          title={propsOf.title}
+          onClose={() => setPropsOf(null)}
+          onSaved={() => void loadLibrary(true)}
+        />
+      )}
 
       {registering && (
         <RegisterDialog

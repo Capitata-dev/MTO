@@ -269,6 +269,28 @@ pub struct RipOutcome {
     unreadable: Option<Unread>,
 }
 
+/// トレーが開いているか。ドライブが答えなければ None。
+#[tauri::command(async)]
+pub fn cd_tray(drive: String) -> Option<bool> {
+    CdReader::tray_open(&drive)
+}
+
+/// トレーを開く・閉じる。開いた後の様子（開いていれば true）を返す。取り込み中はできない。
+#[tauri::command(async)]
+pub fn cd_toggle_tray(cd: State<'_, CdState>, drive: String) -> Res<bool> {
+    if cd.ripping.load(Ordering::SeqCst) {
+        return Err("取り込み中はトレーを開けません".into());
+    }
+    let open = CdReader::tray_open(&drive).unwrap_or(false);
+    let reader = CdReader::open(&drive).map_err(err)?;
+    if open {
+        reader.load().map_err(err)?;
+    } else {
+        reader.eject().map_err(err)?;
+    }
+    Ok(!open)
+}
+
 #[tauri::command(async)]
 pub fn cd_cancel(cd: State<'_, CdState>) {
     cd.cancel.store(true, Ordering::SeqCst);

@@ -81,6 +81,9 @@ export function Library(props: {
   onFilter: (f: Filter) => void;
   onSort: (s: Sort) => void;
   onOpen: (key: string) => void;
+  /** 右クリック（メニューキー）とAlt+Enter（プロパティ）。 */
+  onAlbumMenu: (e: React.MouseEvent, key: string) => void;
+  onAlbumProps: (key: string) => void;
   onChooseLibrary: (path: string) => void;
   onReload: () => void;
   onToggle: (key: string, include: boolean) => void;
@@ -181,7 +184,22 @@ export function Library(props: {
           return (
             <div key={a.key} className="album">
               <div className="art">
-                <button type="button" className="cover-btn" aria-label={t.albumDetails(a.title)} onClick={() => props.onOpen(a.key)}>
+                <button
+                  type="button"
+                  className="cover-btn"
+                  aria-label={t.albumDetails(a.title)}
+                  onClick={() => props.onOpen(a.key)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    props.onAlbumMenu(e, a.key);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && e.altKey) {
+                      e.preventDefault();
+                      props.onAlbumProps(a.key);
+                    }
+                  }}
+                >
                   <Cover url={covers[a.key]} title={a.title} out={s === "out"} />
                 </button>
                 {s !== null && !busy && (

@@ -15,6 +15,9 @@ export function AlbumDetail(props: {
   busy: boolean;
   onBack: () => void;
   onToggle: (deviceId: string, key: string, include: boolean) => void;
+  /** 右クリック（メニューキー）と Alt+Enter（プロパティ）。曲は id、アルバムは null。 */
+  onMenu: (e: React.MouseEvent, trackId: string | null, title: string) => void;
+  onProps: (trackId: string | null, title: string) => void;
 }) {
   const { album, current } = props;
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -53,7 +56,22 @@ export function AlbumDetail(props: {
       </div>
 
       <section className="detail-head" aria-label={t.albumInfo}>
-        <Cover url={props.cover} title={album.title} size={240} />
+        <div
+          tabIndex={0}
+          aria-label={album.title}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            props.onMenu(e, null, album.title);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.altKey) {
+              e.preventDefault();
+              props.onProps(null, album.title);
+            }
+          }}
+        >
+          <Cover url={props.cover} title={album.title} size={240} />
+        </div>
         <div className="v16" style={{ gap: 20, minWidth: 0 }}>
           <div className="v16" style={{ gap: 4 }}>
             <h1 className="t-title">{album.title}</h1>
@@ -115,7 +133,21 @@ export function AlbumDetail(props: {
         {detail?.tracks.map((tr) => {
           const p = plan?.[tr.id];
           return (
-            <div key={tr.id} className="trow">
+            <div
+              key={tr.id}
+              className="trow"
+              tabIndex={0}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                props.onMenu(e, tr.id, tr.title);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && e.altKey) {
+                  e.preventDefault();
+                  props.onProps(tr.id, tr.title);
+                }
+              }}
+            >
               <span className="tnum r mute">{tr.no ?? ""}</span>
               <span className="ellipsis" title={tr.title}>{tr.title}</span>
               <span className="ellipsis dim" title={tr.artist ?? ""}>{tr.artist ?? ""}</span>

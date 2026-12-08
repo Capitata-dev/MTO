@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type DiscView, type RipEvent, type RipOutcome } from "./api";
 import { count, duration } from "./format";
-import { Button, Check, Icon, Radio, StateIcon } from "./ui";
+import { Button, Check, Icon, IconButton, Radio, StateIcon } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
@@ -47,6 +47,9 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [covers, setCovers] = useState<Record<string, string | null>>({});
   const [run, setRun] = useState<Run | null>(null);
+  /** トレーが開いているか（分からなければ null）。 */
+  const [trayOpen, setTrayOpen] = useState<boolean | null>(null);
+  const [trayBusy, setTrayBusy] = useState(false);
   const discId = disc?.state === "ready" ? disc.disc_id : null;
   const running = !!run && !run.outcome && !run.error;
   const runningRef = useRef(false);
@@ -58,6 +61,8 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     const look = async () => {
       if (runningRef.current) return;
       try {
+        const open = await api.cdTray(props.drive);
+        if (alive) setTrayOpen(open);
         const d = await api.cdInfo(props.drive);
         if (alive) setDisc(d);
       } catch (e) {
@@ -90,10 +95,24 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   }, [release, covers]);
 
   const title = <h1 className="t-title">{t.cdTitle}</h1>;
+  const toggleTray = async () => {
+    setTrayBusy(true);
+    try {
+      setTrayOpen(await api.cdToggleTray(props.drive));
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setTrayBusy(false);
+    }
+  };
+  // トレーの開閉。1つのボタンで開く・閉じるを切り替える。取り込み中は押せない。
   const head = (
-    <div className="h8" style={{ height: 32, alignItems: "baseline", gap: 12 }}>
-      {title}
-      <span className="t-sub" title={props.product}>{props.drive}</span>
+    <div style={{ height: 32, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+      <div className="h8" style={{ alignItems: "baseline", gap: 12 }}>
+        {title}
+        <span className="t-sub" title={props.product}>{props.drive}</span>
+      </div>
+      <IconButton icon="eject" label={trayOpen ? t.closeTray : t.openTray} disabled={running || trayBusy} onClick={() => void toggleTray()} />
     </div>
   );
 

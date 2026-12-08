@@ -83,6 +83,8 @@ export type SyncEvent =
 export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
 export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean; free_bytes: number | null }
 
+export interface PropsFile { path: string; format: string; channels: number | null; bitrate_kbps: number | null; duration_ms: number; size: number; modified: number | null }
+export interface PropsView { values: Record<string, string>; mixed: string[]; count: number; editable: boolean; file: PropsFile | null; album_key: string | null }
 export interface CdDriveView { drive: string; name: string }
 export interface CdReleaseView {
   release_id: string;
@@ -147,5 +149,10 @@ export const api = {
   cdCover: (releaseId: string) => invoke<string | null>("cd_cover", { releaseId }),
   cdRip: (drive: string, releaseId: string | null, tracks: number[]) => invoke<RipOutcome>("cd_rip", { drive, releaseId, tracks }),
   cdCancel: () => invoke<void>("cd_cancel"),
+  propsRead: (album: string | null, ids: string[]) => invoke<PropsView>("props_read", { album, ids }),
+  propsSave: (album: string | null, ids: string[], changes: Record<string, string>) => invoke<void>("props_save", { album, ids, changes }),
+  reveal: (album: string | null, ids: string[]) => invoke<void>("reveal", { album, ids }),
+  cdTray: (drive: string) => invoke<boolean | null>("cd_tray", { drive }),
+  cdToggleTray: (drive: string) => invoke<boolean>("cd_toggle_tray", { drive }),
   onRip: (f: (e: RipEvent) => void): Promise<UnlistenFn> => listen<RipEvent>("rip", (e) => f(e.payload)),
 };

@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cd;
+mod props;
 
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
@@ -1197,6 +1198,11 @@ fn main() {
             cd::cd_info,
             cd::cd_cover,
             cd::cd_cancel,
+            cd::cd_tray,
+            props::props_read,
+            props::props_save,
+            props::reveal,
+            cd::cd_toggle_tray,
             cd::cd_rip
         ])
         .run(tauri::generate_context!())

@@ -242,7 +242,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-dir.off { color: #5e626a; }
 
 /* ---- アルバムの一覧 ---- */
-.albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 24px 20px; }
+/* ジャケットの大きさは固定（デザイン案の 5 列のときの幅）。機器パネルを開いても閉じても変わらず、並ぶ数だけが変わる */
+.albums { display: grid; grid-template-columns: repeat(auto-fill, 152px); justify-content: start; gap: 24px 20px; }
 .album { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .album .art { position: relative; }
 .cover { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: var(--f1); }
@@ -282,3 +283,30 @@ ul { margin: 0; padding: 0; list-style: none; }
 .srow .rt { font-size: 13px; font-weight: 400; }
 .srow .rd { font-size: 12px; line-height: 1.7; color: var(--text-3); }
 .c-btn.back { margin-left: -8px; }
+
+/* 右クリックメニュー：左にアイコン、右にショートカットか ›。区切りは線でなく 8 px の間 */
+.c-menu.ctx { width: 264px; z-index: 40; }
+.c-menu.ctx .it { width: 100%; justify-content: flex-start; }
+.c-menu.ctx .it:focus-visible { outline: none; background: var(--f1); }
+.c-menu.ctx .it .ms { color: var(--text-2); flex-shrink: 0; }
+.c-menu.ctx .it .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.c-menu.ctx .it .kb { font-size: 12px; color: var(--text-3); }
+.c-menu.ctx .it .ms.sub { color: var(--text-3); }
+.c-menu.ctx .it:disabled { color: var(--text-3); cursor: default; background: transparent; }
+.c-menu.ctx .it:disabled .ms { color: #5e626a; }
+.c-menu.ctx .gap { height: 8px; }
+.c-menu.ctx.subm { position: absolute; left: 256px; top: -4px; width: 240px; }
+
+/* プロパティ */
+.props-body { min-height: 560px; }
+.props-body .f { align-items: center; padding: 6px 0; }
+.props-body .f > .k { padding-top: 0; }
+.props-body .f .c-field { width: 100%; }
+.props-body .nn { display: flex; align-items: center; gap: 8px; }
+.props-body .nn .c-field { width: 64px; }
+.props-body .nn .sl { color: var(--text-3); font-size: 13px; }
+.props-body .kvd { grid-template-columns: 128px 1fr; gap: 12px 16px; font-size: 13px; padding-top: 8px; }
+.props-body .kvd dt { color: var(--text-2); }
+.c-menu.ctx .c-check.on .box { background: var(--silver); border-color: var(--silver); color: var(--bg); }
+.trow[tabindex]:focus-visible, .detail-head > [tabindex]:focus-visible { outline: 2px solid var(--silver-hi); outline-offset: -2px; }
+.trow[tabindex]:hover { background: rgba(255, 255, 255, 0.03); }
