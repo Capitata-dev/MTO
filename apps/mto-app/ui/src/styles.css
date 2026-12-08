@@ -87,6 +87,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-btn.large:not(.icon):has(> .ms:first-child) { padding: 0 22px 0 18px; }
 .c-btn.text:has(> .ms:first-child) { padding: 0 10px 0 6px; }
 .c-btn:not(.icon):has(> .ms[width="16"]:first-child) { padding: 0 15px 0 13px; }
+/* 枠の端と幅を整数の px にする：文字に合わせる幅は 2 px 単位に切り上げる。先頭にアイコンがあるボタンは、アイコンを左の内側に置いたまま余りを右に足す */
+.c-btn, .c-seg button, .c-disc, .chip, .step { min-width: calc-size(fit-content, round(up, size, 2px)); }
+.c-btn:not(.icon):not(.large):not(.c-acts > .c-btn):not(.c-pop > .acts > .c-btn):has(> .ms:first-child) { min-width: calc-size(fit-content, round(up, size, 1px)); justify-content: flex-start; }
 .c-btn.icon { width: 32px; padding: 0; background: transparent; color: var(--text-2); }
 .c-btn.icon:hover { background: var(--f1); color: var(--text); }
 .c-btn.icon.on { color: var(--text); background: linear-gradient(var(--silver), var(--silver)) 50% 100% / 16px 2px no-repeat; }
@@ -249,7 +252,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* ---- アルバムの一覧 ---- */
 /* ジャケットの大きさは固定（デザイン案の 5 列のときの幅）。機器パネルを開いても閉じても変わらず、並ぶ数だけが変わる */
-.albums { display: grid; grid-template-columns: repeat(auto-fill, 152px); justify-content: start; gap: 24px 20px; }
+.albums { display: grid; grid-template-columns: repeat(auto-fill, 148px); justify-content: start; gap: 24px; }
 .album { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .album .art { position: relative; }
 .cover { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: var(--f1); }

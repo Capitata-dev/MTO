@@ -9,7 +9,7 @@ export type IconName = keyof typeof SYM;
  *  文字と並べたとき重心がそろうよう、逆向きにずらす。回転させる印（progress_activity）は除く。 */
 const MASS_OFFSET: Partial<Record<IconName, number>> = {
   category: 0.107, person: 0.072, eject: 0.067, music_note: 0.039, headphones: 0.038, check: 0.027,
-  folder_off: 0.026, usb_off: 0.023, usb: 0.02, search: -0.042, piano: -0.035, refresh: -0.027, palette: -0.027,
+  folder_off: 0.026, usb_off: 0.023, usb: 0.021, devices: 0.02, search: -0.042, piano: -0.035, refresh: -0.027, palette: -0.027, delete: -0.015,
 };
 
 export function Icon({ name, size = 20, label, className }: { name: IconName; size?: number; label?: string; className?: string }) {
