@@ -2,8 +2,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // M PLUS 1 は上の余白（ascent 1.16em）が下（descent 0.288em）より大きく、
-// 高さを決めた部品の中で文字の中心がおよそ 0.077em 下にずれる。
-// 上下の合計（1.448em）は変えずに配分だけ直し、文字の中心を箱の中心に合わせる。
+// そのままだと高さを決めた部品の中で文字がおよそ 1px 下に見える。
+// 上 108.3%・下 33% にして、漢字の重心（線の濃さの中心）を行の中心に合わせる。
 const mplusMetrics = {
   postcssPlugin: "mplus-metrics",
   AtRule: {
@@ -14,7 +14,7 @@ const mplusMetrics = {
       const family = rule.nodes?.find((n) => n.type === "decl" && n.prop === "font-family");
       if (!family?.value?.includes("M PLUS 1")) return;
       rule.append({ prop: "ascent-override", value: "108.3%" });
-      rule.append({ prop: "descent-override", value: "36.5%" });
+      rule.append({ prop: "descent-override", value: "33%" });
       rule.append({ prop: "line-gap-override", value: "0%" });
     },
   },

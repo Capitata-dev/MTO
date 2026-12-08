@@ -34,7 +34,7 @@ body {
   font-family: "M PLUS 1", sans-serif;
   font-weight: 300;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 21px; /* 行の高さは必ず整数の px（端数があると文字が 1px 上に寄り、下の部品も画素の途中に置かれる） */
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -46,10 +46,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* ---- 文字の段 ---- */
 .logo { font-family: "Poiret One", sans-serif; font-weight: 400; font-size: 20px; letter-spacing: 0.06em; white-space: nowrap; }
-.t-title { font-size: 20px; font-weight: 400; line-height: 1.4; text-wrap: balance; }
-.t-head { font-size: 15px; font-weight: 400; line-height: 1.5; text-wrap: balance; }
-.t-body { font-size: 13px; font-weight: 300; line-height: 1.6; text-wrap: pretty; }
-.t-sub { font-size: 12px; font-weight: 300; line-height: 1.6; color: var(--text-2); text-wrap: pretty; }
+.t-title { font-size: 20px; font-weight: 400; line-height: 28px; text-wrap: balance; }
+.t-head { font-size: 15px; font-weight: 400; line-height: 23px; text-wrap: balance; }
+.t-body { font-size: 13px; font-weight: 300; line-height: 21px; text-wrap: pretty; }
+.t-sub { font-size: 12px; font-weight: 300; line-height: 19px; color: var(--text-2); text-wrap: pretty; }
 .t-cap { font-size: 11px; font-weight: 400; letter-spacing: 0.24em; color: var(--text-3); text-transform: uppercase; }
 .tnum { font-variant-numeric: tabular-nums; }
 .mute { color: var(--text-3); }
@@ -61,7 +61,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   --base: 40px; --min: 24px; --max: 160px; --em: 1;
   display: inline-block; white-space: nowrap;
   font-size: clamp(var(--min), calc(var(--max) / var(--em)), var(--base));
-  font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums;
+  font-weight: 200; line-height: round(up, 1em, 1px); font-variant-numeric: tabular-nums;
   transform: scaleY(1.16); transform-origin: 0 85%; letter-spacing: -0.01em;
 }
 .n-hero.l { --base: 64px; --min: 40px; --max: 224px; }
@@ -82,6 +82,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-btn.large { height: 40px; padding: 0 20px; }
 .c-btn.text { background: transparent; color: var(--text-2); padding: 0 8px; }
 .c-btn.text:hover { color: var(--text); background: var(--f1); }
+/* 先頭にアイコンがあるボタン：アイコンの形の左にある空きの分、左右の内側を入れ替えて見た目の中心をそろえる */
+.c-btn:not(.icon):has(> .ms:first-child) { padding: 0 16px 0 12px; }
+.c-btn.large:not(.icon):has(> .ms:first-child) { padding: 0 22px 0 18px; }
+.c-btn.text:has(> .ms:first-child) { padding: 0 10px 0 6px; }
+.c-btn:not(.icon):has(> .ms[width="16"]:first-child) { padding: 0 15px 0 13px; }
 .c-btn.icon { width: 32px; padding: 0; background: transparent; color: var(--text-2); }
 .c-btn.icon:hover { background: var(--f1); color: var(--text); }
 .c-btn.icon.on { color: var(--text); background: linear-gradient(var(--silver), var(--silver)) 50% 100% / 16px 2px no-repeat; }
@@ -186,6 +191,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-pop.ng { background: linear-gradient(var(--error), var(--error)) 0 0 / 100% 2px no-repeat, var(--raised); }
 .c-pop .hd { display: flex; align-items: flex-start; gap: 12px; padding-right: 28px; }
 .c-pop .hd > .ms { color: var(--text-2); }
+.c-pop .hd > .t-head { padding-top: 0.5px; } /* 1 行目の重心を 24 px のアイコンの中心にそろえる */
 .c-pop > .sub { margin-top: -8px; }
 .c-pop > .acts { display: flex; gap: 8px; }
 .c-pop > .acts > .c-btn:not(.text) { flex: 1; }
@@ -281,7 +287,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .srow { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 12px 0; align-items: start; }
 .srow > .rl { display: flex; flex-direction: column; gap: 4px; }
 .srow .rt { font-size: 13px; font-weight: 400; line-height: 32px; } /* 右の部品（高さ 32）の文字と同じ中心線に置く */
-.srow .rd { font-size: 12px; line-height: 1.7; color: var(--text-3); }
+.srow .rd { font-size: 12px; line-height: 21px; color: var(--text-3); }
 .c-btn.back { margin-left: -8px; }
 
 /* 右クリックメニュー：左にアイコン、右にショートカットか ›。区切りは線でなく 8 px の間 */

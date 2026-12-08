@@ -313,13 +313,13 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
       {failed && (
         <div className="h8" style={{ alignItems: "flex-start" }}>
           <Icon name="error" className="err" />
-          <span className="t-sub tnum" style={{ paddingTop: 1 }}>{t.cantReadAt(String(failed.track), duration(failed.seconds))}</span>
+          <span className="t-sub tnum" style={{ paddingTop: 0.5 }}>{t.cantReadAt(String(failed.track), duration(failed.seconds))}</span>
         </div>
       )}
       {run?.error && (
         <div className="h8" style={{ alignItems: "flex-start" }}>
           <Icon name="error" className="err" />
-          <span className="t-sub" style={{ paddingTop: 1 }}>{run.error}</span>
+          <span className="t-sub" style={{ paddingTop: 0.5 }}>{run.error}</span>
         </div>
       )}
 

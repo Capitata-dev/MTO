@@ -5,12 +5,21 @@ import { SYM } from "./symbols";
 export type IconName = keyof typeof SYM;
 
 /** Material Symbols Sharp（weight 200）。色は文字色に従う。 */
+/** 形の重心（線の濃さの中心）が枠の中心から上下にずれているアイコンと、そのずれ（大きさに対する割合、下が正）。
+ *  文字と並べたとき重心がそろうよう、逆向きにずらす。回転させる印（progress_activity）は除く。 */
+const MASS_OFFSET: Partial<Record<IconName, number>> = {
+  category: 0.107, person: 0.072, eject: 0.067, music_note: 0.039, headphones: 0.038, check: 0.027,
+  folder_off: 0.026, usb_off: 0.023, usb: 0.02, search: -0.042, piano: -0.035, refresh: -0.027, palette: -0.027,
+};
+
 export function Icon({ name, size = 20, label, className }: { name: IconName; size?: number; label?: string; className?: string }) {
+  const off = MASS_OFFSET[name];
   return (
     <svg
       className={className ? `ms ${className}` : "ms"}
       width={size}
       height={size}
+      style={off ? { transform: `translateY(${(-off * size).toFixed(2)}px)` } : undefined}
       viewBox="0 -960 960 960"
       role={label ? "img" : undefined}
       aria-label={label}
