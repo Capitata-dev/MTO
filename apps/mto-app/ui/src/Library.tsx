@@ -1,6 +1,7 @@
 // 中央：アルバムの一覧。機器を選んでいるときは、その機器との同期状態をジャケット右下の印で見せる。
 // ジャケットを押すとアルバムの詳細を開く。印を押すと同期の対象に入れたり外したりする。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { tiltPress, useReorder } from "./motion";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
 import { bytesText, count } from "./format";
@@ -92,6 +93,7 @@ export function Library(props: {
   const registered = !!device?.settings;
   const stateOf = (a: AlbumView) => albumState(a.key, device, status);
 
+  const grid = useRef<HTMLDivElement>(null);
   const albums = useMemo(() => {
     const q = props.query.trim().toLowerCase();
     const list = (library?.albums ?? []).filter((a) => {
@@ -105,6 +107,8 @@ export function Library(props: {
     });
     return sortAlbums(list, props.sort);
   }, [library, props.query, filter, props.sort, status, device]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 絞り込みと並べ替えで、ジャケットが新しい場所へすべる。
+  useReorder(grid, `${props.filter}|${props.sort}`);
 
   const chooseFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
@@ -173,7 +177,7 @@ export function Library(props: {
       {!library && <span className="t-sub">{props.libState === "error" ? props.libError : t.readingLibrary}</span>}
       {library && props.libState === "loading" && <span className="t-sub">{t.readingLibrary}</span>}
 
-      <div className="albums">
+      <div className="albums" ref={grid}>
         {albums.map((a) => {
           const s = stateOf(a);
           const included = s === "in" || s === "add";
@@ -182,13 +186,14 @@ export function Library(props: {
           const badgeLabel = s === "in" || s === "kept" ? t.badgeSynced : s === "add" ? t.badgeAdding : t.badgeAdd;
           const badgeTitle = s === "in" || s === "kept" ? t.filterSynced : s === "add" ? t.filterAdding : t.badgeAdd;
           return (
-            <div key={a.key} className="album">
+            <div key={a.key} className="album" data-key={a.key}>
               <div className="art">
                 <button
                   type="button"
                   className="cover-btn"
                   aria-label={t.albumDetails(a.title)}
                   onClick={() => props.onOpen(a.key)}
+                  onPointerDown={(e) => tiltPress(e.currentTarget, e)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     props.onAlbumMenu(e, a.key);

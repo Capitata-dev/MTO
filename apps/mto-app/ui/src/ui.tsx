@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { SYM } from "./symbols";
 import { t } from "./text";
+import { useRollIn, useSwivel } from "./motion";
 
 export type IconName = keyof typeof SYM;
 
@@ -291,13 +292,15 @@ export function Dialog(props: {
   children: ReactNode;
 }) {
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  useSwivel(root, ".c-dialog");
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && !props.busy && props.onClose();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props.busy, props.onClose]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="c-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !props.busy && props.onClose()}>
+    <div ref={root} className="c-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !props.busy && props.onClose()}>
       <div className="c-dialog" role="dialog" aria-modal="true" aria-labelledby={id} style={props.width ? { width: `min(${props.width}px, calc(100vw - 48px))` } : undefined}>
         <div className="h8" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 24, paddingBottom: 8 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -326,11 +329,20 @@ export function Message(props: { icon?: IconName; error?: boolean; sub?: ReactNo
   );
 }
 
+/** 変わると下から差し込まれる数字（Motion の 7）。 */
+export function RollNum(props: { className?: string; style?: React.CSSProperties; children: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useRollIn(ref, props.children);
+  return <span ref={ref} className={props.className} style={props.style}>{props.children}</span>;
+}
+
 /** 数と単位（単位は小さく）。 */
 export function Num({ n, unit, hero }: { n: string; unit?: string; hero?: boolean }) {
+  const num = useRef<HTMLSpanElement>(null);
+  useRollIn(num, n);
   return (
     <span className="h8" style={{ alignItems: "baseline", gap: 4 }}>
-      <span className={hero ? "n-hero" : "tnum"} style={hero ? ({ "--em": Math.max(1, n.length * 0.6) } as React.CSSProperties) : undefined}>
+      <span ref={num} className={hero ? "n-hero" : "tnum"} style={hero ? ({ "--em": Math.max(1, n.length * 0.6) } as React.CSSProperties) : undefined}>
         {n}
       </span>
       {unit && <span className="t-sub tnum">{unit}</span>}
@@ -341,13 +353,15 @@ export function Num({ n, unit, hero }: { n: string; unit?: string; hero?: boolea
 /** 取り消せない操作の確認。画面の真ん中に重ねる。右上の × と外側で閉じる。 */
 export function ConfirmPop(props: { icon: IconName; title: string; sub: string; action: string; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  useSwivel(root, ".c-pop");
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && !props.busy && props.onClose();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [props.busy, props.onClose]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="c-backdrop" style={{ zIndex: 30 }} onMouseDown={(ev) => ev.target === ev.currentTarget && !props.busy && props.onClose()}>
+    <div ref={root} className="c-backdrop" style={{ zIndex: 30 }} onMouseDown={(ev) => ev.target === ev.currentTarget && !props.busy && props.onClose()}>
       <section className="c-pop" role="alertdialog" aria-labelledby={id}>
         <div className="hd">
           <Icon name={props.icon} size={24} />

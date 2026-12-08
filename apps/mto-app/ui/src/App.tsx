@@ -1,6 +1,7 @@
 // 画面の骨組み。上のバー（ロゴ・検索・再読み込みと設定）、左にサイドバー（LIBRARY と DEVICES）、
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
@@ -30,6 +31,9 @@ const MIN_WIDTH = 1200;
 const MIN_WIDTH_PANEL = 1320;
 const MIN_HEIGHT = 600;
 
+type View = { kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" } | { kind: "playlist"; id: string };
+const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind);
+
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
 const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
 
@@ -45,7 +49,35 @@ export function App() {
   const [query, setQuery] = useState("");
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
-  const [view, setView] = useState<{ kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" } | { kind: "playlist"; id: string }>({ kind: "albums" });
+  const [view, setViewRaw] = useState<View>({ kind: "albums" });
+  // 画面を移るときの動き：一覧とアルバムの間はコンティニュアム、ほかはターンスタイル（motion.ts）。
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const moving = useRef<"turn" | "open" | "back" | null>(null);
+  const setView = (v: View) => {
+    const cur = viewRef.current;
+    if (pageKey(cur) !== pageKey(v)) {
+      if (v.kind === "album" && cur.kind === "albums") {
+        albumOpen(v.key);
+        moving.current = "open";
+      } else if (cur.kind === "album" && v.kind === "albums") {
+        albumBack(cur.key);
+        moving.current = "back";
+      } else {
+        pageLeave();
+        moving.current = "turn";
+      }
+    }
+    setViewRaw(v);
+  };
+  useLayoutEffect(() => {
+    const m = moving.current;
+    moving.current = null;
+    const main = document.querySelector<HTMLElement>("main.main");
+    if (!m || !main) return;
+    if (m === "turn") pageEnter(main);
+    else albumArrive(main, m === "open");
+  }, [pageKey(view)]); // eslint-disable-line react-hooks/exhaustive-deps
   const [cdDrive, setCdDrive] = useState<CdDriveView | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("artist");

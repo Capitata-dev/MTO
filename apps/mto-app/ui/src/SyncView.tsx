@@ -5,6 +5,8 @@ import { DeviceHead } from "./DevicePanel";
 import { bytesParts, bytesText, count, when } from "./format";
 import { Button, Icon, StateIcon } from "./ui";
 import { t } from "./text";
+import { reducedMotion } from "./prefs";
+import { useMarquee, useRollIn } from "./motion";
 
 /** 送り終えた量。送っている曲の、書き進めた分も含める。 */
 export function syncBytes(s: SyncState): number {
@@ -147,11 +149,16 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
   const albumTitle = sync.albums.find((a) => a.key === sync.currentAlbum)?.title;
   const [doneN, doneU] = bytesParts(syncBytes(sync));
   const left = minutesLeft(sync);
+  const pctRef = useRef<HTMLSpanElement>(null);
+  useRollIn(pctRef, pct);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const nowTitle = `${sync.currentTitle ?? ""}${albumTitle ? ` · ${albumTitle}` : ""}`;
+  useMarquee(titleRef, nowTitle);
   return (
     <>
       <div className="v16" style={{ gap: 10 }}>
         <span>
-          <span className="n-hero">{pct}</span>
+          <span ref={pctRef} className="n-hero">{pct}</span>
           <span className="t-sub"> %</span>
         </span>
         <GlideBar ratio={syncRatio(sync)} role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} />
@@ -163,7 +170,9 @@ function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void })
             <span className="t-sub">{t.nowSending}</span>
             {sync.encoding && <span className="t-sub">{t.toFormat(sync.encoding)}</span>}
           </span>
-          <span className="t-body ellipsis">{sync.currentTitle}{albumTitle ? ` · ${albumTitle}` : ""}</span>
+          <span ref={titleRef} className={reducedMotion() ? "t-body ellipsis" : "t-body marquee"}>
+            <span>{nowTitle}</span>
+          </span>
         </div>
       )}
 

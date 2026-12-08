@@ -1,0 +1,382 @@
+// 動き（デザインの Motion のボード）。動きは「どこから来て、どこへ行ったか」を伝えるためだけに使う。
+// 「控えめ」（設定、または Windows のアニメーション効果がオフ）のときは、位置の動きを止めて 120 ms のフェードだけにする。
+// 値は MIT ライセンスの metro-dreamland を参考にしたもの。
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import { reducedMotion } from "./prefs";
+
+export const EASE_OUT = "cubic-bezier(0.1, 0.9, 0.2, 1)";
+export const EASE_IN = "cubic-bezier(0.7, 0, 1, 0.5)";
+export const EASE_IO = "cubic-bezier(0.45, 0, 0.15, 1)";
+export const SPRING = "cubic-bezier(0.2, 0.9, 0.3, 1.3)";
+const FADE_MS = 120;
+
+function fadeIn(el: Element, delay = 0) {
+  el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, delay, easing: "linear", fill: "backwards" });
+}
+
+/** 動いている間だけ要素を前に出す。 */
+function lift(el: HTMLElement, a: Animation) {
+  const z = el.style.zIndex;
+  const pos = el.style.position;
+  el.style.zIndex = "2";
+  if (!pos && getComputedStyle(el).position === "static") el.style.position = "relative";
+  const done = () => {
+    el.style.zIndex = z;
+    el.style.position = pos;
+  };
+  a.finished.then(done, done);
+}
+
+/** 見えている範囲に入っているか（`box` は欄の範囲）。 */
+function visibleIn(r: DOMRect, box: DOMRect) {
+  return r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right;
+}
+
+/** 元の要素の、スクロールしている位置を写しに移す（写しは 0 から始まるため）。 */
+function copyScroll(from: Element, to: Element) {
+  to.scrollTop = from.scrollTop;
+  to.scrollLeft = from.scrollLeft;
+  const a = from.querySelectorAll("*");
+  const b = to.querySelectorAll("*");
+  a.forEach((x, i) => {
+    if (x.scrollTop || x.scrollLeft) {
+      b[i].scrollTop = x.scrollTop;
+      b[i].scrollLeft = x.scrollLeft;
+    }
+  });
+}
+
+/** 要素の写しを、同じ位置に固定して置く。消える動きを見せるのに使う。 */
+function ghost(el: HTMLElement, clip?: DOMRect): { node: HTMLElement; remove: () => void } {
+  const r = el.getBoundingClientRect();
+  const node = el.cloneNode(true) as HTMLElement;
+  node.removeAttribute("id");
+  node.setAttribute("aria-hidden", "true");
+  node.style.position = "fixed";
+  node.style.left = `${r.left - (clip?.left ?? 0)}px`;
+  node.style.top = `${r.top - (clip?.top ?? 0)}px`;
+  node.style.width = `${r.width}px`;
+  node.style.height = `${r.height}px`;
+  node.style.margin = "0";
+  node.style.pointerEvents = "none";
+  let holder: HTMLElement = node;
+  if (clip) {
+    // 欄の外にはみ出さないよう、欄の大きさの箱で切る。
+    holder = document.createElement("div");
+    Object.assign(holder.style, { position: "fixed", left: `${clip.left}px`, top: `${clip.top}px`, width: `${clip.width}px`, height: `${clip.height}px`, overflow: "hidden", pointerEvents: "none", zIndex: "5" });
+    node.style.position = "absolute";
+    holder.appendChild(node);
+  }
+  document.body.appendChild(holder);
+  return { node, remove: () => holder.remove() };
+}
+
+// ---- 1 画面の切り替え（ターンスタイル）と 5 一覧の段差 ----
+
+const TURN_OUT_MS = 260;
+const TURN_IN_MS = 420;
+let leaveEndsAt = 0;
+
+/** 画面を移る直前に呼ぶ。今の中央の欄の写しを、左の辺を軸に回して消す。 */
+export function pageLeave() {
+  const main = document.querySelector<HTMLElement>("main.main");
+  if (!main || reducedMotion()) return;
+  const box = main.getBoundingClientRect();
+  const g = ghost(main, box);
+  copyScroll(main, g.node);
+  g.node.style.left = "0";
+  g.node.style.top = "0";
+  g.node.style.transformOrigin = "0 50%";
+  const a = g.node.animate(
+    [
+      { transform: "perspective(1600px) rotateY(0deg)", opacity: 1 },
+      { transform: "perspective(1600px) rotateY(-50deg)", opacity: 0 },
+    ],
+    { duration: TURN_OUT_MS, easing: EASE_IN, fill: "forwards" },
+  );
+  leaveEndsAt = performance.now() + TURN_OUT_MS;
+  a.finished.then(g.remove, g.remove);
+}
+
+/** 新しい画面が出たあとに呼ぶ。前の画面が消え終わってから、回って入る。行は上から順に少し遅れて入る。 */
+export function pageEnter(main: HTMLElement) {
+  if (reducedMotion()) {
+    fadeIn(main);
+    return;
+  }
+  const delay = Math.max(0, leaveEndsAt - performance.now());
+  main.style.transformOrigin = "0 50%";
+  main.animate(
+    [
+      { transform: "perspective(1600px) rotateY(80deg)", opacity: 0 },
+      { transform: "perspective(1600px) rotateY(0deg)", opacity: 1 },
+    ],
+    { duration: TURN_IN_MS, delay, easing: EASE_OUT, fill: "backwards" },
+  );
+  stagger(main, delay);
+}
+
+/** 見えている行を、上から 30 ms ずつ遅らせて右から入れる（最大 10 行）。 */
+export function stagger(root: HTMLElement, delay = 0) {
+  if (reducedMotion()) return;
+  const box = root.getBoundingClientRect();
+  const rows = [...root.querySelectorAll<HTMLElement>(".album, .srow, .trow, .mix, .kv")].filter((r) => visibleIn(r.getBoundingClientRect(), box));
+  rows.slice(0, 10).forEach((r, i) => {
+    r.animate(
+      [
+        { transform: "translateX(40px)", opacity: 0 },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: TURN_IN_MS, delay: delay + i * 30, easing: EASE_OUT, fill: "backwards" },
+    );
+  });
+}
+
+// ---- 2 アルバムを開く（コンティニュアム） ----
+
+const CONT_MS = 460;
+let cont: { rect: DOMRect; key: string; scroll: number } | null = null;
+let gridScroll = 0;
+
+/** ジャケットを押してアルバムを開く直前に呼ぶ。 */
+export function albumOpen(key: string) {
+  const main = document.querySelector<HTMLElement>("main.main");
+  gridScroll = main?.scrollTop ?? 0;
+  const el = document.querySelector<HTMLElement>(`.album[data-key="${CSS.escape(key)}"] .cover`);
+  cont = el ? { rect: el.getBoundingClientRect(), key, scroll: gridScroll } : null;
+}
+
+/** アルバムの詳細から一覧へ戻る直前に呼ぶ。 */
+export function albumBack(key: string) {
+  const el = document.querySelector<HTMLElement>("[data-cover] .cover");
+  cont = el ? { rect: el.getBoundingClientRect(), key, scroll: gridScroll } : null;
+}
+
+/** 開いた（戻った）あとに呼ぶ。押したジャケットが、そのまま新しい場所へ移る。ほかはあとから現れる。 */
+export function albumArrive(main: HTMLElement, opened: boolean) {
+  const from = cont;
+  cont = null;
+  if (!opened && from) main.scrollTop = from.scroll;
+  const target = opened
+    ? main.querySelector<HTMLElement>("[data-cover] .cover")
+    : from && main.querySelector<HTMLElement>(`.album[data-key="${CSS.escape(from.key)}"] .cover`);
+  const box = main.getBoundingClientRect();
+  if (reducedMotion() || !from || !target || !visibleIn(target.getBoundingClientRect(), box)) {
+    fadeIn(main);
+    return;
+  }
+  const to = target.getBoundingClientRect();
+  const sx = from.rect.width / to.width;
+  const sy = from.rect.height / to.height;
+  const a = target.animate(
+    [
+      { transformOrigin: "0 0", transform: `translate(${from.rect.left - to.left}px, ${from.rect.top - to.top}px) scale(${sx}, ${sy})` },
+      { transformOrigin: "0 0", transform: "none" },
+    ],
+    { duration: CONT_MS, easing: EASE_IO },
+  );
+  lift(target, a);
+  // 動くジャケットのほかは、動きの後半で薄く現れる。
+  const keep = opened ? target.closest<HTMLElement>("[data-cover]") : target.closest<HTMLElement>(".album");
+  const parts = [...main.querySelectorAll<HTMLElement>(opened ? ":scope > *, .detail-head > *" : ":scope > *, .albums > .album")].filter(
+    (p) => !p.contains(keep) && !keep?.contains(p),
+  );
+  for (const p of parts) {
+    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CONT_MS * 0.55, delay: CONT_MS * 0.45, easing: "linear", fill: "backwards" });
+  }
+  if (!opened) {
+    // 戻ったジャケットの名前も、ジャケットが着いてから出す。
+    const caption = keep?.lastElementChild;
+    if (caption) caption.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: CONT_MS, fill: "backwards" });
+  }
+}
+
+// ---- 3 ジャケットを押したときの傾き ----
+
+/** 押した位置に向かって沈み、離すと少し弾んで戻る。ジャケットだけに使う。 */
+export function tiltPress(el: HTMLElement, e: React.PointerEvent) {
+  if (e.button !== 0 || reducedMotion()) return;
+  const r = el.getBoundingClientRect();
+  const px = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (r.width / 2)));
+  const py = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (r.height / 2)));
+  el.style.transition = "transform 90ms ease-out";
+  el.style.transform = `perspective(600px) rotateY(${(px * 13).toFixed(2)}deg) rotateX(${(-py * 13).toFixed(2)}deg) translateZ(-15px)`;
+  const up = () => {
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    el.style.transition = `transform 260ms ${SPRING}`;
+    el.style.transform = "";
+  };
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+// ---- 4 ダイアログと通知（スイベル） ----
+
+/**
+ * 出るときは上の辺を軸に起き上がり、消えるときは逆向きに速く倒れる。
+ * `panel` はダイアログの面（外側の暗い幕と分けるとき）。消える動きは写しで見せるので、どの閉じ方でも動く。
+ */
+export function useSwivel(ref: RefObject<HTMLElement | null>, panelSelector?: string) {
+  const last = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    last.current = ref.current;
+  });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const panel = (panelSelector ? el.querySelector<HTMLElement>(panelSelector) : el) ?? el;
+    if (reducedMotion()) fadeIn(el);
+    else {
+      panel.animate(
+        [
+          { transformOrigin: "50% 0", transform: "perspective(1200px) rotateX(-88deg)", opacity: 0 },
+          { transformOrigin: "50% 0", transform: "perspective(1200px) rotateX(0deg)", opacity: 1 },
+        ],
+        { duration: 380, easing: EASE_OUT },
+      );
+      if (panel !== el) fadeIn(el);
+    }
+    return () => {
+      const cur = last.current ?? el;
+      // 消える前の見た目を写しておく。開発時の二度呼び（StrictMode）では要素が残るので、そのときは何もしない。
+      const r = cur.getBoundingClientRect();
+      const copy = cur.cloneNode(true) as HTMLElement;
+      queueMicrotask(() => {
+        if (cur.isConnected) return;
+        // 暗い幕ごとのダイアログは、幕のクラスで画面に固定される。通知などは同じ位置に固定する。
+        const fixed = cur.classList.contains("c-backdrop");
+        copy.setAttribute("aria-hidden", "true");
+        copy.style.pointerEvents = "none";
+        if (!fixed) Object.assign(copy.style, { position: "fixed", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, margin: "0", zIndex: "40" });
+        document.body.appendChild(copy);
+        const remove = () => copy.remove();
+        if (reducedMotion()) {
+          copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, fill: "forwards" }).finished.then(remove, remove);
+          return;
+        }
+        const p = (panelSelector ? copy.querySelector<HTMLElement>(panelSelector) : copy) ?? copy;
+        const a = p.animate(
+          [
+            { transformOrigin: "50% 0", transform: "perspective(1200px) rotateX(0deg)", opacity: 1 },
+            { transformOrigin: "50% 0", transform: "perspective(1200px) rotateX(-88deg)", opacity: 0 },
+          ],
+          { duration: 200, easing: EASE_IN, fill: "forwards" },
+        );
+        if (p !== copy) copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" });
+        a.finished.then(remove, remove);
+      });
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+// ---- 7 数字の変化 ----
+
+/** 値が変わったら、新しい数字を下から差し込む（180 ms）。数え上げはしない。 */
+export function useRollIn(ref: RefObject<HTMLElement | null>, value: unknown) {
+  const prev = useRef(value);
+  useLayoutEffect(() => {
+    if (prev.current === value) return;
+    prev.current = value;
+    const el = ref.current;
+    if (!el || reducedMotion()) return;
+    el.animate(
+      [
+        { translate: "0 0.5em", opacity: 0 },
+        { translate: "0 0", opacity: 1 },
+      ],
+      { duration: 180, easing: EASE_OUT },
+    );
+  }, [value, ref]);
+}
+
+// ---- 9 一覧の並べ替え・絞り込み ----
+
+type Pos = { x: number; y: number; w: number; h: number; el: HTMLElement };
+
+/**
+ * 並べ替え・絞り込みで、残るものは新しい場所へすべり、消えるものはその場で薄くなり、
+ * 新しく入るものは動きが終わってから現れる。`trigger` が変わったときだけ動かす。
+ * 子は `data-key` を持つこと。`container` は `position: relative` にしておく。
+ */
+export function useReorder(container: RefObject<HTMLElement | null>, trigger: unknown) {
+  const before = useRef<Map<string, Pos>>(new Map());
+  const prevTrigger = useRef(trigger);
+  useLayoutEffect(() => {
+    const box = container.current;
+    if (!box) return;
+    const now = new Map<string, Pos>();
+    for (const el of box.querySelectorAll<HTMLElement>(":scope > [data-key]")) now.set(el.dataset.key!, { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight, el });
+    const old = before.current;
+    before.current = now;
+    if (prevTrigger.current === trigger) return;
+    prevTrigger.current = trigger;
+    if (old.size === 0) return;
+
+    const scroller = box.closest<HTMLElement>("main") ?? box;
+    const view = scroller.getBoundingClientRect();
+    const origin = box.getBoundingClientRect();
+    const seen = (p: Pos) => visibleIn(new DOMRect(origin.left + p.x, origin.top + p.y, p.w || 1, p.h || 1), view);
+    const reduced = reducedMotion();
+
+    // 消えるもの：前の場所に写しを置いて薄くする。
+    for (const [k, p] of old) {
+      if (now.has(k) || !seen(p)) continue;
+      const copy = p.el.cloneNode(true) as HTMLElement;
+      Object.assign(copy.style, { position: "absolute", left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, margin: "0", pointerEvents: "none" });
+      copy.setAttribute("aria-hidden", "true");
+      copy.removeAttribute("data-key");
+      box.appendChild(copy);
+      const remove = () => copy.remove();
+      copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, fill: "forwards" }).finished.then(remove, remove);
+    }
+
+    let i = 0;
+    for (const [k, p] of now) {
+      const o = old.get(k);
+      if (!o) {
+        // 新しく入るもの：動きのあとに現れる（控えめのときはすぐフェード）。
+        if (seen(p)) p.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? FADE_MS : 200, delay: reduced ? 0 : 300, fill: "backwards" });
+        continue;
+      }
+      if (o.x === p.x && o.y === p.y) continue;
+      if (reduced) continue; // 位置はすぐ変える。
+      if (!seen(p) && !seen(o)) continue;
+      if (!seen(o)) {
+        // 見えていなかった所から入るものは、フェードだけ。
+        p.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 300, fill: "backwards" });
+        continue;
+      }
+      p.el.animate(
+        [{ transform: `translate(${o.x - p.x}px, ${o.y - p.y}px)` }, { transform: "none" }],
+        { duration: 300, delay: Math.min(120, i * 15), easing: EASE_OUT, fill: "backwards" },
+      );
+      i++;
+    }
+  });
+}
+
+// ---- 8 長い曲名 ----
+
+/** 入りきらないときだけ、2.6 秒止まってから 40 px/秒でゆっくり流し、端でまた止まって戻る。 */
+export function useMarquee(box: RefObject<HTMLElement | null>, text: string) {
+  useLayoutEffect(() => {
+    const el = box.current;
+    const inner = el?.firstElementChild as HTMLElement | null;
+    if (!el || !inner || reducedMotion()) return;
+    const dist = inner.scrollWidth - el.clientWidth;
+    if (dist <= 0) return;
+    const pause = 2600;
+    const move = (dist / 40) * 1000;
+    const total = pause + move;
+    const a = inner.animate(
+      [
+        { transform: "translateX(0)", offset: 0 },
+        { transform: "translateX(0)", offset: pause / total },
+        { transform: `translateX(${-dist}px)`, offset: 1 },
+      ],
+      { duration: total, easing: "linear", iterations: Infinity, direction: "alternate" },
+    );
+    return () => a.cancel();
+  }, [box, text]);
+}

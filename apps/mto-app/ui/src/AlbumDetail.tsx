@@ -60,6 +60,7 @@ export function AlbumDetail(props: {
 
       <section className="detail-head" aria-label={t.albumInfo}>
         <div
+          data-cover
           tabIndex={0}
           aria-label={album.title}
           onContextMenu={(e) => {

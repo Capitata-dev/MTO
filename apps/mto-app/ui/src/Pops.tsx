@@ -1,7 +1,8 @@
 // 機器をつないだときの通知。画面の右下に重ねて出す。
 // 機器ごとの「接続したとき」の設定で出し分ける。「自動で同期」の機器を除き、同期を勝手に始めない。
 // 上端の線は、進み具合（光る線）・完了（虹色）・止まった（赤）。
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useSwivel } from "./motion";
 import type { DeviceKind } from "./api";
 import { count } from "./format";
 import { Button, Icon, IconButton, StateIcon } from "./ui";
@@ -43,6 +44,8 @@ export function Pops(props: {
 
 function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCancelSync, onDismiss }: Parameters<typeof Pops>[0] & { pop: Pop }) {
   const dismiss = () => onDismiss(pop.key);
+  const ref = useRef<HTMLElement>(null);
+  useSwivel(ref);
 
   // 完了の通知は、しばらくしたら自分で閉じる。
   useEffect(() => {
@@ -56,7 +59,7 @@ function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCance
       const label = kindLabel[pop.deviceKind][0];
       const head = t.connectedPop(pop.name);
       return (
-        <section role="dialog" aria-label={head} className="c-pop">
+        <section ref={ref} role="dialog" aria-label={head} className="c-pop">
           <div className="hd">
             <span role="img" aria-label={label} title={label}><Icon name={kindIcon[pop.deviceKind]} size={24} /></span>
             <span className="t-head">{head}</span>
@@ -77,7 +80,7 @@ function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCance
       const pr = progress(pop.key);
       const head = t.syncingWith(pop.name);
       return (
-        <section role="status" aria-label={head} className="c-pop">
+        <section ref={ref} role="status" aria-label={head} className="c-pop">
           <div className="edge mto-holo" style={{ width: `${pr?.pct ?? 0}%` }} />
           <div className="hd">
             <Icon name="sync" size={24} />
@@ -98,7 +101,7 @@ function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCance
       const head = t.syncedWith(pop.name);
       const sub = [pop.added > 0 ? t.addedAlbums(count(pop.added)) : null, pop.removed > 0 ? t.removedAlbums(count(pop.removed)) : null].filter(Boolean).join(" · ");
       return (
-        <section role="status" aria-label={head} className="c-pop ok">
+        <section ref={ref} role="status" aria-label={head} className="c-pop ok">
           <div className="hd">
             <StateIcon state="done" size={24} />
             <span className="t-head">{head}</span>
@@ -114,7 +117,7 @@ function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCance
     case "space": {
       const head = t.deviceNeedsSpace(pop.name, pop.short);
       return (
-        <section role="alertdialog" aria-label={head} className="c-pop ng">
+        <section ref={ref} role="alertdialog" aria-label={head} className="c-pop ng">
           <div className="hd">
             <StateIcon state="error" size={24} />
             <span className="t-head tnum">{head}</span>

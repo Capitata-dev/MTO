@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { DeviceStatus, DeviceView } from "./api";
 import { bytesParts, bytesText, count, when } from "./format";
-import { Button, Icon, IconButton, Message } from "./ui";
+import { Button, Icon, IconButton, Message, RollNum } from "./ui";
 import { kindIcon, kindLabel, t } from "./text";
 
 /** 容量の帯の CSS 変数。ほかのファイル · MTO の曲 · 次回の同期で追加 · 空き。 */
@@ -108,7 +108,7 @@ export function DevicePanel(props: {
         <div className="v16" style={{ gap: 10 }}>
           <span className="h8" style={{ alignItems: "baseline", justifyContent: "space-between" }}>
             <span>
-              <span className="n-hero" style={{ "--em": freeN.length * 0.6 } as React.CSSProperties}>{freeN}</span>
+              <RollNum className="n-hero" style={{ "--em": freeN.length * 0.6 } as React.CSSProperties}>{freeN}</RollNum>
               <span className="t-sub"> {t.free(freeU)}</span>
             </span>
             {next > 0 && <span className="t-sub tnum">{t.afterSync(bytesText(Math.max(0, freeAfter)))}</span>}

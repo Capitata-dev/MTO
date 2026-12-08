@@ -319,7 +319,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* ---- アルバムの一覧 ---- */
 /* ジャケットの大きさは固定（デザイン案の 5 列のときの幅）。機器パネルを開いても閉じても変わらず、並ぶ数だけが変わる */
-.albums { display: grid; grid-template-columns: repeat(auto-fill, 148px); justify-content: start; gap: 24px; }
+.albums { position: relative; display: grid; grid-template-columns: repeat(auto-fill, 148px); justify-content: start; gap: 24px; }
 .album { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .album .art { position: relative; }
 .cover { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: var(--f1); }
@@ -330,7 +330,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .album .art:hover .badge.add-hover, .badge.add-hover:focus-visible { opacity: 1; }
 
 .cover-btn { display: block; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.cover-btn:active .cover { transform: scale(0.98); }
+/* ジャケットを押したときは縮めず、押した位置へ傾ける（motion.ts の tiltPress）。 */
 
 /* ---- アルバムの詳細 ---- */
 .detail-head { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; }
@@ -417,3 +417,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-menu.ctx .c-check.on .box .ms { color: var(--bg); }
 .trow[tabindex]:focus-visible, .detail-head > [tabindex]:focus-visible { outline: 2px solid var(--silver-hi); outline-offset: -2px; }
 .trow[tabindex]:hover { background: rgba(255, 255, 255, 0.03); }
+/* 長い曲名：入りきらないときだけ流す（motion.ts の useMarquee）。 */
+.marquee { display: block; overflow: hidden; white-space: nowrap; }
+.marquee > span { display: inline-block; }
