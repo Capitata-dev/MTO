@@ -420,8 +420,15 @@ pub fn device_paths_with(
     opts: &LayoutOptions,
     exts: &[&str],
 ) -> Vec<Vec<String>> {
+    if opts.folders == layout::FolderLayout::SameAsLibrary {
+        return tracks
+            .iter()
+            .zip(exts)
+            .map(|(t, ext)| same_as_library(t, ext))
+            .collect();
+    }
     let album_key = |t: &Track| {
-        let first = layout::device_path(&t.tags, "", "", false, opts);
+        let first = layout::device_path(&t.tags, "", "", false, &LayoutOptions::default());
         (first[0].clone(), first[1].clone())
     };
     let mut multi: HashMap<(String, String), bool> = HashMap::new();
@@ -437,6 +444,25 @@ pub fn device_paths_with(
             let m = multi.get(&album_key(t)).copied().unwrap_or(false);
             layout::device_path(&t.tags, &t.stem(), ext, m, opts)
         })
+        .collect()
+}
+
+/// ライブラリの中と同じ場所。フォルダー名は機器で使える形にし、拡張子だけ置き換える。
+fn same_as_library(t: &Track, ext: &str) -> Vec<String> {
+    let parts: Vec<String> = t
+        .rel_path
+        .parent()
+        .into_iter()
+        .flat_map(|p| p.components())
+        .filter_map(|c| match c {
+            std::path::Component::Normal(n) => Some(layout::sanitize_component(&n.to_string_lossy())),
+            _ => None,
+        })
+        .collect();
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    parts
+        .into_iter()
+        .chain(std::iter::once(layout::sanitize_file_name(&t.stem(), &ext)))
         .collect()
 }
 
@@ -520,6 +546,13 @@ mod tests {
         let paths = device_paths(&lib.tracks, &LayoutOptions::default());
         assert_eq!(paths[0].join("/"), "アーティスト/アルバム/01 曲その1.wav");
         assert_eq!(paths[1].join("/"), "Unknown Artist/Unknown Album/plain.wav");
+        let same = LayoutOptions {
+            folders: layout::FolderLayout::SameAsLibrary,
+            ..Default::default()
+        };
+        let paths = device_paths_with(&lib.tracks, &same, &["flac", "wav"]);
+        assert_eq!(paths[0].join("/"), "a/b/one.flac");
+        assert_eq!(paths[1].join("/"), "a/plain.wav");
         let _ = std::fs::remove_dir_all(&root);
     }
 

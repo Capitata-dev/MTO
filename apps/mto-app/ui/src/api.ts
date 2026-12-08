@@ -6,6 +6,7 @@ export type DeviceKind = "android" | "dap" | "dap-dsd" | "mp3-player";
 export type PresetName = "original" | "flac" | "mp3" | "opus";
 export type InfoEncoding = "utf8" | "source" | "shift-jis" | "none";
 export type OnConnect = "nothing" | "show" | "auto";
+export type FolderLayout = "artist-album" | "album" | "flat" | "same-as-library";
 export type Scope = { kind: "all" } | { kind: "albums"; albums: string[] };
 
 export interface TargetInfo {
@@ -27,6 +28,7 @@ export interface DeviceSettings {
   preset: PresetName;
   music_dir: string;
   info_encoding: InfoEncoding;
+  layout?: FolderLayout;
   scope: Scope;
   on_connect: OnConnect;
   last_sync?: LastSync | null;

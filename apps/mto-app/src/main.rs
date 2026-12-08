@@ -819,7 +819,10 @@ fn plan_for(
         storage,
         manifest,
         &split_path(&dev.music_dir),
-        &LayoutOptions::default(),
+        &LayoutOptions {
+            folders: dev.layout,
+            ..Default::default()
+        },
         |t| format::decide_full(t, preset, &cap, info, dev.upsample),
     )
     .map_err(err)

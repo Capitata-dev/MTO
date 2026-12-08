@@ -1,15 +1,16 @@
 // 機器の登録（新しい機器）と、機器の設定（登録済みの機器）。同じ画面で、下のボタンだけが変わる。
 // 同期の対象はここでは選ばない（機器パネルの「同期の対象」で選ぶ）。新しい機器は「まだありません」から始まる。
 import { useEffect, useState } from "react";
-import { api, type DeviceKind, type DeviceSettings, type DeviceView, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName } from "./api";
+import { api, type DeviceKind, type DeviceSettings, type DeviceView, type FolderLayout, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName } from "./api";
 import { bytesText, count } from "./format";
 import { Button, Dialog, Disclosure, Field, Message, Radio, Select } from "./ui";
-import { infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, t } from "./text";
+import { folderLayoutExample, folderLayoutLabel, infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, t } from "./text";
 
 const KINDS: DeviceKind[] = ["android", "dap", "dap-dsd", "mp3-player"];
 const PRESETS: PresetName[] = ["original", "flac", "mp3", "opus"];
 const ENCODINGS: InfoEncoding[] = ["utf8", "shift-jis", "source", "none"];
 const ON_CONNECT: OnConnect[] = ["nothing", "show", "auto"];
+const LAYOUTS: FolderLayout[] = ["artist-album", "album", "flat", "same-as-library"];
 
 export function RegisterDialog(props: {
   device: DeviceView;
@@ -24,6 +25,7 @@ export function RegisterDialog(props: {
   const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" ? "android" : "dap"));
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
   const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
+  const [layout, setLayout] = useState<FolderLayout>(existing?.layout ?? "artist-album");
   const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
   const [candidates, setCandidates] = useState<MusicDirCandidate[]>([]);
   const [folder, setFolder] = useState(existing?.music_dir ?? "");
@@ -56,6 +58,7 @@ export function RegisterDialog(props: {
       preset,
       music_dir: musicDir,
       info_encoding: infoEncoding,
+      layout,
       scope: existing?.scope ?? { kind: "albums", albums: [] },
       on_connect: onConnect,
       last_sync: existing?.last_sync ?? null,
@@ -114,6 +117,13 @@ export function RegisterDialog(props: {
             <span className="v16" style={{ gap: 6 }}>
               <Field width="w2" icon="folder" value={folder} label={t.saveTo} placeholder={t.topLevel} onChange={setFolder} />
               {found.length > 0 && <span className="t-sub mute">{t.foldersWithSongs(found.join("、"))}</span>}
+            </span>
+          </div>
+          <div className="f">
+            <span className="k">{t.folderLayout}</span>
+            <span className="v16" style={{ gap: 6 }}>
+              <Select<FolderLayout> width="w2" value={layout} label={t.folderLayout} onChange={setLayout} options={LAYOUTS.map((l) => [l, folderLayoutLabel[l]])} />
+              <span className="t-sub mute">{t.layoutExample(folderLayoutExample[layout])}</span>
             </span>
           </div>
           <div className="f brk">

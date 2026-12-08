@@ -82,6 +82,9 @@ pub struct DeviceSettings {
     /// 機器に入れるプレイリストの id（`playlist::PlaylistStore`）。選んだプレイリストの曲も同期の範囲に入る。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub playlists: Vec<String>,
+    /// 機器の中でのフォルダーの分け方（既定はアーティスト › アルバム › 曲）。
+    #[serde(default)]
+    pub layout: crate::layout::FolderLayout,
     /// 入れる範囲（既定はライブラリ全部）。
     #[serde(default)]
     pub scope: Scope,
@@ -285,6 +288,7 @@ mod tests {
                 info_encoding: Default::default(),
                 upsample: Some(192_000),
                 playlists: vec!["p-1".into()],
+                layout: crate::layout::FolderLayout::Album,
                 scope: Scope::default(),
                 on_connect: OnConnect::Auto,
                 last_sync: None,

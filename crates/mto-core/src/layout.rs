@@ -15,11 +15,29 @@ pub struct LayoutTags {
     pub compilation: bool,
 }
 
+/// 機器の中でのフォルダーの分け方。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FolderLayout {
+    /// `アーティスト/アルバム/01 曲名.flac`（標準）。
+    #[default]
+    ArtistAlbum,
+    /// `アルバム/01 曲名.flac`。
+    Album,
+    /// フォルダーを分けず `アーティスト - 曲名.flac`。
+    Flat,
+    /// ライブラリの中と同じフォルダー構成（拡張子だけ機器に置く形式に合わせる）。
+    SameAsLibrary,
+}
+
 /// 並べ方の設定。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LayoutOptions {
     /// 複数枚組を `Disc 1/` のようにフォルダで分けるか。標準は分けない。
     pub split_discs: bool,
+    /// フォルダーの分け方。`SameAsLibrary` は `library::device_paths_with` が扱い、
+    /// ここでは `ArtistAlbum` と同じに扱う。
+    pub folders: FolderLayout,
 }
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
@@ -56,12 +74,19 @@ pub fn device_path(
         (None, _) => String::new(),
     };
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if opts.folders == FolderLayout::Flat {
+        let artist = non_empty(&tags.artist)
+            .map(str::to_string)
+            .unwrap_or_else(|| artist_dir.clone());
+        return vec![sanitize_file_name(&format!("{artist} - {title}"), &ext)];
+    }
     let file_name = sanitize_file_name(&format!("{prefix}{title}"), &ext);
 
-    let mut parts = vec![
-        sanitize_component(&artist_dir),
-        sanitize_component(&album_dir),
-    ];
+    let mut parts = Vec::new();
+    if opts.folders != FolderLayout::Album {
+        parts.push(sanitize_component(&artist_dir));
+    }
+    parts.push(sanitize_component(&album_dir));
     if multi_disc && opts.split_discs {
         parts.push(format!("Disc {disc}"));
     }
@@ -123,7 +148,7 @@ fn trim_name(s: &str) -> String {
 }
 
 /// ファイル名用。拡張子を残したまま長さを切る。
-fn sanitize_file_name(stem: &str, ext: &str) -> String {
+pub fn sanitize_file_name(stem: &str, ext: &str) -> String {
     let budget = MAX_COMPONENT_CHARS.saturating_sub(ext.chars().count() + 1);
     let mut base = sanitize_component(stem);
     if base.chars().count() > budget {
@@ -250,7 +275,7 @@ mod tests {
     #[test]
     fn multi_disc_can_split_folders() {
         let t = tags(Some("A"), None, Some("Box"), Some("Song"), Some(5), Some(2));
-        let p = device_path(&t, "x", "flac", true, &LayoutOptions { split_discs: true }).join("/");
+        let p = device_path(&t, "x", "flac", true, &LayoutOptions { split_discs: true, ..Default::default() }).join("/");
         assert_eq!(p, "A/Box/Disc 2/05 Song.flac");
     }
 
@@ -310,6 +335,25 @@ mod tests {
         assert_eq!(p[0].chars().count(), MAX_COMPONENT_CHARS);
         assert!(p[2].ends_with(".flac"));
         assert_eq!(p[2].chars().count(), MAX_COMPONENT_CHARS);
+    }
+
+    #[test]
+    fn album_and_flat_layouts() {
+        let t = tags(Some("A"), Some("A feat. B"), Some("Box"), Some("Song"), Some(5), Some(2));
+        let o = |folders| LayoutOptions { folders, ..Default::default() };
+        assert_eq!(
+            device_path(&t, "x", "flac", true, &o(FolderLayout::Album)).join("/"),
+            "Box/2-05 Song.flac"
+        );
+        assert_eq!(
+            device_path(&t, "x", "flac", true, &o(FolderLayout::Flat)).join("/"),
+            "A feat. B - Song.flac"
+        );
+        let none = LayoutTags::default();
+        assert_eq!(
+            device_path(&none, "track07", "mp3", false, &o(FolderLayout::Flat)).join("/"),
+            "Unknown Artist - track07.mp3"
+        );
     }
 
     #[test]

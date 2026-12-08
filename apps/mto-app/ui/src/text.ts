@@ -1,7 +1,7 @@
 // 画面の文言（日本語と英語）。Windows の言語が日本語なら日本語、それ以外は英語。
 // 文言はデザイン側の ui-text.md（第25版）と同じにする。変えるときは ui-text.md も同じ変更で直す。
 // 言葉の決まり：アプリと機器の間のことは「同期」、機器へコピーすることは「転送」。「送る」は使わない。
-import type { DeviceKind, InfoEncoding, OnConnect, PresetName } from "./api";
+import type { DeviceKind, FolderLayout, InfoEncoding, OnConnect, PresetName } from "./api";
 
 export const isJa = navigator.language.toLowerCase().startsWith("ja");
 
@@ -120,6 +120,8 @@ const ja = {
   notNow: "あとで",
   setUpDone: "登録",
   whenConnected: "接続したとき",
+  folderLayout: "フォルダー構成",
+  layoutExample: (path: string) => `例：${path}`,
   // 接続時と自動同期の通知
   connectedPop: (device: string) => `${device} を接続しました`,
   popAdd: "追加",
@@ -455,6 +457,8 @@ const en: Text = {
   notNow: "Not now",
   setUpDone: "Set up",
   whenConnected: "When connected",
+  folderLayout: "Folder layout",
+  layoutExample: (path: string) => `Example: ${path}`,
   connectedPop: (device) => `${device} connected`,
   popAdd: "Add",
   popRemove: "Remove",
@@ -718,6 +722,18 @@ export const presetLabel: Record<PresetName, [string, string]> = isJa
 export const onConnectLabel: Record<OnConnect, string> = isJa
   ? { nothing: "何もしない", show: "同期の内容を表示", auto: "自動で同期" }
   : { nothing: "Do nothing", show: "Show sync summary", auto: "Sync automatically" };
+
+export const folderLayoutLabel: Record<FolderLayout, string> = isJa
+  ? { "artist-album": "アーティスト › アルバム › 曲", album: "アルバム › 曲", flat: "フォルダーを分けない", "same-as-library": "ライブラリと同じ構成" }
+  : { "artist-album": "Artist › Album › Song", album: "Album › Song", flat: "No subfolders", "same-as-library": "Same as library" };
+
+// フォルダー構成の例。ライブラリと同じ構成は、よくある並び（アーティスト › アルバム）の例を出す。
+export const folderLayoutExample: Record<FolderLayout, string> = {
+  "artist-album": String.raw`Hikari\夜明けの手前\01 はじまりの音.flac`,
+  album: String.raw`夜明けの手前\01 はじまりの音.flac`,
+  flat: "Hikari - はじまりの音.flac",
+  "same-as-library": String.raw`Hikari\夜明けの手前\01 はじまりの音.flac`,
+};
 
 export const infoEncodingLabel: Record<InfoEncoding, string> = isJa
   ? { utf8: "UTF-8", "shift-jis": "Shift_JIS", source: "元のファイルと同じ", none: "書き込まない" }
