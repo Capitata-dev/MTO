@@ -46,7 +46,7 @@ export function useCovers(library: LibraryView | null): Record<string, string | 
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-function sortAlbums(list: AlbumView[], sort: Sort): AlbumView[] {
+export function sortAlbums(list: AlbumView[], sort: Sort): AlbumView[] {
   const by = (a: AlbumView, b: AlbumView) => collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
   const out = [...list];
   if (sort === "artist") out.sort(by);

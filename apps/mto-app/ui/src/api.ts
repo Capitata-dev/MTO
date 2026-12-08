@@ -144,11 +144,13 @@ export interface PlaylistSummary {
   updated: number;
 }
 export interface SongRow { id: string; title: string; artist: string; album: string; album_key: string; no: number | null; disc: number | null; duration_ms: number; year: string | null; genre: string | null; composer: string | null; added: number | null; format: string }
+export interface SongPage { total: number; duration_ms: number; songs: SongRow[] }
 export interface PreviewView { tracks: number; duration_ms: number; songs: SongRow[] }
 export interface AutoSettings { name: string; rule: AutoRule; size: number; refresh: Refresh; excludePrevious: boolean }
 
 export const api = {
   playlists: () => invoke<PlaylistSummary[]>("playlists_list"),
+  librarySongs: () => invoke<SongPage>("library_songs"),
   playlistTracks: (id: string) => invoke<SongRow[]>("playlist_tracks", { id }),
   playlistCreate: (name: string, ids: string[]) => invoke<PlaylistSummary>("playlist_create", { name, ids }),
   playlistAdd: (id: string, ids: string[]) => invoke<PlaylistSummary>("playlist_add", { id, ids }),
