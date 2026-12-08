@@ -250,8 +250,10 @@ export function App() {
     const name = deviceName(d);
     const freeAfter = st.free_bytes - st.next_bytes;
     const show = (p: Pop) => setPops((ps) => [...ps.filter((x) => x.key !== key), p]);
+    // 設定の「通知：機器を接続したとき」がオフなら、つないだときの通知は出さない（自動の同期は進める）。
+    const notify = settings?.notify.connect !== false;
     if (freeAfter < 0) {
-      show({ kind: "space", key, name, short: bytesText(-freeAfter) });
+      if (notify) show({ kind: "space", key, name, short: bytesText(-freeAfter) });
       return;
     }
     const busy = !!syncRef.current && !syncRef.current.outcome && !syncRef.current.error;
@@ -261,6 +263,7 @@ export function App() {
       void startSyncFor(d);
       return;
     }
+    if (!notify) return;
     const addAlbums = Object.values(st.album_states).filter((s) => s === "add").length;
     show({ kind: "connect", key, name, deviceKind: d.settings.kind, addAlbums, addSongs: st.next_tracks, freeAfter: bytesText(freeAfter) });
   };
@@ -275,6 +278,7 @@ export function App() {
         if (p.kind !== "auto" || p.key !== sync.deviceKey) return [p];
         const o = sync.outcome;
         if (!o || o.cancelled || o.disconnected || o.failed.length > 0) return [];
+        if (settings?.notify.sync_done === false) return [];
         return [{ kind: "done", key: p.key, name: p.name, added: sync.albums.length, removed: 0 }];
       }),
     );
@@ -619,7 +623,7 @@ export function App() {
             }}
           />
         ) : view.kind === "cd" && cdDrive ? (
-          <CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} onImported={() => void loadLibrary(true)} />
+          <CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} />
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}

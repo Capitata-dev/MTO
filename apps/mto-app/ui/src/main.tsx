@@ -6,6 +6,9 @@ import "@fontsource/m-plus-1/400.css";
 import "@fontsource/poiret-one/400.css";
 import "./styles.css";
 import { App } from "./App";
+import { applyMotion } from "./prefs";
+
+applyMotion();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

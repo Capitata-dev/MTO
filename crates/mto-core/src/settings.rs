@@ -183,6 +183,77 @@ pub struct Settings {
     /// docs/device-connections.md: 経路を覚えておき、どの経路で現れても同じ機器として扱う。
     #[serde(default)]
     pub links: BTreeMap<String, String>,
+    /// CD の取り込み。
+    #[serde(default)]
+    pub cd: CdSettings,
+    /// 通知を出すとき。
+    #[serde(default)]
+    pub notify: NotifySettings,
+    /// 変換したファイルの保存（`transcode::TranscodeCache`）。
+    #[serde(default)]
+    pub cache: CacheSettings,
+}
+
+/// CD の取り込みの設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CdSettings {
+    /// 保存先。None ならライブラリのフォルダ。
+    pub dir: Option<String>,
+    pub format: crate::rip::RipFormat,
+    /// 曲名を MusicBrainz で調べるか。
+    pub lookup: bool,
+    /// ジャケットを Cover Art Archive から取るか。
+    pub covers: bool,
+}
+
+impl Default for CdSettings {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            format: Default::default(),
+            lookup: true,
+            covers: true,
+        }
+    }
+}
+
+/// 通知の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifySettings {
+    /// 機器を接続したとき。
+    pub connect: bool,
+    /// 同期が終わったとき。
+    pub sync_done: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        Self {
+            connect: true,
+            sync_done: true,
+        }
+    }
+}
+
+/// 変換したファイルの保存の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheSettings {
+    /// 取っておくか。オフなら同期のたびに消す。
+    pub enabled: bool,
+    /// 取っておく量の上限（GB）。超えたら古いものから消す。
+    pub max_gb: u32,
+}
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_gb: 20,
+        }
+    }
 }
 
 /// モバイル連携のフォルダ（`C:\Users\<名前>\CrossDevice\Pixel 7a`）を `links` のキーにする。

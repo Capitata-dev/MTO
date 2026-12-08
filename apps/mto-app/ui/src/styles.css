@@ -167,7 +167,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 @keyframes mto-spin { to { transform: rotate(360deg); } }
 .spin { animation: mto-spin 1.6s linear infinite; transform-origin: 50% 50%; }
-@media (prefers-reduced-motion: reduce) { .mto-holo, .spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .mto-holo, :root:not([data-motion="full"]) .spin { animation: none; } }
+/* 設定の「動き」を「控えめ」にしたとき。Windows に合わせるときは上の決まりに従う。 */
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
 /* ---- 幅と間隔 ---- */
 .w1 { width: 136px; }

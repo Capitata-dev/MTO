@@ -41,7 +41,7 @@ function addMark(marks: Mark[], done: number): Mark[] {
   return [...marks, { t: now, done }].slice(-2);
 }
 
-export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; onImported: () => void }) {
+export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; lookup: boolean; onImported: () => void }) {
   const [disc, setDisc] = useState<DiscView | null>(null);
   const [release, setRelease] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -267,7 +267,8 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
               {!exact && <span className="t-sub" style={{ marginTop: 4, color: "var(--silver-hi)" }}>{t.noExactMatch}</span>}
             </>
           ) : (
-            !disc.lookup_error && <span className="t-sub" style={{ marginTop: 8 }}>{t.noMatches}</span>
+            // 設定で調べないことにしているときは、見つからないとは言わない。
+            props.lookup && !disc.lookup_error && <span className="t-sub" style={{ marginTop: 8 }}>{t.noMatches}</span>
           )}
         </div>
       </section>

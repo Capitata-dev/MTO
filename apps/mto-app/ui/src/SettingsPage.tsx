@@ -1,12 +1,17 @@
-// 設定の画面（中央の欄）。いまはライブラリ / 同期と変換 / 機器 / このアプリについて。
-// CD・再生・通知・表示と言語は、働く部分ができる段階で足す。
+// 設定の画面（中央の欄）。ライブラリ / CD の取り込み / 同期と変換 / 機器 / 表示と言語 / このアプリについて。
+// 再生（アップサンプリング・排他モード）は、再生の出力を作り直す段階で足す。
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type DeviceView, type FfmpegInfo, type Settings } from "./api";
-import { Button, Icon, Seg } from "./ui";
+import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";
+import { bytesText } from "./format";
+import { langPref, motionPref, reducedMotion, setLangPref, setMotionPref, type LangPref, type MotionPref } from "./prefs";
+import { Button, Check, Icon, Seg, Switch } from "./ui";
 import { kindIcon, t } from "./text";
 
-type Tab = "library" | "sync" | "devices" | "about";
+type Tab = "library" | "cd" | "sync" | "devices" | "display" | "about";
+
+const CACHE_MIN_GB = 1;
+const CACHE_MAX_GB = 100;
 
 /** `ffmpeg version 7.1.1-essentials_build-…` から `7.1.1` を取り出す。 */
 function ffmpegVersion(line: string): string {
@@ -23,6 +28,41 @@ function ReadField({ text, icon }: { text: string; icon?: "folder" }) {
   );
 }
 
+/** 変換したファイルを取っておく量の上限。動かしている間は保存せず、止めてから少し待って保存する。 */
+function CacheSlider({ value, onChange }: { value: number; onChange: (gb: number) => void }) {
+  const [v, setV] = useState(value);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => setV(value), [value]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const p = ((v - CACHE_MIN_GB) / (CACHE_MAX_GB - CACHE_MIN_GB)) * 100;
+  const text = `${v} GB`;
+  return (
+    <div className="c-slider" style={{ width: 420 }}>
+      <span className="dim" style={{ minWidth: "5em" }}>{t.cacheMax}</span>
+      <span className="rail">
+        <span className="fill" style={{ width: `${p}%` }} />
+        <span className="knob" style={{ left: `${p}%` }} />
+        <input
+          type="range"
+          min={CACHE_MIN_GB}
+          max={CACHE_MAX_GB}
+          step={1}
+          value={v}
+          aria-label={t.cacheMax}
+          aria-valuetext={text}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            setV(n);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => onChange(n), 600);
+          }}
+        />
+      </span>
+      <span className="val">{text}</span>
+    </div>
+  );
+}
+
 export function SettingsPage(props: {
   settings: Settings;
   devices: DeviceView[];
@@ -36,6 +76,9 @@ export function SettingsPage(props: {
   const [ffmpeg, setFfmpeg] = useState<FfmpegInfo | null>(null);
   const [ffmpegError, setFfmpegError] = useState<string | null>(null);
   const [version, setVersion] = useState("");
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [lang] = useState<LangPref>(langPref);
+  const [motion, setMotion] = useState<MotionPref>(motionPref);
   const refs = useRef<Partial<Record<Tab, HTMLElement | null>>>({});
 
   useEffect(() => {
@@ -46,12 +89,23 @@ export function SettingsPage(props: {
   useEffect(() => {
     api.appVersion().then(setVersion, () => setVersion(""));
   }, []);
+  const refreshCache = () => void api.cacheSize().then(setCacheBytes, () => setCacheBytes(null));
+  useEffect(refreshCache, [settings.cache.enabled, settings.cache.max_gb]);
 
   const go = (v: Tab) => {
     setTab(v);
-    refs.current[v]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    refs.current[v]?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
   };
   const registered = props.devices.filter((d) => d.settings && d.id);
+  const cd = settings.cd;
+  const setCd = async (c: Partial<CdSettings>) => props.onChange(await api.setCdSettings({ ...cd, ...c }));
+  const setCache = async (c: Partial<CacheSettings>) => props.onChange(await api.setCache({ ...settings.cache, ...c }));
+  const setNotify = async (n: Partial<Settings["notify"]>) => props.onChange(await api.setNotify({ ...settings.notify, ...n }));
+  const cdDir = cd.dir ?? settings.library;
+  const cdExample = `${cdDir ? `${cdDir.replace(/[\\/]+$/, "")}\\` : ""}Hikari\\夜明けの手前\\01 はじまりの音.${cd.format}`;
+  const cap = (k: Tab, text: string, first = false) => (
+    <span className="t-cap" ref={(e) => void (refs.current[k] = e)} style={{ margin: first ? "0 0 4px" : "28px 0 4px" }}>{text}</span>
+  );
 
   return (
     <main className="main">
@@ -63,15 +117,17 @@ export function SettingsPage(props: {
           onChange={go}
           options={[
             ["library", t.tabLibrary],
+            ["cd", t.tabCd],
             ["sync", t.tabSync],
             ["devices", t.tabDevices],
+            ["display", t.tabDisplay],
             ["about", t.tabAbout],
           ]}
         />
       </div>
 
       <div style={{ display: "flex", flexDirection: "column" }}>
-        <span className="t-cap" ref={(e) => void (refs.current.library = e)} style={{ marginBottom: 4 }}>LIBRARY</span>
+        {cap("library", "LIBRARY", true)}
         <div className="srow">
           <span className="rl"><span className="rt">{t.libraryFolder}</span></span>
           <span className="h8">
@@ -88,7 +144,45 @@ export function SettingsPage(props: {
           </span>
         </div>
 
-        <span className="t-cap" ref={(e) => void (refs.current.sync = e)} style={{ margin: "28px 0 4px" }}>SYNC &amp; CONVERSION</span>
+        {cap("cd", "CD IMPORT")}
+        <div className="srow">
+          <span className="rl"><span className="rt">{t.saveTo}</span></span>
+          <span className="h8">
+            <ReadField icon="folder" text={cdDir ?? "—"} />
+            <Button
+              className="w1"
+              onClick={async () => {
+                const dir = await open({ directory: true, multiple: false });
+                if (typeof dir === "string") void setCd({ dir: dir === settings.library ? null : dir });
+              }}
+            >
+              {t.change}
+            </Button>
+          </span>
+        </div>
+        <div className="srow">
+          <span className="rl"><span className="rt">{t.cdFormat}</span></span>
+          <Seg<RipFormat> value={cd.format} label={t.cdFormat} onChange={(format) => void setCd({ format })} options={[["flac", "FLAC"], ["wav", "WAV"]]} />
+        </div>
+        <div className="srow">
+          <span className="rl">
+            <span className="rt">{t.cdLookup}</span>
+            <span className="rd">{t.cdLookupSub}</span>
+          </span>
+          <span className="v16" style={{ gap: 0 }}>
+            <Check checked={cd.lookup} onChange={(lookup) => void setCd({ lookup })}>{t.cdLookupNames}</Check>
+            <Check checked={cd.covers} onChange={(covers) => void setCd({ covers })}>{t.cdLookupCovers}</Check>
+          </span>
+        </div>
+        <div className="srow">
+          <span className="rl"><span className="rt">{t.cdFileNames}</span></span>
+          <span className="v16" style={{ gap: 6 }}>
+            <ReadField text={t.cdFileNamePattern(cd.format)} />
+            <span className="rd">{t.layoutExample(cdExample)}</span>
+          </span>
+        </div>
+
+        {cap("sync", "SYNC & CONVERSION")}
         <div className="srow">
           <span className="rl">
             <span className="rt">{t.ffmpegLocation}</span>
@@ -121,8 +215,23 @@ export function SettingsPage(props: {
             )}
           </span>
         </div>
+        <div className="srow">
+          <span className="rl">
+            <span className="rt">{t.cacheRow}</span>
+            <span className="rd">{t.cacheSub}</span>
+          </span>
+          <span className="v16" style={{ gap: 6 }}>
+            <Switch checked={settings.cache.enabled} label={t.cacheRow} stateText={[t.on, t.off]} onChange={(enabled) => void setCache({ enabled })} />
+            {settings.cache.enabled && <CacheSlider value={settings.cache.max_gb} onChange={(max_gb) => void setCache({ max_gb })} />}
+            {cacheBytes !== null && cacheBytes > 0 && (
+              <span>
+                <Button onClick={async () => { await api.cacheClear(); refreshCache(); }}>{t.cacheClear(bytesText(cacheBytes))}</Button>
+              </span>
+            )}
+          </span>
+        </div>
 
-        <span className="t-cap" ref={(e) => void (refs.current.devices = e)} style={{ margin: "28px 0 4px" }}>DEVICES</span>
+        {cap("devices", "DEVICES")}
         <div className="srow">
           <span className="rl"><span className="rt">{t.yourDevices}</span></span>
           <span className="v16" style={{ gap: 8 }}>
@@ -153,21 +262,54 @@ export function SettingsPage(props: {
             ))}
           </span>
         </div>
+        <div className="srow">
+          <span className="rl"><span className="rt">{t.notifyRow}</span></span>
+          <span className="v16" style={{ gap: 0 }}>
+            <Check checked={settings.notify.connect} onChange={(connect) => void setNotify({ connect })}>{t.notifyConnect}</Check>
+            <Check checked={settings.notify.sync_done} onChange={(sync_done) => void setNotify({ sync_done })}>{t.notifySyncDone}</Check>
+          </span>
+        </div>
 
-        <span className="t-cap" ref={(e) => void (refs.current.about = e)} style={{ margin: "28px 0 4px" }}>ABOUT</span>
+        {cap("display", "DISPLAY & LANGUAGE")}
+        <div className="srow">
+          <span className="rl"><span className="rt">{t.language}</span></span>
+          <Seg<LangPref> value={lang} label={t.language} onChange={setLangPref} options={[["ja", "日本語"], ["en", "English"], ["system", t.useWindows]]} />
+        </div>
         <div className="srow">
           <span className="rl">
-            <span className="rt">{t.appName}</span>
-            {version && <span className="rd tnum">{t.versionText(version)}</span>}
+            <span className="rt">{t.motion}</span>
+            <span className="rd">{t.motionSub}</span>
           </span>
-          <span />
+          <Seg<MotionPref>
+            value={motion}
+            label={t.motion}
+            onChange={(m) => {
+              setMotionPref(m);
+              setMotion(m);
+            }}
+            options={[["system", t.useWindows], ["full", t.motionFull], ["reduced", t.motionReduced]]}
+          />
         </div>
+
+        {cap("about", "ABOUT")}
         <div className="srow">
           <span className="rl">
             <span className="rt">{t.tourRow}</span>
             <span className="rd">{t.tourRowSub}</span>
           </span>
           <Button className="w1" onClick={props.onTour}>{t.tourShow}</Button>
+        </div>
+        <div className="srow">
+          <span className="rl">
+            <span className="rt">{t.appName}</span>
+            {version && <span className="rd tnum">{t.versionText(version)}</span>}
+          </span>
+          <span className="h8" style={{ flexWrap: "wrap" }}>
+            <Button kind="text" onClick={() => void api.openDoc("license")}>{t.docLicense}</Button>
+            <Button kind="text" onClick={() => void api.openDoc("third-party")}>{t.docThirdParty}</Button>
+            <Button kind="text" onClick={() => void api.openDoc("privacy")}>{t.docPrivacy}</Button>
+            <Button kind="text" onClick={() => void api.openDoc("github")}>{t.docGithub}</Button>
+          </span>
         </div>
       </div>
     </main>

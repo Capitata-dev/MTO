@@ -5,7 +5,7 @@
 use crate::{AppState, Res, base64, blocking, err};
 use mto_core::discid::Toc;
 use mto_core::musicbrainz::{self, CdRelease};
-use mto_core::rip::{self, RipMeta, Unreadable};
+use mto_core::rip::{self, RipFormat, RipMeta, Unreadable};
 use mto_device::cdrom::{self, CdReader};
 use serde::Serialize;
 use std::path::Path;
@@ -18,6 +18,8 @@ struct Looked {
     disc_id: String,
     releases: Vec<CdRelease>,
     lookup_error: Option<String>,
+    /// MusicBrainz で調べたか（設定で調べないときは false）。
+    looked_up: bool,
 }
 
 #[derive(Default)]
@@ -114,6 +116,7 @@ fn folder_and_existing(
     toc: &Toc,
     disc_id: &str,
     library: Option<&Path>,
+    format: RipFormat,
 ) -> (String, Vec<u8>) {
     let Some(lib) = library else {
         return (String::new(), Vec::new());
@@ -121,12 +124,16 @@ fn folder_and_existing(
     let count = toc.track_count();
     let numbers = toc.first_track..=toc.last_track;
     let folder = meta_for(r, disc_id, toc.first_track, count)
-        .library_path(lib)
+        .library_path_as(lib, format)
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let existing = numbers
-        .filter(|&n| meta_for(r, disc_id, n, count).library_path(lib).exists())
+        .filter(|&n| {
+            meta_for(r, disc_id, n, count)
+                .library_path_as(lib, format)
+                .exists()
+        })
         .collect();
     (folder, existing)
 }
@@ -141,7 +148,10 @@ pub async fn cd_info(
     if cd.ripping.load(Ordering::SeqCst) {
         return Err("取り込み中です".into());
     }
-    let library = state.snapshot().library;
+    let settings = state.snapshot();
+    let library = settings.cd.dir.clone().or(settings.library.clone());
+    let lookup = settings.cd.lookup;
+    let format = settings.cd.format;
     let cached = cd.last.lock().unwrap().clone();
     let (view, looked) = blocking(move || {
         let reader = CdReader::open(&drive).map_err(err)?;
@@ -153,8 +163,14 @@ pub async fn cd_info(
             Err(_) => return Ok((DiscView::NoDisc, None)),
         };
         let disc_id = toc.musicbrainz_id();
-        let looked = match cached.filter(|l| l.disc_id == disc_id) {
+        let looked = match cached.filter(|l| l.disc_id == disc_id && l.looked_up == lookup) {
             Some(l) => l,
+            None if !lookup => Arc::new(Looked {
+                disc_id: disc_id.clone(),
+                releases: Vec::new(),
+                lookup_error: None,
+                looked_up: false,
+            }),
             None => {
                 let (mut releases, lookup_error) = match musicbrainz::lookup(&toc) {
                     Ok(r) => (r, None),
@@ -170,6 +186,7 @@ pub async fn cd_info(
                     disc_id: disc_id.clone(),
                     releases,
                     lookup_error,
+                    looked_up: true,
                 })
             }
         };
@@ -178,7 +195,7 @@ pub async fn cd_info(
             .releases
             .iter()
             .map(|r| {
-                let (folder, existing) = folder_and_existing(Some(r), &toc, &disc_id, lib);
+                let (folder, existing) = folder_and_existing(Some(r), &toc, &disc_id, lib, format);
                 ReleaseView {
                     release_id: r.release_id.clone(),
                     title: r.title.clone(),
@@ -202,7 +219,7 @@ pub async fn cd_info(
                 }
             })
             .collect();
-        let (unknown_folder, unknown_existing) = folder_and_existing(None, &toc, &disc_id, lib);
+        let (unknown_folder, unknown_existing) = folder_and_existing(None, &toc, &disc_id, lib, format);
         let view = DiscView::Ready {
             product: reader.product_name(),
             drive,
@@ -230,7 +247,10 @@ pub async fn cd_info(
 
 /// 盤のジャケット（data URL）。なければ None。
 #[tauri::command]
-pub async fn cd_cover(release_id: String) -> Res<Option<String>> {
+pub async fn cd_cover(state: State<'_, AppState>, release_id: String) -> Res<Option<String>> {
+    if !state.snapshot().cd.covers {
+        return Ok(None);
+    }
     blocking(move || {
         Ok(musicbrainz::front_cover(&release_id).map(|b| {
             let mime = if b.starts_with(b"\x89PNG") {
@@ -307,10 +327,15 @@ pub async fn cd_rip(
     release_id: Option<String>,
     tracks: Vec<u8>,
 ) -> Res<RipOutcome> {
-    let library = state
-        .snapshot()
-        .library
+    let settings = state.snapshot();
+    let library = settings
+        .cd
+        .dir
+        .clone()
+        .or(settings.library.clone())
         .ok_or("ライブラリのフォルダを選んでください")?;
+    let format = settings.cd.format;
+    let covers = settings.cd.covers;
     if cd.ripping.swap(true, Ordering::SeqCst) {
         return Err("取り込み中です".into());
     }
@@ -332,6 +357,7 @@ pub async fn cd_rip(
             .cloned();
         let cover = release
             .as_ref()
+            .filter(|_| covers)
             .and_then(|r| musicbrainz::front_cover(&r.release_id));
         let lib = Path::new(&library);
         let mut out = RipOutcome {
@@ -345,7 +371,7 @@ pub async fn cd_rip(
                 break;
             }
             let meta = meta_for(release.as_ref(), &disc_id, n, toc.track_count());
-            let target = meta.library_path(lib);
+            let target = meta.library_path_as(lib, format);
             if target.exists() {
                 let _ = app.emit(
                     "rip",

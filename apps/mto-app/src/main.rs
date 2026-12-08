@@ -18,7 +18,7 @@ use mto_core::pc_manifest::PcManifest;
 use mto_core::playlist::{self, Playlist, PlaylistStore};
 use mto_core::register::{self, MusicDirCandidate};
 use mto_core::settings::{
-    DeviceKind, DeviceSettings, LastSync, PresetName, Scope, SeenInfo, Settings,
+    CacheSettings, CdSettings, DeviceKind, DeviceSettings, NotifySettings, LastSync, PresetName, Scope, SeenInfo, Settings,
 };
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
@@ -158,6 +158,60 @@ fn set_library(state: State<'_, AppState>, path: String) -> Res<Settings> {
 #[tauri::command]
 fn set_ffmpeg(state: State<'_, AppState>, path: Option<String>) -> Res<Settings> {
     state.update(|s| s.ffmpeg = path)
+}
+
+#[tauri::command]
+fn set_cd_settings(state: State<'_, AppState>, cd: CdSettings) -> Res<Settings> {
+    state.update(|s| s.cd = cd)
+}
+
+#[tauri::command]
+fn set_notify(state: State<'_, AppState>, notify: NotifySettings) -> Res<Settings> {
+    state.update(|s| s.notify = notify)
+}
+
+#[tauri::command]
+fn set_cache(state: State<'_, AppState>, cache: CacheSettings) -> Res<Settings> {
+    let max = cache.max_gb as u64 * 1_000_000_000;
+    let on = cache.enabled;
+    let s = state.update(|s| s.cache = cache)?;
+    let dir = TranscodeCache::default_dir();
+    if on {
+        TranscodeCache::prune_dir(&dir, max);
+    } else {
+        TranscodeCache::clear_dir(&dir);
+    }
+    Ok(s)
+}
+
+/// 「このアプリについて」の文書をブラウザーで開く。開ける先は決まったものだけ。
+#[tauri::command]
+fn open_doc(which: String) -> Res<()> {
+    const REPO: &str = "https://github.com/Capitata-dev/MTO";
+    let url = match which.as_str() {
+        "license" => format!("{REPO}/blob/main/LICENSE.md"),
+        "third-party" => format!("{REPO}/blob/main/THIRD_PARTY_NOTICES.md"),
+        "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
+        "github" => REPO.to_string(),
+        _ => return Err("開けない文書です".into()),
+    };
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .map_err(err)?;
+    Ok(())
+}
+
+/// 保存してある変換結果の合計（バイト）。
+#[tauri::command]
+async fn cache_size() -> Res<u64> {
+    blocking(|| Ok(TranscodeCache::size_of_dir(&TranscodeCache::default_dir()))).await
+}
+
+/// 保存してある変換結果を消す。
+#[tauri::command]
+async fn cache_clear() -> Res<u64> {
+    blocking(|| Ok(TranscodeCache::clear_dir(&TranscodeCache::default_dir()))).await
 }
 
 // ---- ライブラリ ----
@@ -1424,6 +1478,18 @@ async fn start_sync(
     }
     .await;
     state.syncing.store(false, Ordering::SeqCst);
+    // 変換したファイルの保存：オフなら消し、オンなら上限まで減らす。
+    let cache = state.snapshot().cache;
+    let _ = blocking(move || {
+        let dir = TranscodeCache::default_dir();
+        if cache.enabled {
+            TranscodeCache::prune_dir(&dir, cache.max_gb as u64 * 1_000_000_000);
+        } else {
+            TranscodeCache::clear_dir(&dir);
+        }
+        Ok(())
+    })
+    .await;
     let (out, failed, added, pl_written, pl_problems, free_after) = match result {
         Ok(r) => r,
         // 途中で機器が外れたら、エラーではなく「接続が切れました」として返す。
@@ -1614,6 +1680,12 @@ fn main() {
             get_settings,
             set_library,
             set_ffmpeg,
+            set_cd_settings,
+            set_notify,
+            set_cache,
+            cache_size,
+            cache_clear,
+            open_doc,
             load_library,
             album_cover,
             album_detail,

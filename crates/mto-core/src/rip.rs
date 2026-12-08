@@ -92,6 +92,11 @@ impl RipMeta {
 
     /// ライブラリの中での置き場所（`アルバムアーティスト/アルバム/01 曲名.flac`）。
     pub fn library_path(&self, library: &Path) -> PathBuf {
+        self.library_path_as(library, RipFormat::Flac)
+    }
+
+    /// `library_path` の、保存する形式を選べる版。
+    pub fn library_path_as(&self, library: &Path, format: RipFormat) -> PathBuf {
         let tags = LayoutTags {
             album_artist: Some(self.album_artist.clone()),
             artist: Some(self.artist.clone()),
@@ -104,11 +109,121 @@ impl RipMeta {
         let parts = layout::device_path(
             &tags,
             &format!("Track {:02}", self.track),
-            "flac",
+            format.extension(),
             self.disc_total > 1,
             &LayoutOptions::default(),
         );
         parts.iter().fold(library.to_path_buf(), |p, c| p.join(c))
+    }
+}
+
+/// 取り込んだ曲を保存する形式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RipFormat {
+    #[default]
+    Flac,
+    Wav,
+}
+
+impl RipFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            RipFormat::Flac => "flac",
+            RipFormat::Wav => "wav",
+        }
+    }
+}
+
+/// CD の音（16bit・2ch・44.1kHz）をそのまま WAV にする。
+pub struct WavWriter {
+    out: Option<BufWriter<File>>,
+    part: PathBuf,
+    target: PathBuf,
+}
+
+impl WavWriter {
+    /// `target` に書く準備をする。`total_frames` は 1ch あたりのサンプル数。
+    pub fn create(target: &Path, total_frames: u64) -> io::Result<WavWriter> {
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut part = target.as_os_str().to_owned();
+        part.push(".mto-part");
+        let part = PathBuf::from(part);
+        let mut out = BufWriter::with_capacity(1 << 20, File::create(&part)?);
+        let data = (total_frames * 4) as u32;
+        out.write_all(b"RIFF")?;
+        out.write_all(&(36 + data).to_le_bytes())?;
+        out.write_all(b"WAVEfmt ")?;
+        out.write_all(&16u32.to_le_bytes())?;
+        out.write_all(&1u16.to_le_bytes())?; // PCM
+        out.write_all(&2u16.to_le_bytes())?;
+        out.write_all(&44_100u32.to_le_bytes())?;
+        out.write_all(&(44_100u32 * 4).to_le_bytes())?;
+        out.write_all(&4u16.to_le_bytes())?;
+        out.write_all(&16u16.to_le_bytes())?;
+        out.write_all(b"data")?;
+        out.write_all(&data.to_le_bytes())?;
+        Ok(WavWriter {
+            out: Some(out),
+            part,
+            target: target.to_path_buf(),
+        })
+    }
+
+    /// CD から読んだままのバイト列（16bit リトルエンディアン、左右交互）を足す。
+    pub fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
+        self.out.as_mut().expect("書き終えたあとは書かない").write_all(pcm)
+    }
+
+    /// 書き終えて本当の名前にする。
+    pub fn finish(mut self) -> io::Result<PathBuf> {
+        if let Some(mut out) = self.out.take() {
+            out.flush()?;
+        }
+        std::fs::rename(&self.part, &self.target)?;
+        Ok(self.target.clone())
+    }
+}
+
+impl Drop for WavWriter {
+    fn drop(&mut self) {
+        self.out.take();
+        if !self.target.exists() || self.part.exists() {
+            let _ = std::fs::remove_file(&self.part);
+        }
+    }
+}
+
+/// FLAC か WAV か（保存先の拡張子で決める）。
+enum AnyWriter {
+    Flac(FlacWriter),
+    Wav(WavWriter),
+}
+
+impl AnyWriter {
+    fn create(target: &Path, total_frames: u64) -> io::Result<AnyWriter> {
+        let wav = target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+        Ok(if wav {
+            AnyWriter::Wav(WavWriter::create(target, total_frames)?)
+        } else {
+            AnyWriter::Flac(FlacWriter::create(target, total_frames)?)
+        })
+    }
+    fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
+        match self {
+            AnyWriter::Flac(w) => w.write(pcm),
+            AnyWriter::Wav(w) => w.write(pcm),
+        }
+    }
+    fn finish(self) -> io::Result<PathBuf> {
+        match self {
+            AnyWriter::Flac(w) => w.finish(),
+            AnyWriter::Wav(w) => w.finish(),
+        }
     }
 }
 
@@ -340,7 +455,7 @@ const CHUNK_SECTORS: u32 = 26;
 /// 読めなかったときに、1セクタずつ試し直す回数。
 const RETRIES: u32 = 5;
 
-/// 1曲を読んで FLAC にする。読めないセクタを無音で埋めることはせず、失敗として返す。
+/// 1曲を読んで FLAC（`target` の拡張子が `.wav` なら WAV）にする。読めないセクタを無音で埋めることはせず、失敗として返す。
 /// `progress(読んだセクタ, 全セクタ)`。`cancel()` が true になったら途中でやめる（書きかけは消す）。
 pub fn rip_track(
     src: &mut dyn SectorSource,
@@ -355,7 +470,7 @@ pub fn rip_track(
         .track_range(number)
         .ok_or_else(|| io::Error::other(format!("{number} 曲目はありません")))?;
     let total = end - start;
-    let mut w = FlacWriter::create(target, total as u64 * SAMPLES_PER_SECTOR as u64)?;
+    let mut w = AnyWriter::create(target, total as u64 * SAMPLES_PER_SECTOR as u64)?;
     let mut buf = vec![0u8; CHUNK_SECTORS as usize * SECTOR_BYTES];
     let mut lba = start;
     while lba < end {
@@ -397,9 +512,17 @@ pub fn rip_track(
     w.finish()
 }
 
-/// 取り込んだ FLAC にタグ（Vorbis コメント）とジャケットを書く。
+/// 取り込んだ曲にタグとジャケットを書く。FLAC は Vorbis コメント、
+/// WAV は ID3v2 と RIFF INFO（UTF-8。INFO はジャケットなしの主な項目だけ）。
 pub fn write_tags(path: &Path, meta: &RipMeta, cover: Option<&[u8]>) -> io::Result<()> {
-    let mut tag = Tag::new(TagType::VorbisComments);
+    let wav = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+    let mut tag = Tag::new(if wav {
+        TagType::Id3v2
+    } else {
+        TagType::VorbisComments
+    });
     tag.set_title(meta.title.clone());
     tag.set_artist(meta.artist.clone());
     tag.set_album(meta.album.clone());
@@ -445,7 +568,24 @@ pub fn write_tags(path: &Path, meta: &RipMeta, cover: Option<&[u8]>) -> io::Resu
         tag.push_picture(pic);
     }
     tag.save_to_path(path, WriteOptions::default())
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+    if wav {
+        let mut items: Vec<([u8; 4], String)> = vec![
+            (*b"INAM", meta.title.clone()),
+            (*b"IART", meta.artist.clone()),
+            (*b"IPRD", meta.album.clone()),
+            (*b"ITRK", meta.track.to_string()),
+        ];
+        if let Some(d) = &meta.date {
+            items.push((*b"ICRD", d.clone()));
+        }
+        if let Some(g) = &meta.genre {
+            items.push((*b"IGNR", g.clone()));
+        }
+        items.retain(|(_, v)| !v.is_empty());
+        crate::riff::write_info(path, &items, encoding_rs::UTF_8)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -553,6 +693,23 @@ mod tests {
         assert!((at.seconds - 10.0 / 75.0).abs() < 1e-9);
         assert!(!t1.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        // WAV でも書ける。
+        let w = dir.join("02.wav");
+        let out = rip_track(&mut src, &toc, 2, &w, &|| false, &mut |_, _| {}).unwrap();
+        let meta = RipMeta {
+            title: "曲".into(),
+            artist: "歌手".into(),
+            album: "盤".into(),
+            track: 2,
+            ..Default::default()
+        };
+        write_tags(&out, &meta, None).unwrap();
+        let f = lofty::read_from_path(&out).unwrap();
+        assert_eq!(f.properties().duration().as_millis(), 800);
+        let info = crate::riff::read_info(&out).unwrap().expect("INFO");
+        assert_eq!(info.title.as_deref(), Some("曲"));
+        std::fs::remove_file(&out).unwrap();
 
         // 中断しても書きかけは残らない。
         assert!(rip_track(&mut src, &toc, 1, &t1, &|| true, &mut |_, _| {}).is_err());

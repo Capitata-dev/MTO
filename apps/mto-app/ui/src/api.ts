@@ -48,7 +48,15 @@ export interface Settings {
   devices: Record<string, DeviceSettings>;
   ignored: string[];
   ignored_names?: Record<string, string>;
+  cd: CdSettings;
+  notify: NotifySettings;
+  cache: CacheSettings;
 }
+
+export type RipFormat = "flac" | "wav";
+export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean }
+export interface NotifySettings { connect: boolean; sync_done: boolean }
+export interface CacheSettings { enabled: boolean; max_gb: number }
 
 export interface AlbumView { key: string; title: string; artist: string; year: string | null; tracks: number; bytes: number; added: number | null; genre: string | null; duration_ms: number }
 export interface TrackView { id: string; no: number | null; disc: number | null; title: string; artist: string | null; duration_ms: number; format: string }
@@ -166,6 +174,12 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setLibrary: (path: string) => invoke<Settings>("set_library", { path }),
   setFfmpeg: (path: string | null) => invoke<Settings>("set_ffmpeg", { path }),
+  setCdSettings: (cd: CdSettings) => invoke<Settings>("set_cd_settings", { cd }),
+  setNotify: (notify: NotifySettings) => invoke<Settings>("set_notify", { notify }),
+  setCache: (cache: CacheSettings) => invoke<Settings>("set_cache", { cache }),
+  cacheSize: () => invoke<number>("cache_size"),
+  cacheClear: () => invoke<number>("cache_clear"),
+  openDoc: (which: "license" | "third-party" | "privacy" | "github") => invoke<void>("open_doc", { which }),
   loadLibrary: (force: boolean) => invoke<LibraryView>("load_library", { force }),
   albumCover: (key: string) => invoke<string | null>("album_cover", { key }),
   listDevices: () => invoke<DeviceView[]>("list_devices"),
