@@ -3,6 +3,11 @@
 //! 送り先は文字列で表す。
 //! - `drive:F:` … ドライブ文字で見える取り外せるドライブ
 //! - `mtp:<PnP ID>|<保存領域のオブジェクト ID>` … MTP 機器の保存領域
+//! - `phonelink:<フォルダ>` … モバイル連携のスマホ（`C:\Users\<名前>\CrossDevice\Pixel 7a`）
+//! - `aoa:<シリアル番号>` … AOA でつなぐスマホ（開くとアクセサリーモードに切り替える）
+//!
+//! `list_targets` は有線のドライブと MTP だけを返す。モバイル連携と AOA は、開くだけで
+//! スマホの状態を変えたり（AOA）、目印が読めなかったり（モバイル連携）するので、`list_routes` で別に返す。
 
 use crate::storage::{DriveStorage, MtpStorage};
 use crate::{msc, mtp};
@@ -77,8 +82,66 @@ pub fn list_targets() -> Vec<TargetInfo> {
     out
 }
 
+/// モバイル連携と AOA の送り先。開かずに分かることだけ。
+#[derive(Debug, Clone, Serialize)]
+pub struct RouteInfo {
+    /// 開くときに渡す文字列（`phonelink:<フォルダ>` か `aoa:<シリアル番号>`）。
+    pub target: String,
+    /// `phonelink` か `aoa`。
+    pub transport: &'static str,
+    /// 機種名（モバイル連携はフォルダ名、AOA は USB の製品名。分からなければ空）。
+    pub device_name: String,
+    /// AOA: すでにアクセサリーモードか。
+    pub accessory: bool,
+    /// モバイル連携: 設定の `links` のキー（`settings::phone_link_key`）。AOA は None。
+    pub link_key: Option<String>,
+    /// モバイル連携: 書き込む先（C:）の空き。
+    pub free_bytes: Option<u64>,
+}
+
+/// モバイル連携と AOA の送り先の一覧。スマホには触れない（AOA に切り替えない）。
+pub fn list_routes() -> Vec<RouteInfo> {
+    let mut out = Vec::new();
+    for r in crate::phonelink::list_roots() {
+        out.push(RouteInfo {
+            target: format!("phonelink:{}", r.folder.to_string_lossy()),
+            transport: "phonelink",
+            device_name: r.name.clone(),
+            accessory: false,
+            link_key: Some(mto_core::settings::phone_link_key(&r.folder)),
+            free_bytes: crate::msc::free_bytes(&r.folder.to_string_lossy()),
+        });
+    }
+    for p in crate::aoa::list_phones() {
+        out.push(RouteInfo {
+            target: format!("aoa:{}", p.serial),
+            transport: "aoa",
+            device_name: p.product.clone(),
+            accessory: p.accessory,
+            link_key: None,
+            free_bytes: None,
+        });
+    }
+    out
+}
+
 /// 送り先を開く。
 pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
+    if let Some(folder) = target.strip_prefix("phonelink:") {
+        let root = crate::phonelink::list_roots()
+            .into_iter()
+            .find(|r| r.folder.to_string_lossy().eq_ignore_ascii_case(folder))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "モバイル連携のスマホが見つかりません。スマホ連携で「エクスプローラーにモバイルデバイスを表示」をオンにしてください",
+                )
+            })?;
+        return Ok(Box::new(crate::phonelink::PhoneLinkStorage::new(root)));
+    }
+    if let Some(serial) = target.strip_prefix("aoa:") {
+        return Ok(Box::new(crate::aoa::AoaStorage::connect(serial)?));
+    }
     if let Some(letter) = target.strip_prefix("drive:") {
         let vol = msc::list_volumes()
             .into_iter()

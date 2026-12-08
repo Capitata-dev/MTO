@@ -98,6 +98,10 @@ pub struct ExtraTags {
     pub date: Option<String>,
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// テンポ（BPM）。自動プレイリストの「雰囲気」で使う。
+    pub bpm: Option<u32>,
+    /// ムードのタグ（`Calm` など、そのままの文字）。
+    pub mood: Option<String>,
     /// 元の WAV の RIFF INFO の文字コード（UTF-8 以外のとき。`Shift_JIS` など）。
     pub info_encoding: Option<&'static str>,
 }
@@ -238,6 +242,11 @@ fn read_tags(track: &mut Track) {
             ),
             genre: s(tag.genre()),
             composer: clean(tag.get_string(ItemKey::Composer).map(str::to_string)),
+            bpm: tag
+                .get_string(ItemKey::IntegerBpm)
+                .or_else(|| tag.get_string(ItemKey::Bpm))
+                .and_then(parse_bpm),
+            mood: clean(tag.get_string(ItemKey::Mood).map(str::to_string)),
             info_encoding: None,
         };
     }
@@ -262,6 +271,18 @@ fn read_tags(track: &mut Track) {
     ]) {
         track.tags_repaired = true;
     }
+}
+
+/// BPM のタグを数にする（`120`、`120.5`、`120 BPM` など）。0 や大きすぎる値は無いものとする。
+fn parse_bpm(v: &str) -> Option<u32> {
+    let n: String = v
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let f: f64 = n.parse().ok()?;
+    let r = f.round() as u32;
+    (20..=400).contains(&r).then_some(r)
 }
 
 /// RIFF INFO の値で、足りないところを埋める。

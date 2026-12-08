@@ -1,5 +1,6 @@
 //! Music Take-Out (MTO) の中心部分。OS に依存しない。
 
+pub mod browse;
 pub mod covers;
 pub mod discid;
 pub mod format;
@@ -8,6 +9,7 @@ pub mod library;
 pub mod marker;
 pub mod musicbrainz;
 pub mod pc_manifest;
+pub mod playlist;
 pub mod props;
 pub mod queue;
 pub mod register;

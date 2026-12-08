@@ -75,6 +75,13 @@ pub struct DeviceSettings {
     /// WAV の RIFF INFO の文字コード（既定は UTF-8）。
     #[serde(default)]
     pub info_encoding: crate::retag::InfoEncoding,
+    /// アップサンプリングの上限のサンプルレート（例: 192000）。None なら上げない。
+    /// 可逆の曲を FLAC で送るときだけ使う（`format::decide_full`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upsample: Option<u32>,
+    /// 機器に入れるプレイリストの id（`playlist::PlaylistStore`）。選んだプレイリストの曲も同期の範囲に入る。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playlists: Vec<String>,
     /// 入れる範囲（既定はライブラリ全部）。
     #[serde(default)]
     pub scope: Scope,
@@ -276,6 +283,8 @@ mod tests {
                 preset: PresetName::Original,
                 music_dir: "Music".into(),
                 info_encoding: Default::default(),
+                upsample: Some(192_000),
+                playlists: vec!["p-1".into()],
                 scope: Scope::default(),
                 on_connect: OnConnect::Auto,
                 last_sync: None,

@@ -245,6 +245,74 @@ pub fn decide_with(
     }
 }
 
+/// `decide_with` に、アップサンプリングを足した版。
+///
+/// `upsample` は、上げる先のサンプルレートの上限（例: 192000）。可逆の曲を FLAC で送るときだけ、
+/// 元と同じ系列（44.1k 系 / 48k 系）で、この上限と機器の上限の両方に収まる最大のレートへ上げる。
+/// ビット深度は 24 bit にする。非可逆で送る曲と、すでにそれ以上のレートの曲には何もしない。
+pub fn decide_full(
+    track: &Track,
+    preset: Preset,
+    cap: &Capability,
+    info: InfoEncoding,
+    upsample: Option<u32>,
+) -> Decision {
+    let d = decide_with(track, preset, cap, info);
+    match upsample {
+        Some(max) => upsample_decision(track, d, cap, max),
+        None => d,
+    }
+}
+
+fn upsample_decision(track: &Track, d: Decision, cap: &Capability, max: u32) -> Decision {
+    let codec = Codec::of(track.format);
+    // 元が非可逆なら上げても音は増えない。DSD は別の決まり（176.4kHz の FLAC）に任せる。
+    if !codec.is_lossless() || codec == Codec::Dsd || !cap.plays(Codec::Flac) {
+        return d;
+    }
+    let src_rate = track.sample_rate.unwrap_or(44_100);
+    let (out_rate, out_depth) = match &d {
+        Decision::Copy | Decision::Retag(_) => (src_rate, track.bit_depth.unwrap_or(16)),
+        Decision::Encode(e) if e.codec == Codec::Flac => (
+            e.sample_rate.unwrap_or(src_rate),
+            e.bit_depth.unwrap_or(track.bit_depth.unwrap_or(16)),
+        ),
+        // MP3 / Opus などにする曲は上げない。
+        Decision::Encode(_) => return d,
+    };
+    let target = family_max(src_rate, max.min(cap.max_sample_rate));
+    if target <= out_rate {
+        return d;
+    }
+    Decision::Encode(Encode {
+        codec: Codec::Flac,
+        sample_rate: Some(target),
+        bit_depth: Some(if cap.max_bit_depth >= 24 {
+            24
+        } else {
+            out_depth.min(16)
+        }),
+        bitrate_kbps: None,
+    })
+}
+
+/// 元と同じ系列で、上限以下の最大のレート。上限が系列の最初より低ければ元のまま。
+fn family_max(rate: u32, max: u32) -> u32 {
+    let base = if rate.is_multiple_of(44_100) {
+        44_100
+    } else {
+        48_000
+    };
+    if max < base {
+        return rate;
+    }
+    let mut r = base;
+    while r * 2 <= max {
+        r *= 2;
+    }
+    r.max(rate.min(max))
+}
+
 fn decide_format(track: &Track, preset: Preset, cap: &Capability) -> Decision {
     let codec = Codec::of(track.format);
     let rate = track.sample_rate.unwrap_or(44_100);
@@ -641,6 +709,85 @@ mod tests {
         assert!(matches!(
             decide(&t, Preset::Flac, &Capability::android()),
             Decision::Encode(_)
+        ));
+    }
+
+    #[test]
+    fn upsampling_raises_lossless_within_the_family_and_limits() {
+        let cap = Capability::dap();
+        // CD の FLAC → 176.4kHz / 24bit（192k を上限にしても 44.1k 系のまま）。
+        assert_eq!(
+            decide_full(
+                &track(AudioFormat::Flac, 44_100, 16),
+                Preset::Original,
+                &cap,
+                InfoEncoding::default(),
+                Some(192_000)
+            ),
+            flac(176_400, 24)
+        );
+        // 48k 系は 192k へ。
+        assert_eq!(
+            decide_full(
+                &track(AudioFormat::Wav, 48_000, 24),
+                Preset::Flac,
+                &cap,
+                InfoEncoding::default(),
+                Some(192_000)
+            ),
+            flac(192_000, 24)
+        );
+        // 機器の上限（Android は 192k）と、すでに高い曲。
+        assert_eq!(
+            decide_full(
+                &track(AudioFormat::Flac, 192_000, 24),
+                Preset::Original,
+                &Capability::android(),
+                InfoEncoding::default(),
+                Some(192_000)
+            ),
+            Decision::Copy
+        );
+        // 上限が 96k なら 44.1k は 88.2k。
+        assert_eq!(
+            decide_full(
+                &track(AudioFormat::Flac, 44_100, 16),
+                Preset::Original,
+                &cap,
+                InfoEncoding::default(),
+                Some(96_000)
+            ),
+            flac(88_200, 24)
+        );
+    }
+
+    #[test]
+    fn upsampling_leaves_lossy_and_mp3_alone() {
+        let cap = Capability::dap();
+        let mp3 = track(AudioFormat::Mp3, 44_100, 16);
+        assert_eq!(
+            decide_full(
+                &mp3,
+                Preset::Original,
+                &cap,
+                InfoEncoding::default(),
+                Some(192_000)
+            ),
+            Decision::Copy
+        );
+        let d = decide_full(
+            &track(AudioFormat::Flac, 44_100, 16),
+            Preset::Mp3,
+            &cap,
+            InfoEncoding::default(),
+            Some(192_000),
+        );
+        assert!(matches!(
+            d,
+            Decision::Encode(Encode {
+                codec: Codec::Mp3,
+                ..
+            })
         ));
     }
 

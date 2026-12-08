@@ -140,6 +140,15 @@ impl Ffmpeg {
             }
         }
         if let Some(r) = e.sample_rate {
+            // レートを変えるときは、FFmpeg の標準の変換器（swr）を長めのフィルターで使う。
+            // 上げるときも下げるときも、聞こえる帯域の端まで平らに保つため。
+            a.extend(
+                [
+                    "-af",
+                    "aresample=filter_size=64:phase_shift=10:cutoff=0.97:dither_method=triangular",
+                ]
+                .map(String::from),
+            );
             a.extend(["-ar".into(), r.to_string()]);
         }
         // 出力の形式は拡張子ではなく明示する（書きかけは .part なので）。

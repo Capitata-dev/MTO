@@ -20,7 +20,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -82,6 +82,10 @@ struct Shared {
     flush_ack: AtomicU64,
     /// 出力のサンプリング周波数。
     rate: AtomicU64,
+    /// 音量（0.0〜1.0 の f32 をビットのまま入れる）。画面のつまみの位置で、掛ける倍率はその 2 乗。
+    volume: AtomicU32,
+    /// 最後に再生の記録へ書いた曲（同じ曲を何度も数えないため）。
+    recorded: Mutex<Option<(String, u64)>>,
 }
 
 /// 再生の状態（アプリに1つ）。
@@ -102,9 +106,15 @@ pub struct PlayerView {
     playing: bool,
     shuffle: bool,
     repeat: Repeat,
+    /// 音量（0.0〜1.0）。
+    volume: f32,
 }
 
 impl Shared {
+    fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+
     fn view(&self) -> PlayerView {
         let ctl = self.ctl.lock().unwrap();
         let c = self.consumed.load(Ordering::Acquire);
@@ -140,6 +150,7 @@ impl Shared {
             playing: mark.is_some() && !ended && !self.paused.load(Ordering::Relaxed),
             shuffle: ctl.queue.shuffle(),
             repeat: ctl.queue.repeat(),
+            volume: self.volume(),
         }
     }
 
@@ -246,13 +257,16 @@ where
                     out.fill(T::from_sample(0.0));
                     return;
                 }
+                // つまみの位置の 2 乗を掛ける（耳に自然な変わり方に近い）。
+                let v = shared.volume();
+                let gain = v * v;
                 for frames in out.chunks_mut(channels * (buf.len() / 2)) {
                     let want = frames.len() / channels * 2;
                     let got = cons.pop_slice(&mut buf[..want]);
                     shared.consumed.fetch_add(got as u64, Ordering::AcqRel);
                     for (i, frame) in frames.chunks_mut(channels).enumerate() {
                         let (l, r) = if i * 2 + 1 < got {
-                            (buf[i * 2], buf[i * 2 + 1])
+                            (buf[i * 2] * gain, buf[i * 2 + 1] * gain)
                         } else {
                             (0.0, 0.0)
                         };
@@ -430,12 +444,32 @@ fn flush(shared: &Shared) {
     }
 }
 
+/// 再生の記録に書くまでに聞く長さ（曲の半分か 30 秒の短いほう）。
+fn counts_as_played(pos_ms: u64, len_ms: u64) -> bool {
+    pos_ms >= (len_ms / 2).clamp(1, 30_000)
+}
+
 /// 画面に状態を送る（再生中は 0.25 秒ごと、止まっていれば変わったときだけ）。
+/// 曲をしばらく聞いたら、再生の記録（自動プレイリストの「久しぶりの曲」に使う）に書く。
 fn ticker(shared: Arc<Shared>, app: AppHandle) {
     let mut last: Option<PlayerView> = None;
     loop {
         std::thread::sleep(Duration::from_millis(250));
         let v = shared.view();
+        if let (Some(id), true) = (&v.id, v.playing)
+            && counts_as_played(v.pos_ms, v.len_ms)
+        {
+            // 同じ曲でも、頭からもう一度聞いたら数える（位置が戻ったことで見分ける）。
+            let mut rec = shared.recorded.lock().unwrap();
+            let again = match rec.as_ref() {
+                Some((rid, at)) => rid != id || v.pos_ms + 1000 < *at,
+                None => true,
+            };
+            if again {
+                crate::lists::record_play(&app, id);
+            }
+            *rec = Some((id.clone(), v.pos_ms));
+        }
         if last.as_ref() != Some(&v) {
             let _ = app.emit("player", v.clone());
             last = Some(v);
@@ -487,6 +521,8 @@ fn spawn_engine() -> Res<Arc<Shared>> {
         flush_req: AtomicU64::new(0),
         flush_ack: AtomicU64::new(0),
         rate: AtomicU64::new(48_000),
+        volume: AtomicU32::new(1.0f32.to_bits()),
+        recorded: Mutex::new(None),
     });
     let prod = open_output(shared.clone())?;
     let s = shared.clone();
@@ -784,6 +820,88 @@ fn resync(shared: &Shared, ctl: &mut Ctl) {
             shared.paused.store(paused, Ordering::Relaxed);
         }
     }
+}
+
+/// 音量を変える（0.0〜1.0）。
+#[tauri::command]
+pub fn player_set_volume(
+    app: AppHandle,
+    player: State<'_, PlayerState>,
+    volume: f32,
+) -> Res<PlayerView> {
+    let shared = player.ensure(&app)?;
+    let v = if volume.is_finite() {
+        volume.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    shared.volume.store(v.to_bits(), Ordering::Relaxed);
+    Ok(shared.view())
+}
+
+/// 止める（列はそのまま。もう一度「再生」で今の曲の頭から）。
+#[tauri::command]
+pub fn player_stop(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
+    let Some(shared) = player.get() else {
+        return Ok(None);
+    };
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        if let Some((m, _)) = shared.heard(&ctl) {
+            ctl.queue.set_position(m.queue_pos);
+        }
+        shared.stop(&mut ctl);
+    }
+    Ok(Some(shared.view()))
+}
+
+/// 再生待ちの列の 1 曲。
+#[derive(Serialize)]
+pub struct QueueItem {
+    id: String,
+    title: String,
+    artist: String,
+    album_key: String,
+    len_ms: u64,
+}
+
+/// 再生待ちの列（再生する順）と、今の曲が何番目か。
+#[derive(Serialize)]
+pub struct QueueView {
+    items: Vec<QueueItem>,
+    current: Option<usize>,
+}
+
+#[tauri::command]
+pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
+    let Some(shared) = player.get() else {
+        return QueueView {
+            items: Vec::new(),
+            current: None,
+        };
+    };
+    let ctl = shared.ctl.lock().unwrap();
+    // 先読みで進んだ位置ではなく、聞こえている曲の位置。
+    let current = shared
+        .heard(&ctl)
+        .map(|(m, _)| m.queue_pos)
+        .or_else(|| (!ctl.queue.is_empty()).then(|| ctl.queue.position()));
+    let items = ctl
+        .queue
+        .in_order()
+        .into_iter()
+        .map(|id| {
+            let info = ctl.tracks.get(id);
+            QueueItem {
+                id: id.to_string(),
+                title: info.map(|i| i.title.clone()).unwrap_or_default(),
+                artist: info.map(|i| i.artist.clone()).unwrap_or_default(),
+                album_key: info.map(|i| i.album_key.clone()).unwrap_or_default(),
+                len_ms: info.map_or(0, |i| i.len_ms),
+            }
+        })
+        .collect();
+    QueueView { items, current }
 }
 
 /// 今の状態（画面を開き直したとき用）。
