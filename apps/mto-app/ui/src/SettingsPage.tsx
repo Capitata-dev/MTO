@@ -29,6 +29,7 @@ export function SettingsPage(props: {
   onChange: (s: Settings) => void;
   onChooseLibrary: (path: string) => void;
   onEditDevice: (d: DeviceView) => void;
+  onTour: () => void;
 }) {
   const { settings } = props;
   const [tab, setTab] = useState<Tab>("library");
@@ -160,6 +161,13 @@ export function SettingsPage(props: {
             {version && <span className="rd tnum">{t.versionText(version)}</span>}
           </span>
           <span />
+        </div>
+        <div className="srow">
+          <span className="rl">
+            <span className="rt">{t.tourRow}</span>
+            <span className="rd">{t.tourRowSub}</span>
+          </span>
+          <Button className="w1" onClick={props.onTour}>{t.tourShow}</Button>
         </div>
       </div>
     </main>

@@ -6,6 +6,7 @@ import { api, type CdDriveView, type DeviceStatus, type DeviceView, type Library
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
+import { Tour, tourDone } from "./Tour";
 import { DeletePlaylistPop, PlaylistDetail, PlaylistEditDialog, PlaylistNameDialog } from "./PlaylistDetail";
 import { Player, usePlayer } from "./Player";
 import { ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
@@ -69,6 +70,11 @@ export function App() {
   // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
   const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
   const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
+  // 初回ツアー。ライブラリのフォルダーを決めてから、見ていなければ出す。
+  const [tour, setTour] = useState(false);
+  useEffect(() => {
+    if (settings?.library && !tourDone()) setTour(true);
+  }, [settings?.library]);
   const [removeOf, setRemoveOf] = useState<DeviceView | null>(null);
   const [removing, setRemoving] = useState(false);
   const [editOf, setEditOf] = useState<{ p: PlaylistSummary; mode: "edit" | "add" } | null>(null);
@@ -512,7 +518,7 @@ export function App() {
         )}
 
         <nav className="side">
-          <div className="grp">
+          <div className="grp" data-tour="library">
             <span className="t-cap">LIBRARY</span>
             <button type="button" className="nav-a" aria-current={view.kind === "albums" || view.kind === "album" ? "page" : undefined} onClick={() => setView({ kind: "albums" })}>
               <Icon name="album" />
@@ -523,7 +529,7 @@ export function App() {
               {t.playlists}
             </button>
             {cdDrive && (
-              <button type="button" className="nav-a" aria-current={view.kind === "cd" ? "page" : undefined} onClick={() => setView({ kind: "cd" })}>
+              <button type="button" className="nav-a" data-tour="cd" aria-current={view.kind === "cd" ? "page" : undefined} onClick={() => setView({ kind: "cd" })}>
                 <Icon name="input" />
                 {t.importCd}
                 <span style={{ flex: 1 }} />
@@ -531,7 +537,7 @@ export function App() {
               </button>
             )}
           </div>
-          <div className="grp">
+          <div className="grp" data-tour="devices">
             <span className="t-cap">DEVICES</span>
             {devices?.length === 0 && (
               <div className="v16" style={{ padding: "8px 24px", gap: 4 }}>
@@ -607,6 +613,10 @@ export function App() {
             onChange={setSettings}
             onChooseLibrary={chooseLibrary}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
+            onTour={() => {
+              setView({ kind: "albums" });
+              setTour(true);
+            }}
           />
         ) : view.kind === "cd" && cdDrive ? (
           <CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} onImported={() => void loadLibrary(true)} />
@@ -730,6 +740,7 @@ export function App() {
           }}
         />
       )}
+      {tour && <Tour onClose={() => setTour(false)} />}
       {removeOf && (
         <ConfirmPop
           icon="delete"

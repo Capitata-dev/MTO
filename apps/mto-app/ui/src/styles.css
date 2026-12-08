@@ -235,6 +235,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 .topbar .search { width: 360px; max-width: 100%; }
 /* 検索の曲の候補：検索の欄の 4 px 下に、欄の左端にそろえて 480 px。8 曲より多いときは中でスクロール */
 .search-wrap { position: relative; min-width: 0; }
+/* 初回ツアー：通知と同じポップアップを、説明する場所のそばに出す */
+.c-pop.tour { position: fixed; z-index: 40; }
+.c-pop.tour > .acts { justify-content: space-between; align-items: center; }
+.c-pop.tour > .acts > .c-btn { flex: none; }
+.c-pop.tour .marks { display: flex; flex-direction: column; gap: 8px; }
+.c-pop.tour .marks > span, .c-pop.tour .kinds > span { display: flex; align-items: center; gap: 8px; line-height: 21px; }
+.c-pop.tour .kinds { display: flex; gap: 16px; }
+.c-pop.tour .step { font-size: 12px; line-height: 18px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .c-menu.sr { left: 0; top: 36px; width: 480px; max-width: calc(100vw - 32px); max-height: 392px; overflow-y: auto; }
 .sr .row { display: grid; grid-template-columns: 32px minmax(0, 1fr) max-content; gap: 12px; align-items: center; height: 48px; flex-shrink: 0; padding: 0 12px; border: 0; background: transparent; color: var(--silver-hi); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .sr .row:hover, .sr .row:focus-visible { background: var(--f1); outline: none; }
