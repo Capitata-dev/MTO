@@ -62,12 +62,15 @@ Foundation, BSD 3-Clause License), built from source through the
 `libflac-sys` crate (BSD 3-Clause License). Only the library is built; the
 FLAC command-line programs, which are under the GPL, are not.
 
-## Playback: cpal and ringbuf
+## Playback: cpal, ringbuf and rubato
 
 Songs are played through cpal (Copyright the cpal contributors, Apache
 License 2.0), which sends the sound to Windows' default output, and ringbuf
 (Copyright Alexey Gerasev, MIT License or Apache License 2.0). The songs are
-decoded by FFmpeg, run as a separate program as described below.
+decoded by FFmpeg, run as a separate program as described below, at their own
+sample rate. When it differs from the output's, rubato (Copyright Henrik
+Enquist, MIT License or Apache License 2.0) converts it, with RustFFT and
+realfft (MIT License or Apache License 2.0).
 
 ## CD lookups: ureq, native-tls, sha1, base64
 

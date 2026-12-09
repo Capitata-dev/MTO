@@ -8,6 +8,7 @@ mod cd;
 mod lists;
 mod player;
 mod props;
+mod resample;
 
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};

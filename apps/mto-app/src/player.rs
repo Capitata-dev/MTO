@@ -6,8 +6,10 @@
 //!   そのため再生の順番は聞こえている曲より先に進む。画面に出す曲と位置は、バッファの中の
 //!   「ここから次の曲」の印と、流し終えた量から求める。
 //! - 一時停止はストリームを止めずに無音を流す（輪のバッファを空にするときに待てるように）。
-//! - 出力は Windows の共有モードなので、機器の今のサンプリング周波数に合わせてほどく。
+//! - 出力は Windows の共有モードなので、機器の今のサンプリング周波数に合わせる。曲は元の周波数のまま
+//!   ほどき、違えば rubato で変換する（resample.rs）。元の周波数が分からない曲だけ FFmpeg に変換させる。
 
+use crate::resample::Converter;
 use crate::{AppState, Res, blocking, ensure_library, err, find_ffmpeg, rel_key};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
@@ -38,6 +40,8 @@ struct TrackInfo {
     title: String,
     artist: String,
     album_key: String,
+    /// 元のサンプリング周波数。分からなければ None（そのときは FFmpeg に出力の周波数でほどかせる）。
+    rate: Option<u32>,
 }
 
 /// バッファの中の「ここから次の曲」の印。
@@ -379,7 +383,10 @@ fn pump(
     rate: u32,
     generation: u64,
 ) -> Pumped {
-    let Ok(mut child) = ff.decode(&info.path, start_ms, rate) else {
+    // 元の周波数でほどき、出力と違えば rubato で変換する。
+    let src_rate = info.rate.unwrap_or(rate);
+    let mut conv = Converter::new(src_rate, rate);
+    let Ok(mut child) = ff.decode(&info.path, start_ms, src_rate) else {
         return Pumped::Failed;
     };
     let Some(mut out) = child.stdout.take() else {
@@ -390,42 +397,57 @@ fn pump(
     let mut carry = 0usize;
     let mut samples = vec![0f32; bytes.len() / 4];
     let mut any = false;
+    // 変換したものをバッファに入れる。曲が替わった（世代が変わった）ら false。
+    let mut emit = |data: &[f32]| -> bool {
+        let mut done = 0;
+        while done < data.len() {
+            if shared.generation.load(Ordering::Acquire) != generation {
+                return false;
+            }
+            let k = prod.push_slice(&data[done..]);
+            shared.pushed.fetch_add(k as u64, Ordering::AcqRel);
+            done += k;
+            if done < data.len() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        true
+    };
     let result = loop {
         if shared.generation.load(Ordering::Acquire) != generation {
             break Pumped::Interrupted;
         }
         let n = match out.read(&mut bytes[carry..]) {
             Ok(0) => {
-                break if any {
-                    Pumped::Finished
-                } else {
-                    Pumped::Failed
-                };
+                if !any {
+                    break Pumped::Failed;
+                }
+                // 2ch の途中で切れた端は捨て、変換器に残った分を押し出す。
+                if let Some(c) = conv.as_mut()
+                    && !c.finish(&mut emit)
+                {
+                    break Pumped::Interrupted;
+                }
+                break Pumped::Finished;
             }
             Ok(n) => n,
             Err(_) => break Pumped::Failed,
         };
         any = true;
         let total = carry + n;
-        let whole = total / 4;
+        // 2ch 分（8 バイト）ずつ区切る。
+        let whole = total / 8 * 2;
         for (i, s) in samples[..whole].iter_mut().enumerate() {
             *s = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         }
         carry = total - whole * 4;
         bytes.copy_within(whole * 4..total, 0);
-        let mut done = 0;
-        while done < whole {
-            if shared.generation.load(Ordering::Acquire) != generation {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Pumped::Interrupted;
-            }
-            let k = prod.push_slice(&samples[done..whole]);
-            shared.pushed.fetch_add(k as u64, Ordering::AcqRel);
-            done += k;
-            if done < whole {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+        let ok = match conv.as_mut() {
+            Some(c) => c.push(&samples[..whole], &mut emit),
+            None => emit(&samples[..whole]),
+        };
+        if !ok {
+            break Pumped::Interrupted;
         }
     };
     let _ = child.kill();
@@ -552,6 +574,7 @@ fn info_of(t: &library::Track) -> TrackInfo {
             .or_else(|| t.tags.album_artist.clone())
             .unwrap_or_default(),
         album_key: library::album_key(t),
+        rate: t.sample_rate,
     }
 }
 
@@ -938,6 +961,7 @@ mod tests {
                         title: id.clone(),
                         artist: String::new(),
                         album_key: String::new(),
+                        rate: Some(44_100),
                     },
                 );
                 ids.push(id);
@@ -1036,6 +1060,7 @@ mod tests {
                         title: String::new(),
                         artist: String::new(),
                         album_key: String::new(),
+                        rate: Some(44_100),
                     },
                 );
             }
