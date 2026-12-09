@@ -64,6 +64,11 @@ export function PlaylistDetail(props: {
             key={`${i}-${s.id}`}
             className="trow pl"
             tabIndex={0}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/x-mto-song", s.id);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
             aria-current={s.id === props.playingId ? "true" : undefined}
             onDoubleClick={() => props.onPlay(i)}
             onContextMenu={(e) => {

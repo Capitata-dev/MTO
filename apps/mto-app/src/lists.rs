@@ -24,6 +24,16 @@ pub fn record_play(app: &AppHandle, id: &str) {
     let _ = state.update_playlists(|s| s.record_play(id, now_secs()));
 }
 
+/// アルバムの範囲の外でも機器に入れる曲（選んだプレイリストの曲と、1曲ずつ入れた曲）。
+pub fn device_extra_tracks(
+    state: &AppState,
+    dev: &mto_core::settings::DeviceSettings,
+) -> HashSet<String> {
+    let mut out = device_playlist_tracks(state, &dev.playlists);
+    out.extend(dev.songs.iter().cloned());
+    out
+}
+
 /// 機器ごとに選んだプレイリストの曲（同期の範囲に足す）。
 pub fn device_playlist_tracks(state: &AppState, playlists: &[String]) -> HashSet<String> {
     let store = state.playlists.lock().unwrap();

@@ -282,6 +282,11 @@ export function App() {
     setSettings(s);
     setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
   };
+  const setSongFor = async (id: string, song: string, include: boolean) => {
+    const s = await api.setSongIncluded(id, song, include);
+    setSettings(s);
+    setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
+  };
   const setDeviceLists = async (id: string, ids: string[]) => {
     const s = await api.setDevicePlaylists(id, [...new Set(ids)]);
     setSettings(s);
@@ -1006,6 +1011,11 @@ export function App() {
               onAddAuto={(e) => addAutoMenu(e, current)}
               onAutoMenu={(e, p) => autoOnDeviceMenu(e, current, p)}
               onOpenAuto={(p) => setAutoDialog({ edit: p })}
+              songs={allSongs}
+              onAddSong={(song) => current.id && void setSongFor(current.id, song, true)}
+              onRemoveAlbum={(key) => current.id && void toggleFor(current.id, key, false)}
+              onRemoveSong={(song) => current.id && void setSongFor(current.id, song, false)}
+              onRemoveAuto={(pid) => current.id && void setDeviceLists(current.id, (current.settings?.playlists ?? []).filter((x) => x !== pid))}
             />
           )}
           </section>

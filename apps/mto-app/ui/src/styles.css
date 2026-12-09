@@ -441,7 +441,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .home .strip { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 24px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent); }
 .home .grid { display: grid; grid-template-columns: repeat(auto-fill, 148px); gap: 24px; }
 .alb { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.alb > .cv { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 12px; border: 0; background: var(--f1) center / cover no-repeat; color: var(--text-3); font: inherit; font-size: 12px; text-align: center; cursor: pointer; overflow: hidden; }
+.alb > .cv, .alb > .cvw > .cv { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 12px; border: 0; background: var(--f1) center / cover no-repeat; color: var(--text-3); font: inherit; font-size: 12px; text-align: center; cursor: pointer; overflow: hidden; }
 .alb .a1 { font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }
 .alb .a2 { font-size: 12px; line-height: 18px; color: var(--text-2); margin-top: -8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .alb .mx4 { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 100%; aspect-ratio: 1; }
@@ -751,3 +751,19 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .cvb { display: flex; gap: 8px; }
 .sum { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
 .sum .t-sub { font-size: 13px; }
+
+/* 機器の中身（すべて見る）と「楽曲」の列。 */
+.dvb.scroll { overflow-y: auto; mask-image: none; }
+.dg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 14px; }
+.dg4 .cvw { position: relative; }
+.dg4 .cvw > .cv, .dg4 .cvw > .mx4 { width: 100%; aspect-ratio: 1; }
+.dg4 .xb { position: absolute; right: 4px; top: 4px; z-index: 2; width: 28px; height: 28px; display: none; place-items: center; background: rgba(11, 11, 13, 0.8); color: var(--text); border: 0; cursor: pointer; }
+.dg4 .alb:hover .xb, .dg4 .xb:focus-visible { display: grid; }
+.dsongs { display: flex; flex-direction: column; }
+.dsong { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 0.6fr) auto; gap: 12px; align-items: center; min-height: 36px; font-size: 13px; }
+.dsong i { width: 28px; height: 28px; display: block; background: var(--f1) center / cover no-repeat; }
+.dsong .t, .dsong .a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsong .a { color: var(--text-2); font-size: 12px; }
+.dsong .xs { visibility: hidden; }
+.dsong:hover .xs, .dsong .xs:focus-visible { visibility: visible; }
+.dg4 .mx4 { padding: 0; border: 0; cursor: pointer; }

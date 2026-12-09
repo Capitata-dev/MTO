@@ -70,6 +70,7 @@ const m0: DeviceSettings = {
   name: "M0 Pro", kind: "dap", preset: "flac", music_dir: "F:\\Music", info_encoding: "utf8", layout: "artist-album",
   scope: { kind: "albums", albums: ["album-0", "album-1", "album-2", "album-3", "album-5", "album-6", "album-8"] },
   playlists: ["auto-0", "auto-1"],
+  songs: [songRows[2].id, songRows[20].id, songRows[41].id],
   on_connect: "show", last_sync: { at: now - 3 * 3_600_000, copied: 92, failed: 0 }, last_seen: null,
 };
 const pixel: DeviceSettings = {
@@ -344,6 +345,14 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "list_devices": return devices();
       case "music_dirs": return [{ path: "F:\\Music", songs: 162, preferred: true }];
       case "register_device": return "new";
+      case "set_song_included": {
+        const d = settings.devices[a.id as string];
+        if (d) {
+          const rest = (d.songs ?? []).filter((x) => x !== a.song);
+          settings = { ...settings, devices: { ...settings.devices, [a.id as string]: { ...d, songs: a.include ? [...rest, a.song as string] : rest } } };
+        }
+        return settings;
+      }
       case "set_device_playlists": {
         const d = settings.devices[a.id as string];
         if (d) settings = { ...settings, devices: { ...settings.devices, [a.id as string]: { ...d, playlists: a.playlists as string[] } } };

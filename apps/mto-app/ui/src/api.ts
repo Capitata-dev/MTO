@@ -31,6 +31,8 @@ export interface DeviceSettings {
   scope: Scope;
   /** 機器に入れるプレイリスト（自動更新アルバムなど）の ID。 */
   playlists?: string[];
+  /** アルバムとは別に1曲ずつ入れた曲（曲の id）。 */
+  songs?: string[];
   on_connect: OnConnect;
   last_sync?: LastSync | null;
   last_seen?: SeenInfo | null;
@@ -213,6 +215,7 @@ export const api = {
   setAlbumIncluded: (id: string, key: string, include: boolean) => invoke<Settings>("set_album_included", { id, key, include }),
   setScope: (id: string, scope: Scope) => invoke<Settings>("set_scope", { id, scope }),
   setDevicePlaylists: (id: string, playlists: string[]) => invoke<Settings>("set_device_playlists", { id, playlists }),
+  setSongIncluded: (id: string, song: string, include: boolean) => invoke<Settings>("set_song_included", { id, song, include }),
   deviceStatus: (target: string, id: string, total: number, free: number) =>
     invoke<DeviceStatus>("device_status", { target, id, total, free }),
   estimatePresets: (kind: DeviceKind) => invoke<Record<PresetName, number>>("estimate_presets", { kind }),

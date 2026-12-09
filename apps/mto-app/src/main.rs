@@ -526,7 +526,7 @@ async fn album_plan(
         .ok_or("この機器はまだ登録されていません")?;
     let (full, _) = ensure_library(&state, false).await?;
     check_route(&state.snapshot(), &target, &id)?;
-    let extra = lists::device_playlist_tracks(&state, &dev.playlists);
+    let extra = lists::device_extra_tracks(&state, &dev);
     blocking(move || {
         let p = prepare(&full, &dev, &id, &target, &extra)?;
         let mut out = BTreeMap::new();
@@ -902,6 +902,24 @@ async fn set_album_included(
     })
 }
 
+/// 1曲ずつ機器に入れる／外す（機器の欄の「楽曲」）。
+#[tauri::command]
+fn set_song_included(
+    state: State<'_, AppState>,
+    id: String,
+    song: String,
+    include: bool,
+) -> Res<Settings> {
+    state.update(|s| {
+        if let Some(d) = s.devices.get_mut(&id) {
+            d.songs.retain(|x| x != &song);
+            if include {
+                d.songs.push(song);
+            }
+        }
+    })
+}
+
 /// アップサンプリングの上限のサンプルレートを決める（None で上げない）。
 #[tauri::command]
 fn set_device_upsample(state: State<'_, AppState>, id: String, rate: Option<u32>) -> Res<Settings> {
@@ -1099,7 +1117,7 @@ async fn device_status(
         .ok_or("この機器はまだ登録されていません")?;
     let (full, albums) = ensure_library(&state, false).await?;
     check_route(&settings, &target, &id)?;
-    let extra = lists::device_playlist_tracks(&state, &dev.playlists);
+    let extra = lists::device_extra_tracks(&state, &dev);
     let dev_id = id.clone();
     let st = blocking(move || {
         let p = prepare(&full, &dev, &dev_id, &target, &extra)?;
@@ -1443,7 +1461,7 @@ async fn start_sync(
         let (full, _) = ensure_library(&state, false).await?;
         let cancel = state.cancel.clone();
         let dev_id = id.clone();
-        let extra = lists::device_playlist_tracks(&state, &dev.playlists);
+        let extra = lists::device_extra_tracks(&state, &dev);
         let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
             let store = state.playlists.lock().unwrap();
             (
@@ -1884,6 +1902,7 @@ fn main() {
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             cd::cd_search,
+            set_song_included,
             newsongs::new_songs,
             newsongs::lookup_new_songs,
             newsongs::review_candidates,

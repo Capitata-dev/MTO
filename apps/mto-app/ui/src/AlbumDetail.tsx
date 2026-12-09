@@ -142,6 +142,11 @@ export function AlbumDetail(props: {
               key={tr.id}
               className="trow"
               tabIndex={0}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/x-mto-song", tr.id);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
               aria-current={tr.id === props.playingId ? "true" : undefined}
               onDoubleClick={() => props.onPlay(i)}
               onContextMenu={(e) => {

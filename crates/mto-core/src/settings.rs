@@ -82,6 +82,9 @@ pub struct DeviceSettings {
     /// 機器に入れるプレイリストの id（`playlist::PlaylistStore`）。選んだプレイリストの曲も同期の範囲に入る。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub playlists: Vec<String>,
+    /// アルバムとは別に1曲ずつ入れた曲（ライブラリからの相対パス、`/` 区切り）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub songs: Vec<String>,
     /// 機器の中でのフォルダーの分け方（既定はアーティスト › アルバム › 曲）。
     #[serde(default)]
     pub layout: crate::layout::FolderLayout,
