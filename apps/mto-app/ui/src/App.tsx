@@ -135,6 +135,8 @@ export function App() {
   /** 前に見たとき、つながっていた登録済みの機器。新しくつながったものに気づくため（最初は起動時）。 */
   const connectedBefore = useRef<Set<string> | null>(null);
   const syncRef = useRef<SyncState | null>(null);
+  /** 同期待ちの機器（2台目から）。 */
+  const [syncQueue, setSyncQueue] = useState<string[]>([]);
   syncRef.current = sync;
 
   const current = devices?.find((d) => deviceKey(d) === selected) ?? null;
@@ -327,6 +329,13 @@ export function App() {
   const startSync = (skipEncode = false, resume = false) => (current ? startSyncFor(current, skipEncode, resume) : Promise.resolve());
   const startSyncFor = async (dev: DeviceView, skipEncode = false, resume = false) => {
     if (!dev.id || !dev.info) return;
+    // ほかの機器を同期しているときは、同期待ちに並べる（終わったら順に始める）。
+    const run = syncRef.current;
+    if (run && !run.outcome && !run.error && run.deviceKey !== deviceKey(dev)) {
+      const k = deviceKey(dev);
+      setSyncQueue((q) => (q.includes(k) ? q : [...q, k]));
+      return;
+    }
     const target = dev.info.target;
     const id = dev.id;
     // 再開のときは、中止や切断までに送った分を引き継いで、続きから数える。
@@ -398,6 +407,11 @@ export function App() {
       return;
     }
     const busy = !!syncRef.current && !syncRef.current.outcome && !syncRef.current.error;
+    if (mode === "auto" && busy && !st.ffmpeg_missing) {
+      // ほかの機器を同期しているあいだは、同期待ちに並べる。
+      setSyncQueue((q) => (q.includes(key) ? q : [...q, key]));
+      return;
+    }
     if (mode === "auto" && !busy && !st.ffmpeg_missing) {
       setSelected(key);
       show({ kind: "auto", key, name });
@@ -426,6 +440,15 @@ export function App() {
       }),
     );
   }, [sync]);
+
+  // 同期が終わったら、同期待ちの次の機器を始める（外れた機器は飛ばす）。
+  useEffect(() => {
+    if (!sync?.endedAt || syncQueue.length === 0) return;
+    const [next, ...rest] = syncQueue;
+    setSyncQueue(rest);
+    const d = devices?.find((x) => deviceKey(x) === next && x.connected);
+    if (d) void startSyncFor(d);
+  }, [sync?.endedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 同期が終わったら、アプリが前に出ていなければ Windows の通知でも知らせる。
   const notifiedEnd = useRef<number | null>(null);
@@ -955,7 +978,7 @@ export function App() {
                 const k = deviceKey(d);
                 const on = k === deviceKey(current);
                 const running = sync && !sync.outcome && !sync.error ? sync : null;
-                const st = running && running.deviceKey === k ? `${syncPct(running)} %` : running ? t.waitingSync : "";
+                const st = running && running.deviceKey === k ? `${syncPct(running)} %` : syncQueue.includes(k) ? t.waitingSync : "";
                 return (
                   <button key={k} type="button" role="tab" aria-selected={on} className={on ? "tab on" : "tab"} onClick={() => setSelected(k)}>
                     <Icon name={d.settings ? kindIcon[d.settings.kind] : "devices"} size={18} />
@@ -973,11 +996,11 @@ export function App() {
               device={current}
               status={status}
               statusError={statusError}
-              busy={syncing}
+              busy={(syncing && !!syncHere) || syncQueue.includes(deviceKey(current))}
               albums={sortAlbums(library?.albums ?? [], sort)}
               playlists={playlists}
               covers={covers}
-              state={syncHere ? resultState(sync, current) : undefined}
+              state={syncQueue.includes(deviceKey(current)) ? t.waitingSync : syncHere ? resultState(sync, current) : undefined}
               result={
                 !syncHere ? undefined : syncCleanDone(sync) ? (
                   <DoneCard sync={sync} device={current} onClose={closeSync} />
@@ -1027,7 +1050,7 @@ export function App() {
 
       <Pops
         pops={pops}
-        busy={syncing}
+        busy={false /* ほかの機器の同期中に押すと同期待ちに並ぶ */}
         progress={(key) =>
           sync && sync.deviceKey === key && !sync.outcome && !sync.error
             ? { pct: syncPct(sync), done: sync.finished, total: sync.totalTracks, title: sync.currentTitle, canceling: !!sync.canceling }
