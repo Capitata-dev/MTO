@@ -4,7 +4,7 @@
 // 読めない曲は、連続取り込みのときは 3 回読んで飛ばし、そうでなければ「もう一度読む / 飛ばす」を出す。
 // デザイン案の NewCdImport / NewCdBatch / NewCdStates / NewCdReadError の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, type DiscView, type RipEvent } from "./api";
+import { api, osNotify, type DiscView, type RipEvent } from "./api";
 import { count, duration, lengthText } from "./format";
 import { Button, Check, Icon, Message, Select, Switch } from "./ui";
 import { t } from "./text";
@@ -103,6 +103,19 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
       localStorage.setItem(TODAY_KEY, JSON.stringify({ day: dayKey(), items: next }));
       return next;
     });
+
+  // 連続取り込みで1枚終わるたび、アプリが前に出ていなければ Windows の通知で知らせる。
+  const notified = useRef(today.length);
+  useEffect(() => {
+    if (today.length <= notified.current) {
+      notified.current = today.length;
+      return;
+    }
+    notified.current = today.length;
+    if (!continuous) return;
+    const review = today.filter((x) => x.state === "review").length;
+    osNotify("cd", t.ntCd(count(today.length)), review > 0 ? t.ntCdReview(count(review)) : "", review > 0 ? [{ id: "check", label: t.ntCheck }] : []);
+  }, [today]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 盤の様子。取り込み中は読みに行かない。
   useEffect(() => {

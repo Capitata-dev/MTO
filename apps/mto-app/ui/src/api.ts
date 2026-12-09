@@ -235,6 +235,10 @@ export const api = {
   playerState: () => invoke<PlayerView | null>("player_state"),
   onLibraryScan: (f: (p: ScanProgress) => void): Promise<UnlistenFn> => listen<ScanProgress>("library-scan", (e) => f(e.payload)),
   chargingPhones: () => invoke<ChargingPhone[]>("charging_phones"),
+  /** Windows の通知。アプリが前に出ているときは出さない（osNotify を使う）。 */
+  osNotifyRaw: (tag: string, title: string, body: string, buttons: { id: string; label: string }[]) => invoke<void>("os_notify", { tag, title, body, buttons }),
+  osNotifyHide: (tag: string) => invoke<void>("os_notify_hide", { tag }),
+  onToast: (f: (e: { tag: string; action: string }) => void): Promise<UnlistenFn> => listen<{ tag: string; action: string }>("toast", (e) => f(e.payload)),
   onPlayer: (f: (v: PlayerView) => void): Promise<UnlistenFn> => listen<PlayerView>("player", (e) => f(e.payload)),
 };
 
@@ -262,3 +266,9 @@ export type PlayerView = {
 export interface QueueItem { id: string; title: string; artist: string; album_key: string; len_ms: number; next: boolean }
 /** 再生待ちの列（再生する順）と、今の曲が何番目か。 */
 export interface QueueView { items: QueueItem[]; current: number | null }
+
+/** アプリが前に出ていないときだけ、Windows の通知を出す。 */
+export function osNotify(tag: string, title: string, body = "", buttons: { id: string; label: string }[] = []): void {
+  if (document.hasFocus()) return;
+  void api.osNotifyRaw(tag, title, body, buttons).catch(console.error);
+}

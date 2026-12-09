@@ -371,6 +371,8 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "player_set_shuffle": if (player) player = { ...player, shuffle: a.on as boolean }; return player;
       case "player_set_volume": if (player) player = { ...player, volume: a.volume as number }; return player;
       case "player_set_repeat": if (player) player = { ...player, repeat: a.repeat as PlayerView["repeat"] }; return player;
+      case "os_notify": console.info("[mock] 通知", a); return null;
+      case "os_notify_hide": return null;
       default:
         console.warn("[mock] 見本のない命令:", cmd, a);
         return null;

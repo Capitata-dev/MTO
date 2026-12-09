@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
-import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
+import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
@@ -49,6 +49,8 @@ const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ??
 
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [libState, setLibState] = useState<"idle" | "loading" | "error">("idle");
@@ -176,6 +178,9 @@ export function App() {
       if (fresh?.info) {
         prompted.current.add(fresh.info.stable_id);
         setRegistering((r) => r ?? { device: fresh, mode: "new" });
+        if (settingsRef.current?.notify.connect !== false) {
+          osNotify(`new:${fresh.info.stable_id}`, t.ntNewDevice(deviceName(fresh)), "", [{ id: "register", label: t.setUp }, { id: "ignore", label: t.ntDontRegister }]);
+        }
       }
     } catch (e) {
       console.error(e);
@@ -351,19 +356,24 @@ export function App() {
     // 設定の「通知：機器を接続したとき」がオフなら、つないだときの通知は出さない（自動の同期は進める）。
     const notify = settings?.notify.connect !== false;
     if (freeAfter < 0) {
-      if (notify) show({ kind: "space", key, name, short: bytesText(-freeAfter) });
+      if (notify) {
+        show({ kind: "space", key, name, short: bytesText(-freeAfter) });
+        osNotify(`dev:${key}`, t.ntFailed(name), t.deviceFull, [{ id: "open", label: t.ntOpen }]);
+      }
       return;
     }
     const busy = !!syncRef.current && !syncRef.current.outcome && !syncRef.current.error;
     if (mode === "auto" && !busy && !st.ffmpeg_missing) {
       setSelected(key);
       show({ kind: "auto", key, name });
+      osNotify(`dev:${key}`, t.ntSyncing(name));
       void startSyncFor(d);
       return;
     }
     if (!notify) return;
     const addAlbums = Object.values(st.album_states).filter((s) => s === "add").length;
     show({ kind: "connect", key, name, deviceKind: d.settings.kind, addAlbums, addSongs: st.next_tracks, freeAfter: bytesText(freeAfter) });
+    osNotify(`dev:${key}`, name, t.ntConnect(count(st.next_tracks), bytesText(st.next_bytes)), [{ id: "sync", label: t.sync }, { id: "open", label: t.ntOpen }]);
   };
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
@@ -381,6 +391,52 @@ export function App() {
       }),
     );
   }, [sync]);
+
+  // 同期が終わったら、アプリが前に出ていなければ Windows の通知でも知らせる。
+  const notifiedEnd = useRef<number | null>(null);
+  useEffect(() => {
+    if (!sync || !sync.endedAt || notifiedEnd.current === sync.endedAt) return;
+    notifiedEnd.current = sync.endedAt;
+    const o = sync.outcome;
+    const tag = `dev:${sync.deviceKey}`;
+    if (o?.cancelled) return void api.osNotifyHide(tag).catch(() => undefined);
+    if (sync.error || o?.disconnected || (o && o.failed.length > 0)) {
+      const why = sync.error ?? (o?.disconnected ? t.syncDisconnected : t.couldntSend(o!.failed.length));
+      osNotify(tag, t.ntFailed(sync.deviceName), why, [{ id: "open", label: t.ntOpen }]);
+    } else if (settings?.notify.sync_done !== false) {
+      osNotify(tag, t.ntDone(sync.deviceName), t.ntAdded(count(sync.okCount)));
+    }
+  }, [sync]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Windows の通知のボタンを押したとき。
+  const toastRef = useRef<(e: { tag: string; action: string }) => void>(() => undefined);
+  toastRef.current = ({ tag, action }) => {
+    if (tag.startsWith("dev:")) {
+      const key = tag.slice(4);
+      const d = devices?.find((x) => deviceKey(x) === key);
+      dismissPop(key);
+      if (!d) return;
+      setSelected(key);
+      if (view.kind === "cd" || view.kind === "settings" || view.kind === "now") setView({ kind: "albums" });
+      if (action === "sync") void startSyncFor(d);
+    } else if (tag.startsWith("new:")) {
+      const stable = tag.slice(4);
+      const d = devices?.find((x) => x.info?.stable_id === stable);
+      if (action === "ignore" && d) {
+        void api.ignoreDevice(stable, deviceName(d)).then((s) => {
+          setSettings(s);
+          setRegistering(null);
+          void refreshDevices();
+        });
+      } else if (d) setRegistering({ device: d, mode: "new" });
+    } else if (tag === "cd") {
+      setView({ kind: "cd" });
+    }
+  };
+  useEffect(() => {
+    const un = api.onToast((e) => toastRef.current(e));
+    return () => void un.then((f) => f());
+  }, []);
 
   const dismissPop = (key: string) => setPops((ps) => ps.filter((p) => p.key !== key));
   const openDevice = (key: string) => {

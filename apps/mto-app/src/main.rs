@@ -9,6 +9,7 @@ mod lists;
 mod player;
 mod props;
 mod resample;
+mod toast;
 
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
@@ -705,6 +706,23 @@ async fn list_routes(state: State<'_, AppState>) -> Res<Vec<RouteView>> {
             info,
         })
         .collect())
+}
+
+/// Windows の通知を出す（アプリが前に出ていないとき、画面から呼ぶ）。
+#[tauri::command]
+fn os_notify(
+    app: AppHandle,
+    tag: String,
+    title: String,
+    body: String,
+    buttons: Vec<toast::ToastButton>,
+) -> Res<()> {
+    toast::show(&app, &tag, &title, &body, &buttons).map_err(err)
+}
+
+#[tauri::command]
+fn os_notify_hide(tag: String) {
+    toast::hide(&tag);
 }
 
 /// 充電のためだけにつないだスマホ（上のバーの札）。「この機器を表示しない」にしたものは除く。
@@ -1713,6 +1731,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            toast::register();
             if let Some(window) = app.get_webview_window("main") {
                 fit_to_screen(&window);
                 let _ = window.show();
@@ -1805,6 +1824,8 @@ fn main() {
             lists::sync_additions,
             list_routes,
             charging_phones,
+            os_notify,
+            os_notify_hide,
             link_phone_link,
             link_aoa,
             read_aoa_marker
