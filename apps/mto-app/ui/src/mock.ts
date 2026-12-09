@@ -106,7 +106,7 @@ function status(): DeviceStatus {
   for (const a of albums) album_states[a.key] = inScope.has(a.key) ? (a.key === "album-8" ? "add" : "in") : "out";
   return {
     total_bytes: 255.9e9, free_bytes: 76.1e9, mto_bytes: 31.2e9, mto_tracks: 162, other_bytes: 148.6e9,
-    next_tracks: 6, next_bytes: 312e6, to_encode: 2, conflicts: [], orphans: 0, album_states, ffmpeg_missing: null,
+    next_tracks: 6, next_bytes: 312e6, to_encode: 2, conflicts: [], orphans: 0, album_states, ffmpeg_missing: flag("ffmpeg", "1") === "0" ? "not found" : null,
   };
 }
 
@@ -208,7 +208,11 @@ async function runSync(): Promise<Outcome> {
     }
     emit("sync", { kind: "finished", index: i, total, album: a.key, ok: true, error: null } satisfies SyncEvent);
   }
-  return { copied: syncCancel ? 2 : total, adopted: 0, encoded: 3, replaced: 0, bytes: 312e6, failed: [], cancelled: syncCancel, disconnected: false, free_bytes: 75.8e9 };
+  // ?fail=songs / cut / full で、うまくいかなかったときを見る。
+  const fail = flag("fail", "");
+  if (fail === "full") throw "os error 112";
+  const failed = fail === "songs" ? [{ album: "群青の街", title: "夜の手紙", reason: "encode", detail: "ffmpeg exited with 1" }, { album: "Low Tide", title: "水面", reason: "read", detail: "read error" }] : [];
+  return { copied: syncCancel ? 2 : total - failed.length, adopted: 0, encoded: 3, replaced: 0, bytes: 312e6, failed, cancelled: syncCancel, disconnected: fail === "cut", free_bytes: 75.8e9 } as Outcome;
 }
 let ripCancel = false;
 async function runRip(tracks: number[]) {
@@ -262,6 +266,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "open_doc": case "reveal": case "props_save": case "playlist_delete": return undefined;
       case "load_library": {
         if (!settings.library) throw "no library";
+        if (flag("lib", "1") === "missing") throw "フォルダーが見つかりません: D:\Music";
         return { root: settings.library, songs: songRows.length, albums, unreadable: 0 } satisfies LibraryView;
       }
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }

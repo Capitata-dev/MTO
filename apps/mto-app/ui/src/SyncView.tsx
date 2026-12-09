@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
 import type { DeviceView, Outcome, SyncAlbumRow } from "./api";
 import { DeviceHead } from "./DevicePanel";
-import { bytesText, count, when } from "./format";
-import { Button, Icon, StateIcon } from "./ui";
+import { bytesText, count } from "./format";
+import { Button, Icon, StateIcon, type IconName } from "./ui";
 import { t } from "./text";
 import { reducedMotion } from "./prefs";
 import { useMarquee, useRollIn } from "./motion";
@@ -175,12 +175,12 @@ export function DoneCard({ sync, device, onClose }: { sync: SyncState; device: D
   );
 }
 
-export function SyncPanel({ sync, device, covers, onCancel, onClose, onResume, onDecline }: { sync: SyncState; device: DeviceView; covers: Record<string, string | null>; onCancel: () => void; onClose: () => void; onResume: () => void; onDecline: () => void }) {
-  const ended = !!sync.outcome || !!sync.error;
+/** 同期中の機器の欄。終わったら（うまくいってもいかなくても）いつもの機器の欄にカードを重ねて出す。 */
+export function SyncPanel({ sync, device, covers, onCancel }: { sync: SyncState; device: DeviceView; covers: Record<string, string | null>; onCancel: () => void }) {
   return (
     <div className="dv">
-      <DeviceHead device={device} state={ended ? undefined : t.syncingNow} disabled onEdit={() => {}} />
-      {ended ? <Result sync={sync} device={device} onClose={onClose} onResume={onResume} onDecline={onDecline} /> : <Progress sync={sync} covers={covers} onCancel={onCancel} />}
+      <DeviceHead device={device} state={t.syncingNow} disabled onEdit={() => {}} />
+      <Progress sync={sync} covers={covers} onCancel={onCancel} />
     </div>
   );
 }
@@ -282,142 +282,93 @@ function useCountdown(active: boolean, done: () => void): number {
   return left;
 }
 
-function Result({ sync, device, onClose, onResume, onDecline }: { sync: SyncState; device: DeviceView; onClose: () => void; onResume: () => void; onDecline: () => void }) {
+/** うまくいかなかった同期の、機器名の下の1行。 */
+export function resultState(sync: SyncState, device: DeviceView): string | undefined {
+  const o = sync.outcome;
+  if (sync.error) return t.syncStopped;
+  if (o?.disconnected) return device.connected ? t.connectedState : t.notConnected;
+  return undefined;
+}
+
+/**
+ * うまくいかなかった同期のカード（NewSyncErrors の板）。機器の欄の上に出す。
+ * 一部の曲を転送できなかった / 途中で抜いた / つなぎ直した / 書き込めなくなった / 中止した。
+ */
+export function ResultCard({ sync, device, onClose, onResume, onDecline, onChangeItems }: { sync: SyncState; device: DeviceView; onClose: () => void; onResume: () => void; onDecline: () => void; onChangeItems: () => void }) {
   const o = sync.outcome;
   const failed = o?.failed.length ?? 0;
-  const sent = (sync.carriedOk ?? 0) + (o ? o.copied + o.adopted : 0);
-  const done = sync.okCount;
-  const close = <Button kind="text" onClick={onClose}>{t.close}</Button>;
-  // 切断のあとつなぎ直したら、数秒数えてから自動で続きを始める。
   const reconnected = !!o?.disconnected && device.connected;
   const left = useCountdown(reconnected, onResume);
-  const transferred = sync.totalTracks > 0 && (
-    <div className="res-num">
-      <span className="n-hero l">{count(done)}</span>
-      <span className="t-body dim tnum">{t.ofTransferred(count(sync.totalTracks))}</span>
-    </div>
+  const sent = sync.totalTracks > 0 && <span className="t-sub tnum">{t.sentOfN(count(sync.okCount), count(sync.totalTracks))}</span>;
+  const head = (icon: IconName, cls: string | undefined, text: string, title?: string) => (
+    <span className="hd" title={title}>
+      <Icon name={icon} className={cls} />
+      {text}
+    </span>
   );
-  const remaining = count(Math.max(0, sync.totalTracks - done));
 
-  // 途中で同期できなくなった：理由を1行と、転送済みの数。続きから同期できるようにする。
   if (sync.error) {
+    const reason = errorReason(sync.error);
     return (
-      <>
-        <div className="res-mid">
-          <div className="c-state">
-            <Icon name="error" size={48} className="err" />
-            <h3 className="t-title">{t.syncFailed}</h3>
-            <span className="t-sub" style={{ marginTop: -8 }} title={sync.error}>{errorReason(sync.error)}</span>
-          </div>
-          {transferred}
+      <div className="ebox" role="alert">
+        {head("error", "err", reason === sync.error ? t.cantWriteDevice : reason, sync.error)}
+        {sent}
+        <div className="bt">
+          <Button kind="primary" large onClick={onChangeItems}>{t.changeSyncItems}</Button>
+          {device.connected && <Button kind="text" onClick={onResume}>{t.resumeSync}</Button>}
         </div>
-        {sync.totalTracks > 0 && <span className="t-sub" style={{ textAlign: "center" }}>{t.remainingNext(remaining)}</span>}
-        <div className="c-acts">
-          {device.connected && <Button kind="primary" large onClick={onResume}>{t.resumeSync}</Button>}
-          {close}
-        </div>
-      </>
+      </div>
     );
   }
-
   if (reconnected) {
     return (
-      <>
-        <div className="res-mid">
-          <div className="c-state">
-            <Icon name="usb" size={48} />
-            <h3 className="t-title">{t.reconnected}</h3>
-          </div>
-          {transferred}
-        </div>
-        <span className="t-sub tnum" style={{ textAlign: "center" }} aria-live="polite">{t.resumeIn(String(Math.max(0, left)))}</span>
-        <div className="c-acts">
+      <div className="ebox" role="status">
+        {head("usb", "hi", t.reconnected)}
+        <span className="t-sub tnum" aria-live="polite">{t.resumeIn(String(Math.max(0, left)))}</span>
+        <div className="bt">
           <Button kind="primary" large onClick={onResume}>{t.resumeNow}</Button>
           <Button kind="text" onClick={onDecline}>{t.dontResume}</Button>
         </div>
-      </>
+      </div>
     );
   }
-
-  // 接続が切れた・中止した：転送済みの数を大きく出し、続きから同期できるようにする。
-  if (o?.disconnected || o?.cancelled) {
-    const cut = o.disconnected;
+  if (o?.disconnected) {
     return (
-      <>
-        <div className="res-mid">
-          <div className="c-state">
-            <Icon name={cut ? "usb_off" : "stop_circle"} size={48} className={cut ? "err" : undefined} />
-            <h3 className="t-title">{cut ? t.syncDisconnected : t.syncCanceled}</h3>
-          </div>
-          {transferred}
-        </div>
-        <span className="t-sub" style={{ textAlign: "center" }}>
-          {cut ? t.reconnectSub : t.remainingNext(remaining)}
-        </span>
-        <div className="c-acts">
-          {cut ? (
-            <Button kind="primary" large disabled>{t.waitingDevice}</Button>
-          ) : (
-            <Button kind="primary" large onClick={onResume}>{t.resumeSync}</Button>
-          )}
-          {close}
-        </div>
-      </>
+      <div className="ebox" role="status">
+        {head("usb_off", "dim3", t.syncDisconnected)}
+        {sent}
+        <span className="t-sub">{t.reconnectSub}</span>
+      </div>
     );
   }
-
-  if (failed > 0) {
+  if (o?.cancelled) {
     return (
-      <>
-        <div className="res-mid">
-          <div className="c-state">
-            <Icon name="error" size={48} className="err" />
-            <h3 className="t-title">{t.couldntSend(failed)}</h3>
-            <span className="t-sub" style={{ marginTop: -8 }}>{t.othersSent(sent)}</span>
-          </div>
+      <div className="ebox" role="status">
+        <button type="button" className="c-btn icon dim2 x" aria-label={t.close} title={t.close} onClick={onClose}><Icon name="close" /></button>
+        {head("stop_circle", "dim3", t.syncCanceled)}
+        {sent}
+        <div className="bt">
+          <Button kind="primary" large onClick={onResume}>{t.resumeSync}</Button>
         </div>
-        <ul className="fail">
-          {o!.failed.slice(0, 5).map((f, i) => (
-            <li key={i} title={f.detail}>
-              <span className="t-body ellipsis">{f.album ? `${f.album} · ${f.title}` : f.title}</span>
-              <span className="t-sub">{f.reason === "encode" ? t.reasonEncode : f.reason === "read" ? t.reasonRead : f.detail}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="c-acts">
-          <Button kind="primary" large onClick={onResume}>{t.retry(count(failed))}</Button>
-          {close}
-        </div>
-      </>
+      </div>
     );
   }
-
   return (
-    <>
-      <div className="res-mid">
-        <div className="c-state">
-          <StateIcon state="done" size={48} />
-          <h3 className="t-title">{t.syncComplete}</h3>
-          {sync.endedAt && <span className="t-sub" style={{ marginTop: -8 }}>{when(sync.endedAt)}</span>}
-        </div>
-        <div className="res-num">
-          <span className="n-hero l">{count(sent)}</span>
-          <span className="t-body dim">{t.songsAdded}</span>
-        </div>
+    <div className="ebox" role="alert">
+      {head("error", "err", t.couldntSend(failed))}
+      {sent}
+      <div className="fl">
+        {o!.failed.slice(0, 5).map((f, i) => (
+          <div key={i} title={f.detail}>
+            <span className="ellipsis">{f.album ? `${f.title} · ${f.album}` : f.title}</span>
+            <span className="r">{f.reason === "encode" ? t.reasonEncode : f.reason === "read" ? t.reasonRead : f.detail}</span>
+          </div>
+        ))}
       </div>
-      <div className="kv tnum">
-        <span>{t.converted}</span>
-        <span>{t.songsN(count(o?.encoded ?? 0))}</span>
-        {device.info && (
-          <>
-            <span>{t.freeShort}</span>
-            <span>{bytesText(o?.free_bytes ?? device.info.free_bytes)}</span>
-          </>
-        )}
+      <div className="bt">
+        <Button kind="primary" large onClick={onResume}>{t.retry(count(failed))}</Button>
+        <Button kind="text" onClick={onClose}>{t.close}</Button>
       </div>
-      <div className="c-acts">
-        <Button kind="primary" large onClick={onClose}>{t.close}</Button>
-      </div>
-    </>
+    </div>
   );
 }

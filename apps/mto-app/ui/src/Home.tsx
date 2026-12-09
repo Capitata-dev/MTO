@@ -19,6 +19,10 @@ type Ready = Extract<DiscView, { state: "ready" }>;
 
 export interface HomeProps {
   library: LibraryView;
+  /** ライブラリのフォルダーが見つからないとき。アルバムは薄く残し、再生はさせない。 */
+  missing: { path: string; error: string } | null;
+  onRescan: () => void;
+  onChangeFolder: () => void;
   songs: SongRow[] | null;
   playlists: PlaylistSummary[] | null;
   covers: Covers;
@@ -60,6 +64,36 @@ export function Home(p: HomeProps) {
 
   const albumKeysOf = (songs: SongRow[]) => [...new Set(songs.map((s) => s.album_key))];
   const cv = (key: string) => p.covers[key];
+
+  if (p.missing) {
+    return (
+      <main className="main home">
+        <section className="now miss" aria-label={t.tabLibrary}>
+          <div className="cv ph"><Icon name="folder_off" size={48} /></div>
+          <div style={{ minWidth: 0 }}>
+            <span className="t-cap">{t.libraryCap(p.missing.path)}</span>
+            <div className="tt" title={p.missing.error}>{t.folderNotFound}</div>
+            <span className="t-sub">{t.folderMissingSub}</span>
+          </div>
+          <div className="acts">
+            <button type="button" className="c-btn primary large" onClick={p.onRescan}>{t.rescan}</button>
+            <button type="button" className="c-btn text" onClick={p.onChangeFolder}>{t.changeFolder}</button>
+          </div>
+        </section>
+        {p.library.albums.length > 0 && (
+          <section className="row gone" aria-hidden="true">
+            <div className="rh">
+              <h2 className="t-title">{t.allAlbums}</h2>
+              <span className="t-sub tnum">{t.albumsN2(count(p.library.albums.length))}</span>
+            </div>
+            <div className="grid">
+              {sortAlbums(p.library.albums, p.sort).map((a) => <AlbumCard key={a.key} a={a} cover={p.covers[a.key]} onOpen={() => undefined} onMenu={() => undefined} />)}
+            </div>
+          </section>
+        )}
+      </main>
+    );
+  }
 
   return (
     <main className="main home">

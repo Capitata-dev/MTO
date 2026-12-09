@@ -194,6 +194,7 @@ fn open_doc(which: String) -> Res<()> {
         "third-party" => format!("{REPO}/blob/main/THIRD_PARTY_NOTICES.md"),
         "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
         "github" => REPO.to_string(),
+        "ffmpeg" => "https://ffmpeg.org/download.html".to_string(),
         _ => return Err("開けない文書です".into()),
     };
     std::process::Command::new("explorer.exe")

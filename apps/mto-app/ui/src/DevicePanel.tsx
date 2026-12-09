@@ -1,7 +1,7 @@
 // 右半分：選んだ機器。名前と最終同期、容量、自動更新アルバム・アルバムの列、同期のボタン。
 // デザイン案の NewDevice / NewTwoDevices / NewSyncDone の板と同じ。
 import { useState } from "react";
-import type { AlbumView, DeviceStatus, DeviceView, PlaylistSummary } from "./api";
+import { api, type AlbumView, type DeviceStatus, type DeviceView, type PlaylistSummary } from "./api";
 import { bytesParts, bytesText, count, when } from "./format";
 import { Button, Icon, Message, RollNum } from "./ui";
 import { kindIcon, kindLabel, t } from "./text";
@@ -48,8 +48,11 @@ export interface DevicePanelProps {
   albums: AlbumView[];
   playlists: PlaylistSummary[] | null;
   covers: Record<string, string | null>;
-  /** 同期が終わったときのカード（同期完了）。機器名の下に差し込む。 */
+  /** 同期が終わったときのカード（同期完了・うまくいかなかったとき）。機器名の下に差し込む。 */
   result?: React.ReactNode;
+  /** 機器名の下の1行を差し替える（同期を止めました など）。 */
+  state?: string;
+  onLocateFfmpeg: () => void;
   onSync: (skipEncode?: boolean) => void;
   onEdit: () => void;
   onSettings: () => void;
@@ -93,7 +96,7 @@ export function DevicePanel(props: DevicePanelProps) {
 
   return (
     <div className="dv">
-      <DeviceHead device={device} disabled={props.busy} onEdit={props.onEdit} />
+      <DeviceHead device={device} state={props.state} disabled={props.busy} onEdit={props.onEdit} />
       {props.result}
 
       {device.connected && total > 0 && !props.result && (
@@ -120,10 +123,15 @@ export function DevicePanel(props: DevicePanelProps) {
       )}
 
       {overflow > 0 && <Message error>{t.notEnoughSpace}</Message>}
-      {status?.ffmpeg_missing && (
-        <div className="v16" style={{ gap: 8 }}>
-          <Message error sub={t.noFfmpegSub(status.to_encode)}>{t.noFfmpeg}</Message>
-          <Button className="w1" onClick={props.onSettings}>{t.locateFfmpeg}</Button>
+      {noFfmpeg && !props.result && (
+        <div className="ebox" role="alert">
+          <span className="hd"><Icon name="error" className="err" />{t.noFfmpeg}</span>
+          <span className="t-sub tnum">{t.noFfmpegSub(status.to_encode)}</span>
+          <div className="bt">
+            <Button kind="primary" large onClick={props.onLocateFfmpeg}>{t.locateFfmpeg}</Button>
+            {status.next_tracks > status.to_encode && <Button kind="text" disabled={props.busy} onClick={() => props.onSync(true)}>{t.syncWithoutConvert}</Button>}
+          </div>
+          <Button kind="text" className="dim2 bare" onClick={() => void api.openDoc("ffmpeg")}>{t.getFfmpeg}</Button>
         </div>
       )}
       {props.statusError && <Message error>{props.statusError}</Message>}
@@ -137,8 +145,6 @@ export function DevicePanel(props: DevicePanelProps) {
         </span>
         {overflow > 0 ? (
           <Button kind="primary" large className="w1" onClick={props.onEdit}>{t.changeSyncItems}</Button>
-        ) : noFfmpeg && status.next_tracks > status.to_encode ? (
-          <Button kind="primary" large icon="sync" className="w1" disabled={props.busy} onClick={() => props.onSync(true)}>{t.syncWithoutConvert}</Button>
         ) : (
           <Button kind="primary" large icon="sync" className="w1" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
         )}

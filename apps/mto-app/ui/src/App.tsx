@@ -2,7 +2,7 @@
 // 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
-import { currentWindow, LogicalSize } from "./host";
+import { currentWindow, LogicalSize, openDialog } from "./host";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
@@ -19,7 +19,7 @@ import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
 import { SettingsPage } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
-import { DoneCard, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
+import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
@@ -691,9 +691,15 @@ export function App() {
             }}
             playingId={player?.id ?? null}
           />
-        ) : library && settings?.library ? (
+        ) : (library || libState === "error") && settings?.library ? (
           <Home
-            library={library}
+            library={library ?? { root: settings.library, songs: 0, albums: [], unreadable: 0 }}
+            missing={libState === "error" ? { path: settings.library, error: libError ?? "" } : null}
+            onRescan={() => void loadLibrary(true)}
+            onChangeFolder={async () => {
+              const dir = await openDialog({ directory: true, multiple: false });
+              if (typeof dir === "string") void chooseLibrary(dir);
+            }}
             songs={allSongs}
             playlists={playlists}
             covers={covers}
@@ -763,8 +769,8 @@ export function App() {
               })}
             </div>
           )}
-          {syncHere && !syncCleanDone(sync) ? (
-            <SyncPanel sync={sync} device={current} covers={covers} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
+          {syncHere && !sync.outcome && !sync.error ? (
+            <SyncPanel sync={sync} device={current} covers={covers} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} />
           ) : (
             <DevicePanel
               device={current}
@@ -774,7 +780,25 @@ export function App() {
               albums={sortAlbums(library?.albums ?? [], sort)}
               playlists={playlists}
               covers={covers}
-              result={syncHere && syncCleanDone(sync) ? <DoneCard sync={sync} device={current} onClose={closeSync} /> : undefined}
+              state={syncHere ? resultState(sync, current) : undefined}
+              result={
+                !syncHere ? undefined : syncCleanDone(sync) ? (
+                  <DoneCard sync={sync} device={current} onClose={closeSync} />
+                ) : (
+                  <ResultCard
+                    sync={sync}
+                    device={current}
+                    onClose={closeSync}
+                    onResume={() => void startSync(false, true)}
+                    onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))}
+                    onChangeItems={() => setRegistering({ device: current, mode: "edit" })}
+                  />
+                )
+              }
+              onLocateFfmpeg={async () => {
+                const f = await openDialog({ multiple: false, directory: false, filters: [{ name: "ffmpeg", extensions: ["exe"] }] });
+                if (typeof f === "string") setSettings(await api.setFfmpeg(f));
+              }}
               onSync={startSync}
               onEdit={() => setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
               onSettings={() => setView({ kind: "settings" })}

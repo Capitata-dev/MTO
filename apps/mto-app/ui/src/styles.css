@@ -661,3 +661,18 @@ ul { margin: 0; padding: 0; list-style: none; }
   .stp .big { font-size: 48px; }
   .sc .row { grid-template-columns: 180px minmax(0, 1fr); }
 }
+
+/* ---- うまくいかなかったときのカード（機器の欄の上） ---- */
+.ebox { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 20px 24px; background: rgba(255, 255, 255, 0.04); position: relative; flex-shrink: 0; }
+.ebox .x { position: absolute; right: 8px; top: 8px; }
+.ebox .hd { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; }
+.ebox .bt { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.ebox .bare { padding-left: 0; color: var(--text-3); }
+.ebox .fl { display: flex; flex-direction: column; width: 100%; margin-top: 6px; }
+.ebox .fl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; height: 34px; align-items: center; font-size: 13px; }
+.ebox .fl .r { font-size: 12px; color: var(--error); }
+.dim3 { color: var(--text-3); }
+.home .row.gone { opacity: 0.45; pointer-events: none; }
+.home .now .cv.ph { display: grid; place-items: center; color: var(--text-3); }
+.home .now.miss .tt { white-space: normal; }
+.home .now.miss .t-cap { text-transform: none; }
