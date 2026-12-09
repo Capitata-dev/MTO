@@ -143,9 +143,16 @@ pub fn save(lib: &Library, path: &Path) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // 読み込みが重なっても書きかけを取り合わないよう、書くたびに別の名前にする。
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, serde_json::to_vec(&file).map_err(io::Error::other)?)?;
-    std::fs::rename(&tmp, path)
+    let r = std::fs::rename(&tmp, path);
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 /// 控えを読む。ないとき、壊れているとき、`root` が違うときは None。
