@@ -2,7 +2,7 @@
 //（おすすめ・最近追加・しばらく聴いていない・プレイリスト）、最後にすべてのアルバム。
 // デザイン案の「新しい構成」の NewHome の板と同じ。
 import { useEffect, useMemo, useState } from "react";
-import { api, type AlbumView, type DiscView, type LibraryView, type PlaylistSummary, type ScanProgress, type SongRow } from "./api";
+import { api, type AlbumView, type DiscView, type LibraryView, type NewSongs, type PlaylistSummary, type ScanProgress, type SongRow } from "./api";
 import { sortAlbums, type Sort } from "./Library";
 import { tiltPress } from "./motion";
 import { count } from "./format";
@@ -25,6 +25,10 @@ export interface HomeProps {
   scan: ScanProgress | "start" | null;
   onRescan: () => void;
   onChangeFolder: () => void;
+  /** 増えた曲（調べ終わったもの）。なければ null。 */
+  newSongs: NewSongs | null;
+  onReviewNew: () => void;
+  onCloseNew: () => void;
   songs: SongRow[] | null;
   playlists: PlaylistSummary[] | null;
   covers: Covers;
@@ -134,6 +138,7 @@ export function Home(p: HomeProps) {
   return (
     <main className="main home">
       {disc && <CdCard disc={disc} cover={null} onImport={p.onImportCd} />}
+      {!disc && p.newSongs && <NewSongsCard v={p.newSongs} covers={p.covers} onReview={p.onReviewNew} onClose={p.onCloseNew} />}
 
       <section className="row">
         <div className="rh"><h2 className="rt">{t.forYou}</h2></div>
@@ -298,6 +303,34 @@ function CdCard({ disc, onImport }: { disc: Ready; cover: string | null; onImpor
   );
 }
 
+function NewSongsCard({ v, covers, onReview, onClose }: { v: NewSongs; covers: Covers; onReview: () => void; onClose: () => void }) {
+  const added = v.albums.filter((a) => a.status === "added").length;
+  const review = v.albums.filter((a) => a.status === "review").length;
+  const keys = v.albums.map((a) => a.album_key).slice(0, 4);
+  return (
+    <section className="now" aria-label={t.folderAddedCap(v.root)}>
+      {keys.length >= 4 ? (
+        <div className="cv mx4">{keys.map((k) => <i key={k} style={covers[k] ? { backgroundImage: `url(${covers[k]})` } : undefined} />)}</div>
+      ) : (
+        <div className="cv" style={covers[keys[0]] ? { backgroundImage: `url(${covers[keys[0]]})` } : undefined}>{!covers[keys[0]] && <Icon name="library_add" size={48} />}</div>
+      )}
+      <div style={{ minWidth: 0 }}>
+        <span className="t-cap">{t.folderAddedCap(v.root)}</span>
+        <div className="tt tnum">{t.albumsSongs(count(v.albums.length), count(v.songs))}</div>
+        <span className="t-sub tnum">
+          {added > 0 && t.infoAdded(count(added))}
+          {added > 0 && review > 0 && " · "}
+          {review > 0 && <><span className="mk" />{t.toReview(count(review))}</>}
+        </span>
+      </div>
+      <div className="acts">
+        {review > 0 && <button type="button" className="c-btn primary large" onClick={onReview}>{t.review}</button>}
+        <button type="button" className={review > 0 ? "c-btn text" : "c-btn primary large"} onClick={onClose}>{t.close}</button>
+      </div>
+    </section>
+  );
+}
+
 function AlbumRow(p: { title: string; sub: string; albums: AlbumView[]; covers: Covers; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void; onSeeAll: () => void }) {
   return (
     <section className="row">
@@ -339,7 +372,7 @@ export function AlbumCard({ a, cover, onOpen, onMenu, sub }: { a: AlbumView; cov
         {!cover && <span className="cv-t">{a.title}</span>}
       </button>
       <span className="a1" title={a.title}>{a.title}</span>
-      <span className="a2 tnum">{sub ?? a.artist}</span>
+      <span className="a2 tnum">{sub ?? (a.artist || t.unknownArtist)}</span>
     </div>
   );
 }

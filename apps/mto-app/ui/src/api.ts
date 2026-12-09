@@ -38,6 +38,13 @@ export interface DeviceSettings {
 
 /** ライブラリの読み込みの進み具合。 */
 export interface ScanProgress { done: number; total: number; albums: number }
+/** 増えた曲（フォルダーごと）。pending は調べる前、ok はもともと情報がそろっていたもの。 */
+export interface NewAlbum { folder: string; title: string; artist: string | null; songs: number; status: "pending" | "ok" | "added" | "review"; album_key: string }
+export interface NewSongs { root: string; albums: NewAlbum[]; songs: number }
+export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
+export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
+export interface ReviewFile { id: string; file: string; duration_ms: number }
+export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[] }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
 export interface ChargingPhone { stable_id: string; name: string }
 
@@ -236,6 +243,15 @@ export const api = {
   playerQueue: () => invoke<QueueView>("player_queue"),
   favorites: () => invoke<string[]>("favorites"),
   setScan: (scan: ScanSettings) => invoke<Settings>("set_scan", { scan }),
+  newSongs: () => invoke<NewSongs>("new_songs"),
+  lookupNewSongs: () => invoke<NewSongs>("lookup_new_songs"),
+  reviewCandidates: (folder: string, query: string | null) => invoke<Review>("review_candidates", { folder, query }),
+  candidateCover: (releaseId: string) => invoke<string | null>("candidate_cover", { releaseId }),
+  applyCandidate: (folder: string, releaseId: string) => invoke<NewSongs>("apply_candidate", { folder, releaseId }),
+  dismissNewSongs: () => invoke<void>("dismiss_new_songs"),
+  setAlbumImage: (key: string, path: string) => invoke<void>("set_album_image", { key, path }),
+  albumCandidates: (key: string, query: string | null) => invoke<AlbumCandidate[]>("album_candidates", { key, query }),
+  setAlbumCoverFrom: (key: string, releaseId: string) => invoke<void>("set_album_cover_from", { key, releaseId }),
   setFavorite: (id: string, on: boolean, name: string) => invoke<string[]>("set_favorite", { id, on, name }),
   mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),

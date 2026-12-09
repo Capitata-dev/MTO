@@ -722,3 +722,27 @@ ul { margin: 0; padding: 0; list-style: none; }
 .mt .art.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 button.lnk { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; align-self: flex-start; }
 button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+/* 増えた曲の確認（右半分）。 */
+.nsr { gap: 22px; }
+.nsr .dvh .ph { width: 72px; height: 72px; flex-shrink: 0; display: grid; place-items: center; background: var(--f1) center / cover; color: var(--text-3); }
+.stl.cnh { display: flex; align-items: baseline; gap: 8px; }
+.stl.cnh .c-btn { margin-left: auto; }
+.nsq { width: 100%; margin: 0 0 8px; }
+.cand { display: flex; flex-direction: column; }
+.cand > button { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 8px; font: inherit; font-size: 13px; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.cand > button:hover { background: rgba(255, 255, 255, 0.04); }
+.cand > button.on { background: rgba(255, 255, 255, 0.07); }
+.cand i { display: block; width: 56px; height: 56px; background: rgba(255, 255, 255, 0.05) center / cover; }
+.cand .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cand .a { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cand .p { font-size: 13px; color: var(--text-2); }
+.cand > button.on .p { color: var(--text); }
+.map { display: flex; flex-direction: column; font-size: 12px; overflow-y: auto; }
+.map > div { display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px minmax(0, 1fr) 40px; gap: 10px; align-items: center; min-height: 30px; }
+.map .n { color: var(--text-3); }
+.map .f { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map .ms, .map svg { color: #5e626a; }
+.map .d { color: var(--text-3); text-align: right; }
+.map > div.x .t, .map > div.x .d { color: #e8b44b; }

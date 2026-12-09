@@ -334,6 +334,128 @@ fn top_genre(v: &Value) -> Option<String> {
         .and_then(|g| str_of(&g["name"]))
 }
 
+/// 曲名などで探したアルバムの候補（増えた曲の確認・アルバムの情報）。
+#[derive(Debug, Clone, Serialize)]
+pub struct AlbumCandidate {
+    pub release_id: String,
+    pub title: String,
+    pub artist: String,
+    pub date: Option<String>,
+    pub country: Option<String>,
+    pub track_count: u32,
+    pub tracks: Vec<CandidateTrack>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateTrack {
+    pub disc: u32,
+    pub number: u32,
+    pub title: String,
+    pub artist: String,
+    pub length_ms: Option<u64>,
+}
+
+/// Lucene の検索語の中で、引用符と \ を逃がす。
+fn quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// アルバム名（とアーティスト名）でリリースを探す。曲数 `tracks` が合うものを先に並べ、
+/// 上から `detail` 件だけ曲の一覧（題と長さ）も問い合わせる。問い合わせの間は 1 秒あける。
+pub fn search_albums(
+    album: &str,
+    artist: Option<&str>,
+    tracks: Option<usize>,
+    detail: usize,
+) -> Result<Vec<AlbumCandidate>, LookupError> {
+    let mut q = format!("release:{}", quote(album.trim()));
+    if let Some(a) = artist.map(str::trim).filter(|a| !a.is_empty()) {
+        q += &format!(" AND artist:{}", quote(a));
+    }
+    let body = get_json(
+        "https://musicbrainz.org/ws/2/release",
+        &[("query", &q), ("fmt", "json"), ("limit", "15")],
+    )?;
+    let mut out: Vec<AlbumCandidate> = body["releases"]
+        .as_array()
+        .map(|rs| {
+            rs.iter()
+                .filter_map(|r| {
+                    Some(AlbumCandidate {
+                        release_id: str_of(&r["id"])?,
+                        title: str_of(&r["title"]).unwrap_or_default(),
+                        artist: credit(&r["artist-credit"]),
+                        date: str_of(&r["date"]),
+                        country: str_of(&r["country"]),
+                        track_count: r["track-count"].as_u64().unwrap_or(0) as u32,
+                        tracks: Vec::new(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(n) = tracks {
+        // 曲数が合うものを先に。並びは MusicBrainz の点数のまま。
+        out.sort_by_key(|c| c.track_count as usize != n);
+    }
+    for c in out.iter_mut().take(detail) {
+        std::thread::sleep(Duration::from_millis(1100));
+        if let Ok(b) = get_json(
+            &format!("https://musicbrainz.org/ws/2/release/{}", c.release_id),
+            &[("inc", "recordings artist-credits"), ("fmt", "json")],
+        ) {
+            c.tracks = candidate_tracks(&b);
+        }
+    }
+    Ok(out)
+}
+
+/// 1つのリリースを、候補の形で読む（曲の一覧つき）。
+pub fn release_candidate(release_id: &str) -> Result<AlbumCandidate, LookupError> {
+    let b = get_json(
+        &format!("https://musicbrainz.org/ws/2/release/{release_id}"),
+        &[("inc", "recordings artist-credits"), ("fmt", "json")],
+    )?;
+    let tracks = candidate_tracks(&b);
+    Ok(AlbumCandidate {
+        release_id: release_id.to_string(),
+        title: str_of(&b["title"]).unwrap_or_default(),
+        artist: credit(&b["artist-credit"]),
+        date: str_of(&b["date"]),
+        country: str_of(&b["country"]),
+        track_count: tracks.len() as u32,
+        tracks,
+    })
+}
+
+fn candidate_tracks(body: &Value) -> Vec<CandidateTrack> {
+    let mut out = Vec::new();
+    for m in body["media"].as_array().into_iter().flatten() {
+        let disc = m["position"].as_u64().unwrap_or(1) as u32;
+        for t in m["tracks"].as_array().into_iter().flatten() {
+            out.push(CandidateTrack {
+                disc,
+                number: t["position"].as_u64().unwrap_or(0) as u32,
+                title: str_of(&t["title"]).unwrap_or_default(),
+                artist: credit(&t["artist-credit"]),
+                length_ms: t["length"].as_u64(),
+            });
+        }
+    }
+    out
+}
+
+/// 小さなジャケット（250px 程度）。候補の一覧に出す。
+pub fn small_cover(release_id: &str) -> Option<Vec<u8>> {
+    let url = format!("https://coverartarchive.org/release/{release_id}/front-250");
+    let mut resp = agent().get(&url).call().ok()?;
+    resp.body_mut()
+        .with_config()
+        .limit(5 * 1024 * 1024)
+        .read_to_vec()
+        .ok()
+}
+
 /// 表のジャケット（500px 程度）。なければ None。
 pub fn front_cover(release_id: &str) -> Option<Vec<u8>> {
     let url = format!("https://coverartarchive.org/release/{release_id}/front-500");

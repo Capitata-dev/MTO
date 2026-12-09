@@ -6,12 +6,14 @@
 
 mod cd;
 mod lists;
+mod newsongs;
 mod player;
 mod props;
 mod resample;
 mod toast;
 
 use mto_core::covers::{self, CoverCache};
+use mto_core::overrides::Overrides;
 use mto_core::format::{self, Decision};
 use mto_core::layout::LayoutOptions;
 use mto_core::library::{self, AlbumInfo, Library};
@@ -156,17 +158,20 @@ async fn ensure_library_with(
         let root_path = Path::new(&r);
         let cache_path = library_cache::default_path();
         let prev = prev.or_else(|| library_cache::load(&cache_path, root_path).map(Arc::new));
+        let ov = Overrides::load_from(&Overrides::default_path());
         // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。
         if !force && let Some(p) = &prev {
-            let albums = p.albums();
-            return Ok((p.clone(), Arc::new(albums), Vec::new()));
+            let mut l = (**p).clone();
+            ov.apply(&mut l);
+            let albums = l.albums();
+            return Ok((Arc::new(l), Arc::new(albums), Vec::new()));
         }
         if !root_path.is_dir() {
             return Err(format!("フォルダーが見つかりません: {r}"));
         }
         let mut keys = std::collections::HashSet::new();
         let mut last = std::time::Instant::now();
-        let lib = library::scan_reuse(root_path, prev.as_deref(), |done, total, t| {
+        let mut lib = library::scan_reuse(root_path, prev.as_deref(), |done, total, t| {
             keys.insert(library::album_key(t));
             if let Some(app) = &app
                 && (done == total || last.elapsed().as_millis() >= 150)
@@ -180,7 +185,6 @@ async fn ensure_library_with(
                 let _ = app.emit("library-scan", p);
             }
         });
-        let albums = lib.albums();
         // 前に読んだときになかった曲（増えた曲の確認に使う）。初めて読むときは数えない。
         let added: Vec<String> = match &prev {
             Some(p) => {
@@ -197,6 +201,9 @@ async fn ensure_library_with(
         if let Err(e) = library_cache::save(&lib, &cache_path) {
             eprintln!("ライブラリの控えを書けません: {e}");
         }
+        // アプリの中だけの情報は、控えを書いたあとで重ねる（控えはファイルのタグのまま）。
+        ov.apply(&mut lib);
+        let albums = lib.albums();
         Ok((Arc::new(lib), Arc::new(albums), added))
     })
     .await?;
@@ -1798,6 +1805,15 @@ fn main() {
         .manage(cd::CdState::default())
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
+            newsongs::new_songs,
+            newsongs::lookup_new_songs,
+            newsongs::review_candidates,
+            newsongs::candidate_cover,
+            newsongs::apply_candidate,
+            newsongs::dismiss_new_songs,
+            newsongs::set_album_image,
+            newsongs::album_candidates,
+            newsongs::set_album_cover_from,
             get_settings,
             set_library,
             set_ffmpeg,

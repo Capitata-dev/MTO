@@ -4,6 +4,7 @@
 //   ?dev=0   機器をつないでいない      ?dev=2  2台つないでいる
 //   ?cd=1    CD が入っている
 //   ?play=0  何も再生していない
+//   ?new=1   ライブラリのフォルダーに曲が増えた（増えた曲の確認）
 import type {
   AlbumDetail, AlbumView, CdDriveView, DeviceSettings, DeviceStatus, DeviceView, DiscView, LibraryView,
   Outcome, PlayerView, PlaylistSummary, PropsView, QueueView, Settings, SongPage, SongRow, SyncEvent, RipEvent,
@@ -254,9 +255,33 @@ function props(album: string | null): PropsView {
 
 const favs = new Set<string>();
 
+// ---- 増えた曲（?new=1） ----
+type NewSt = "pending" | "ok" | "added" | "review";
+const keyOf = (title: string) => albums.find((x) => x.title === title)?.key ?? title;
+let newAlbums: { folder: string; title: string; artist: string | null; songs: number; status: NewSt; album_key: string }[] =
+  flag("new", "0") === "1"
+    ? [
+        { folder: "Sunday Paper", title: "Sunday Paper", artist: "Mio", songs: 12, status: "pending", album_key: keyOf("Sunday Paper") },
+        { folder: "Green Room", title: "Green Room", artist: "Kanna", songs: 14, status: "pending", album_key: keyOf("Field Notes") },
+        { folder: "Amber", title: "Amber", artist: "Aoi", songs: 14, status: "pending", album_key: keyOf("Amber") },
+        { folder: "新しいフォルダー (3)", title: "新しいフォルダー (3)", artist: null, songs: 12, status: "pending", album_key: "new3" },
+      ]
+    : [];
+const newView = () => ({ root: settings.library ?? "", albums: newAlbums, songs: newAlbums.reduce((n, x) => n + x.songs, 0) });
+const MAP = ["Morning Light", "Paper Planes", "Sunday Paper", "Laundry", "Window Seat", "Small Talk", "Coffee Stain", "Late Bus", "Crossword", "Porch Light", "Ink", "Goodnight"];
+const LEN = [192, 245, 228, 176, 261, 199, 213, 230, 184, 207, 240, 255];
+function candidate(id: string, title: string, artist: string, date: string, country: string, n: number) {
+  return {
+    release_id: id, title, artist, date, country, track_count: n,
+    tracks: Array.from({ length: n }, (_, i) => ({ disc: 1, number: i + 1, title: MAP[i % 12] + (i >= 12 ? " (Bonus)" : ""), artist, length_ms: (LEN[i % 12] + (i === 5 ? 7 : 0) + (id === "c3" && i % 2 ? 20 : 0)) * 1000 })),
+  };
+}
+
 export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   await wait(30);
   // ?scan=1 で、読み込み中のカードを見る（6 秒かけて読む）。
+  if (cmd === "lookup_new_songs") await wait(1500);
+  if (cmd === "review_candidates") await wait(800);
   if (cmd === "load_library" && settings.library && flag("scan", "0") === "1") {
     const total = songRows.length * 40;
     for (let k = 1; k <= 30; k++) {
@@ -280,6 +305,23 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         if (flag("lib", "1") === "missing") throw "フォルダーが見つかりません: D:\Music";
         return { root: settings.library, songs: songRows.length, albums, unreadable: 0 } satisfies LibraryView;
       }
+      case "new_songs": return newView();
+      case "lookup_new_songs":
+        newAlbums = newAlbums.map((x) => (x.status !== "pending" ? x : { ...x, status: x.artist ? "added" : "review" }));
+        return newView();
+      case "review_candidates": return {
+        folder: a.folder,
+        files: Array.from({ length: 12 }, (_, i) => ({ id: `n/${i}`, file: `Track${String(i + 1).padStart(2, "0")}.flac`, duration_ms: LEN[i] * 1000 })),
+        candidates: a.query
+          ? [candidate("c4", String(a.query), "Mio", "2023", "JP", 12)]
+          : [candidate("c1", "Sunday Paper", "Mio", "2023", "JP", 12), candidate("c2", "Sunday Paper (Deluxe)", "Mio", "2024", "JP", 15), candidate("c3", "Sunday Papers", "Mio Kato", "2019", "US", 10)],
+      };
+      case "candidate_cover": return cover(a.releaseId === "c3" ? ["#8ab0a0", "#4a6a5a", "#20302a"] : ["#d8c27a", "#9a8040", "#5a4a1a"]);
+      case "apply_candidate":
+        newAlbums = newAlbums.map((x) => (x.folder === a.folder ? { ...x, status: "added", title: "Sunday Paper", artist: "Mio" } : x));
+        return newView();
+      case "dismiss_new_songs": newAlbums = []; return undefined;
+      case "set_scan": settings = { ...settings, scan: a.scan as Settings["scan"] }; return settings;
       case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a" }] : [];
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }
       case "cd_cover": return cover(["#f0a58a", "#c26a55", "#5a2a24"]);

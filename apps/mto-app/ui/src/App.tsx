@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
-import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
+import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
@@ -20,6 +20,7 @@ import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
 import { SettingsPage } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
+import { NewSongsReview } from "./NewSongsReview";
 import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
@@ -192,6 +193,24 @@ export function App() {
     }
   }, []);
 
+  // 増えた曲（ライブラリのフォルダーにほかの方法で入った曲）。調べ終わったらホームにカードを出す。
+  const [newSongs, setNewSongs] = useState<NewSongs | null>(null);
+  /** 増えた曲の確認（右半分）で見ている番号。 */
+  const [reviewAt, setReviewAt] = useState<number | null>(null);
+  const refreshNew = useCallback(async () => {
+    try {
+      let v = await api.newSongs();
+      if (v.albums.some((a) => a.status === "pending")) {
+        v = await api.lookupNewSongs();
+        // 当てはめた情報でアルバムの名前が変わる。
+        if (v.albums.some((a) => a.status === "added")) setLibrary(await api.loadLibrary(false));
+      }
+      setNewSongs(v.albums.length > 0 ? v : null);
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
   /** quiet のときは「読み込み中」のカードを出さずに読み直す（起動したときの読み直し）。 */
   const loadLibrary = useCallback(async (force: boolean, quiet = false) => {
     setScan(null);
@@ -200,13 +219,14 @@ export function App() {
     try {
       setLibrary(await api.loadLibrary(force));
       setLibState("idle");
+      void refreshNew();
       return true;
     } catch (e) {
       setLibError(String(e));
       setLibState("error");
       return false;
     }
-  }, []);
+  }, [refreshNew]);
 
   useEffect(() => {
     api.getSettings().then((s) => {
@@ -642,8 +662,12 @@ export function App() {
   // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
   const panelWanted = !!current && view.kind !== "cd" && view.kind !== "settings" && view.kind !== "now";
   // 狭いときは重ねて出す。閉じると上のバーに機器の札が残る。
-  const panelOpen = panelWanted && !(narrow && panelHidden);
-  const overlay = panelOpen && narrow;
+  // 増えた曲の確認は、機器の欄の代わりに右半分に出す。
+  const reviewItems = newSongs?.albums.filter((a) => a.status === "review") ?? [];
+  const reviewOpen = reviewAt !== null && reviewAt < reviewItems.length;
+  const panelOpen = !reviewOpen && panelWanted && !(narrow && panelHidden);
+  const overlay = (panelOpen || reviewOpen) && narrow;
+  const closeReview = () => setReviewAt(null);
   const home = () => setView({ kind: "albums" });
   // ホームでない画面には、左上に戻るボタンを置く。
   const withBack = (node: React.ReactNode, back: () => void = home) => (
@@ -724,7 +748,7 @@ export function App() {
         );
       })()}
 
-      <div className={panelOpen && !overlay ? "body with-panel" : "body"}>
+      <div className={(panelOpen || reviewOpen) && !overlay ? "body with-panel" : "body"}>
 
 
         {view.kind === "now" && player?.id ? (
@@ -834,6 +858,13 @@ export function App() {
             scan={libState === "loading" ? (scan ?? "start") : null}
             missing={libState === "error" ? { path: settings.library, error: libError ?? "" } : null}
             onRescan={() => void loadLibrary(true)}
+            newSongs={newSongs && !newSongs.albums.some((a) => a.status === "pending") ? newSongs : null}
+            onReviewNew={() => setReviewAt(0)}
+            onCloseNew={() => {
+              setNewSongs(null);
+              setReviewAt(null);
+              void api.dismissNewSongs();
+            }}
             onChangeFolder={async () => {
               const dir = await openDialog({ directory: true, multiple: false });
               if (typeof dir === "string") void chooseLibrary(dir);
@@ -879,6 +910,26 @@ export function App() {
               if (a) setPropsOf({ album: key, ids: [], title: a.title });
             }}
           />
+        )}
+
+        {reviewOpen && newSongs && (
+          <>
+            {overlay && <div className="scrim" onClick={closeReview} />}
+            <section className={overlay ? "box ovl" : "box"} aria-label={t.reviewCap(reviewAt! + 1, reviewItems.length)}>
+              <NewSongsReview
+                root={newSongs.root}
+                items={reviewItems}
+                index={reviewAt!}
+                cover={covers[reviewItems[reviewAt!].album_key]}
+                onSkip={() => setReviewAt((i) => (i === null || i + 1 >= reviewItems.length ? null : i + 1))}
+                onApplied={(v) => {
+                  setNewSongs(v);
+                  void api.loadLibrary(false).then(setLibrary, console.error);
+                }}
+                onClose={closeReview}
+              />
+            </section>
+          </>
         )}
 
         {panelOpen && current && (

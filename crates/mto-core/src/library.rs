@@ -117,7 +117,7 @@ impl Track {
 }
 
 /// 読み込みの結果。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Library {
     pub root: PathBuf,
     pub tracks: Vec<Track>,

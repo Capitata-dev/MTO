@@ -9,6 +9,7 @@ pub mod library;
 pub mod library_cache;
 pub mod marker;
 pub mod musicbrainz;
+pub mod overrides;
 pub mod pc_manifest;
 pub mod playlist;
 pub mod props;
