@@ -321,6 +321,15 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         newAlbums = newAlbums.map((x) => (x.folder === a.folder ? { ...x, status: "added", title: "Sunday Paper", artist: "Mio" } : x));
         return newView();
       case "dismiss_new_songs": newAlbums = []; return undefined;
+      case "cd_search": {
+        if (disc.state !== "ready") return [];
+        disc = { ...disc, releases: [{
+          release_id: "rel-found", title: String(a.query), artist: "Mira Sato", date: "2023", country: "JP", exact: false, disc_number: 1, disc_total: 1,
+          tracks: disc.tracks.map((x) => ({ number: x.number, title: SONGS[x.number % SONGS.length], artist: "Mira Sato" })),
+          folder: `D:\Music\Mira Sato\${String(a.query)}`, existing: [],
+        }, ...disc.releases] };
+        return ["rel-found"];
+      }
       case "set_scan": settings = { ...settings, scan: a.scan as Settings["scan"] }; return settings;
       case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a" }] : [];
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }

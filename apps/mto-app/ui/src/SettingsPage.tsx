@@ -220,6 +220,9 @@ export function SettingsPage(props: {
                 }}
               />
             </Row>
+            <Row label={t.alreadyCds}>
+              <Seg<"skip" | "again"> value={cd.reimport ? "again" : "skip"} label={t.alreadyCds} onChange={(v) => void setCd({ reimport: v === "again" })} options={[["skip", t.skipCd], ["again", t.importAgain]]} />
+            </Row>
             <Row label={t.cdLookup} sub={t.cdLookupSub}>
               <span className="v16" style={{ gap: 0 }}>
                 <Check checked={cd.lookup} onChange={(lookup) => void setCd({ lookup })}>{t.cdLookupNames}</Check>

@@ -227,6 +227,9 @@ pub struct CdSettings {
     pub lookup: bool,
     /// ジャケットを Cover Art Archive から取るか。
     pub covers: bool,
+    /// 取り込み済みの CD をもう一度取り込むか（false なら飛ばす）。連続取り込みのとき。
+    #[serde(default)]
+    pub reimport: bool,
 }
 
 impl Default for CdSettings {
@@ -236,6 +239,7 @@ impl Default for CdSettings {
             format: Default::default(),
             lookup: true,
             covers: true,
+            reimport: false,
         }
     }
 }

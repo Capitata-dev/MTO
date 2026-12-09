@@ -71,7 +71,7 @@ export interface Settings {
 export interface ScanSettings { on_start: boolean; lookup_new: boolean }
 
 export type RipFormat = "flac" | "wav";
-export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean }
+export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean; reimport?: boolean }
 export interface NotifySettings { connect: boolean; sync_done: boolean }
 export interface CacheSettings { enabled: boolean; max_gb: number }
 
@@ -221,7 +221,8 @@ export const api = {
   cdDrives: () => invoke<CdDriveView[]>("cd_drives"),
   cdInfo: (drive: string) => invoke<DiscView>("cd_info", { drive }),
   cdCover: (releaseId: string) => invoke<string | null>("cd_cover", { releaseId }),
-  cdRip: (drive: string, releaseId: string | null, tracks: number[]) => invoke<RipOutcome>("cd_rip", { drive, releaseId, tracks }),
+  cdRip: (drive: string, releaseId: string | null, tracks: number[], again = false) => invoke<RipOutcome>("cd_rip", { drive, releaseId, tracks, again }),
+  cdSearch: (drive: string, query: string) => invoke<string[]>("cd_search", { drive, query }),
   cdCancel: () => invoke<void>("cd_cancel"),
   removeDevice: (id: string) => invoke<Settings>("remove_device", { id }),
   propsRead: (album: string | null, ids: string[]) => invoke<PropsView>("props_read", { album, ids }),

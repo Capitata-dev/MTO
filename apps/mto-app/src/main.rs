@@ -78,6 +78,8 @@ struct LoadedLibrary {
 struct AppState {
     /// 読み直したときに増えていた曲（`rel_key`）。「増えた曲の確認」で片付けるまで残す。
     added: Mutex<Vec<String>>,
+    /// このアプリで書いた曲（曲名の分かった CD の取り込み）。増えた曲に数えない。
+    own_files: Arc<Mutex<HashSet<PathBuf>>>,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     library: Mutex<Option<LoadedLibrary>>,
@@ -153,6 +155,7 @@ async fn ensure_library_with(
         .ok_or("ライブラリのフォルダを選んでください")?;
     // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
     let prev = state.cached_library().map(|(l, _)| l);
+    let own = state.own_files.clone();
     let r = root.clone();
     let (lib, albums, added) = blocking(move || {
         let root_path = Path::new(&r);
@@ -190,9 +193,10 @@ async fn ensure_library_with(
             Some(p) => {
                 let old: std::collections::HashSet<&Path> =
                     p.tracks.iter().map(|t| t.path.as_path()).collect();
+                let own = own.lock().unwrap();
                 lib.tracks
                     .iter()
-                    .filter(|t| !old.contains(t.path.as_path()))
+                    .filter(|t| !old.contains(t.path.as_path()) && !own.contains(&t.path))
                     .map(rel_key)
                     .collect()
             }
@@ -1792,6 +1796,7 @@ fn main() {
         })
         .manage(AppState {
             added: Mutex::new(Vec::new()),
+            own_files: Default::default(),
             settings_path,
             settings: Mutex::new(settings),
             library: Mutex::new(None),
@@ -1805,6 +1810,7 @@ fn main() {
         .manage(cd::CdState::default())
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
+            cd::cd_search,
             newsongs::new_songs,
             newsongs::lookup_new_songs,
             newsongs::review_candidates,

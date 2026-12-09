@@ -832,7 +832,7 @@ export function App() {
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
           />)
         ) : view.kind === "cd" && cdDrive ? (
-          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} onClose={home} />)
+          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} reimport={!!settings?.cd.reimport} onImported={() => void loadLibrary(true, true)} onReview={() => { home(); setReviewAt(0); }} onClose={home} />)
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}

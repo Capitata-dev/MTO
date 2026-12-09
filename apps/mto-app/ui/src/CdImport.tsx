@@ -67,7 +67,18 @@ function loadToday(): TodayItem[] {
   }
 }
 
-export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; lookup: boolean; onImported: () => void; onClose: () => void }) {
+export function CdImport(props: {
+  drive: string;
+  product: string;
+  hasLibrary: boolean;
+  lookup: boolean;
+  /** 連続取り込みで、取り込み済みの CD ももう一度取り込む。 */
+  reimport: boolean;
+  onImported: () => void;
+  /** 要確認の CD を確かめる（増えた曲の確認を開く）。 */
+  onReview: () => void;
+  onClose: () => void;
+}) {
   const [disc, setDisc] = useState<DiscView | null>(null);
   const [release, setRelease] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -82,6 +93,11 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   /** 取り込み済みで飛ばした直後の盤。次の盤が入るまで左に出す。 */
   const [lastSkip, setLastSkip] = useState<TodayItem | null>(null);
   const handled = useRef(new Set<string>());
+  /** 「もう一度取り込む」を押した盤。次に入ったとき、もうある曲も書き直す。 */
+  const againRef = useRef<string | null>(null);
+  /** 見つからない CD を名前で探す（null なら欄を閉じている）。 */
+  const [query, setQuery] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
   const discId = disc?.state === "ready" ? disc.disc_id : null;
   const running = !!run && !run.ended;
   const runningRef = useRef(false);
@@ -159,7 +175,7 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   const secsOf = (n: number) => (disc?.state === "ready" ? disc.tracks.find((x) => x.number === n)?.seconds ?? 0 : 0);
 
   /** 曲を順に取り込む。読めない曲は、auto のときは 3 回まで読み直して飛ばす。 */
-  const ripLoop = async (order: number[], relId: string | null, auto: boolean, tries0: Record<number, number> = {}) => {
+  const ripLoop = async (order: number[], relId: string | null, auto: boolean, tries0: Record<number, number> = {}, again = false) => {
     if (order.length === 0) return;
     const rows: Record<number, RowState> = {};
     for (const n of order) rows[n] = "waiting";
@@ -200,7 +216,7 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     let cancelled = false;
     try {
       while (queue.length > 0) {
-        const o = await api.cdRip(props.drive, relId, queue);
+        const o = await api.cdRip(props.drive, relId, queue, again);
         if (o.done.length > 0) props.onImported();
         queue = queue.filter((n) => !o.done.includes(n));
         if (o.cancelled) {
@@ -264,11 +280,19 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
   }, [discId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const autoStart = (d: DiscView, relId: string | null) => {
-    if (d.state !== "ready" || handled.current.has(d.disc_id)) return;
+    if (d.state !== "ready") return;
+    const force = againRef.current === d.disc_id;
+    if (handled.current.has(d.disc_id) && !force) return;
     handled.current.add(d.disc_id);
+    againRef.current = null;
     const rel = d.releases.find((r) => r.release_id === relId) ?? null;
     const existing = new Set(rel ? rel.existing : d.unknown_existing);
-    const order = d.tracks.map((x) => x.number).filter((n) => !existing.has(n));
+    const all = d.tracks.map((x) => x.number);
+    const order = all.filter((n) => !existing.has(n));
+    if (order.length === 0 && (force || props.reimport)) {
+      void ripLoop(all, relId, true, {}, true);
+      return;
+    }
     if (order.length === 0) {
       const item: TodayItem = { id: d.disc_id, release: relId, title: rel?.title ?? null, artist: rel?.artist ?? null, tracks: d.tracks.length, secs: d.total_seconds, state: "skipped" };
       addToday(item);
@@ -351,7 +375,8 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
           <div className="ttl">{t.batchDone(count(done.length))}</div>
           <span className="t-sub tnum sub1">{t.batchSummary(count(done.reduce((s, x) => s + x.tracks, 0)), lengthText(done.reduce((s, x) => s + x.secs, 0) * 1000), review)}</span>
           <div className="row2">
-            <Button kind="primary" className="w1" onClick={props.onClose}>{t.close}</Button>
+            {review > 0 && <Button kind="primary" className="w1" onClick={props.onReview}>{t.review}</Button>}
+            <Button kind={review > 0 ? "text" : "primary"} className={review > 0 ? undefined : "w1"} onClick={props.onClose}>{t.close}</Button>
             {sw}
           </div>
         </div>
@@ -374,7 +399,21 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
             <div className="ttl">{skip.title ?? t.unknownAlbum}</div>
             {skip.artist && <div className="art">{skip.artist}</div>}
             <span className="t-sub sub1">{t.importedEjected}</span>
-            <div className="row2">{sw}</div>
+            <div className="row2">
+              <button
+                type="button"
+                className="c-btn text"
+                onClick={() => {
+                  againRef.current = skip.id;
+                  setLastSkip(null);
+                  // トレーを閉じると、同じ盤を読み直して取り込む。
+                  void api.cdToggleTray(props.drive).then(setTrayOpen, console.error);
+                }}
+              >
+                {t.importAgain}
+              </button>
+              {sw}
+            </div>
           </div>
         </>
       ) : (
@@ -456,6 +495,40 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
         )}
         {disc.releases.length > 0 && !exact && <span className="t-sub sub1">{t.noExactMatch}</span>}
         {disc.lookup_error && <span className="t-sub sub1 err">{t.mbOffline}</span>}
+        {!rel && !running && (
+          <div className="cds">
+            {query === null ? (
+              <button type="button" className="c-btn text" onClick={() => setQuery("")}>{t.searchMore}</button>
+            ) : (
+              <input
+                className="c-input"
+                autoFocus
+                value={query}
+                disabled={searching}
+                aria-label={t.searchMore}
+                placeholder={t.searchMore}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === "Escape") setQuery(null);
+                  if (e.key !== "Enter" || !query.trim()) return;
+                  setSearching(true);
+                  try {
+                    const ids = await api.cdSearch(props.drive, query.trim());
+                    setDisc(await api.cdInfo(props.drive));
+                    if (ids[0]) {
+                      setRelease(ids[0]);
+                      setQuery(null);
+                    }
+                  } catch (err) {
+                    console.error(err);
+                  } finally {
+                    setSearching(false);
+                  }
+                }}
+              />
+            )}
+          </div>
+        )}
 
         {run && !paused && !run.error && (
           <div style={{ marginTop: 18 }}>

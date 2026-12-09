@@ -445,6 +445,28 @@ fn candidate_tracks(body: &Value) -> Vec<CandidateTrack> {
     out
 }
 
+/// リリースを1つ問い合わせ、この CD（Disc ID・曲数）にあたる盤として読む（CD の「検索…」）。
+pub fn release_for_disc(
+    release_id: &str,
+    disc_id: &str,
+    track_count: usize,
+) -> Result<Option<CdRelease>, LookupError> {
+    let body = get_json(
+        &format!("https://musicbrainz.org/ws/2/release/{release_id}"),
+        &[
+            ("inc", "artist-credits recordings release-groups discids"),
+            ("fmt", "json"),
+        ],
+    )?;
+    Ok(parse(
+        &serde_json::json!({ "releases": [body] }),
+        disc_id,
+        track_count,
+    )
+    .into_iter()
+    .next())
+}
+
 /// 小さなジャケット（250px 程度）。候補の一覧に出す。
 pub fn small_cover(release_id: &str) -> Option<Vec<u8>> {
     let url = format!("https://coverartarchive.org/release/{release_id}/front-250");

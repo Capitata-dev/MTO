@@ -245,6 +245,48 @@ pub async fn cd_info(
     Ok(view)
 }
 
+/// 見つからなかった CD を、名前で MusicBrainz から探す（「検索…」）。
+/// 曲数が合う盤を候補に足し、足した候補の ID を返す。
+#[tauri::command]
+pub async fn cd_search(cd: State<'_, CdState>, drive: String, query: String) -> Res<Vec<String>> {
+    let looked = cd.last.lock().unwrap().clone();
+    let found = blocking(move || {
+        let reader = CdReader::open(&drive).map_err(err)?;
+        let toc = reader.read_toc().map_err(err)?;
+        let disc_id = toc.musicbrainz_id();
+        let n = toc.track_count();
+        let hits = musicbrainz::search_albums(&query, None, None, 0).map_err(err)?;
+        let mut out = Vec::new();
+        for h in hits.iter().filter(|h| h.track_count as usize >= n).take(4) {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            if let Ok(Some(mut r)) = musicbrainz::release_for_disc(&h.release_id, &disc_id, n) {
+                std::thread::sleep(std::time::Duration::from_millis(1100));
+                let _ = musicbrainz::add_details(&mut r);
+                out.push(r);
+            }
+        }
+        Ok((disc_id, out))
+    })
+    .await?;
+    let (disc_id, found) = found;
+    let ids: Vec<String> = found.iter().map(|r| r.release_id.clone()).collect();
+    let mut releases: Vec<CdRelease> = looked
+        .filter(|l| l.disc_id == disc_id)
+        .map(|l| l.releases.clone())
+        .unwrap_or_default();
+    // 探したものを先に（もとの候補は後ろに残す）。
+    releases.retain(|r| !ids.contains(&r.release_id));
+    let mut all = found;
+    all.extend(releases);
+    *cd.last.lock().unwrap() = Some(Arc::new(Looked {
+        disc_id,
+        releases: all,
+        lookup_error: None,
+        looked_up: true,
+    }));
+    Ok(ids)
+}
+
 /// 盤のジャケット（data URL）。なければ None。
 #[tauri::command]
 pub async fn cd_cover(state: State<'_, AppState>, release_id: String) -> Res<Option<String>> {
@@ -326,7 +368,10 @@ pub async fn cd_rip(
     drive: String,
     release_id: Option<String>,
     tracks: Vec<u8>,
+    again: Option<bool>,
 ) -> Res<RipOutcome> {
+    // もう一度取り込むときは、もうある曲も書き直す。
+    let again = again.unwrap_or(false);
     let settings = state.snapshot();
     let library = settings
         .cd
@@ -342,6 +387,7 @@ pub async fn cd_rip(
     cd.cancel.store(false, Ordering::SeqCst);
     let looked = cd.last.lock().unwrap().clone();
     let cancel = cd.cancel.clone();
+    let own = state.own_files.clone();
     let result = blocking(move || {
         let mut reader = CdReader::open(&drive).map_err(err)?;
         let toc = reader.read_toc().map_err(err)?;
@@ -372,7 +418,7 @@ pub async fn cd_rip(
             }
             let meta = meta_for(release.as_ref(), &disc_id, n, toc.track_count());
             let target = meta.library_path_as(lib, format);
-            if target.exists() {
+            if !again && target.exists() {
                 let _ = app.emit(
                     "rip",
                     RipEvent::Done {
@@ -402,6 +448,10 @@ pub async fn cd_rip(
             match path {
                 Ok(path) => {
                     rip::write_tags(&path, &meta, cover.as_deref()).map_err(err)?;
+                    // 曲名の分かった CD は、増えた曲の確認に出さない。
+                    if release.is_some() {
+                        own.lock().unwrap().insert(path.clone());
+                    }
                     let _ = app.emit(
                         "rip",
                         RipEvent::Done {
