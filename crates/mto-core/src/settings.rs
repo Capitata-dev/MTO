@@ -388,6 +388,7 @@ mod tests {
                 info_encoding: Default::default(),
                 upsample: Some(192_000),
                 playlists: vec!["p-1".into()],
+                songs: Vec::new(),
                 layout: crate::layout::FolderLayout::Album,
                 scope: Scope::default(),
                 on_connect: OnConnect::Auto,
