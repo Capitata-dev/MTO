@@ -1,5 +1,5 @@
-// 画面の骨組み。上のバー（ロゴ・検索・再読み込みと設定）、左にサイドバー（LIBRARY と DEVICES）、
-// 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
+// 画面の骨組み（新しい構成）。上のバー（ロゴ・検索・設定）、真ん中にホーム（ほかの画面もここに出す）、
+// 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { currentWindow, LogicalSize } from "./host";
@@ -7,32 +7,39 @@ import { api, type CdDriveView, type DeviceStatus, type DeviceView, type Library
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
-import { Tour, tourDone } from "./Tour";
 import { DeletePlaylistPop, PlaylistDetail, PlaylistEditDialog, PlaylistNameDialog } from "./PlaylistDetail";
-import { Player, usePlayer } from "./Player";
-import { ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
+import { usePlayer } from "./Player";
+import { PlayBar } from "./PlayBar";
+import { AlbumCard, Home } from "./Home";
+import { ConfirmPop, Field, HoloDefs, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
 import { SettingsPage } from "./SettingsPage";
-import { when } from "./format";
 import { DevicePanel } from "./DevicePanel";
 import { SyncPanel, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
 import { CdImport } from "./CdImport";
-import { bytesText } from "./format";
-import { kindIcon, kindLabel, t } from "./text";
+import { bytesText, count } from "./format";
+import { t } from "./text";
 
 /** ウィンドウの最低の大きさ（tauri.conf.json の minWidth / minHeight と同じ）と、機器パネルを開いているときの最低幅。 */
-const MIN_WIDTH = 1200;
-const MIN_WIDTH_PANEL = 1320;
+const MIN_WIDTH = 960;
+const MIN_WIDTH_PANEL = 1200;
 const MIN_HEIGHT = 600;
 
-type View = { kind: "albums" } | { kind: "album"; key: string } | { kind: "settings" } | { kind: "cd" } | { kind: "playlists" } | { kind: "playlist"; id: string };
-const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind);
+type View =
+  | { kind: "albums" }
+  | { kind: "album"; key: string }
+  | { kind: "settings" }
+  | { kind: "cd" }
+  | { kind: "playlists" }
+  | { kind: "playlist"; id: string }
+  | { kind: "list"; title: string; keys: string[] };
+const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
 const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
@@ -102,11 +109,6 @@ export function App() {
   // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
   const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
   const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
-  // 初回ツアー。ライブラリのフォルダーを決めてから、見ていなければ出す。
-  const [tour, setTour] = useState(false);
-  useEffect(() => {
-    if (settings?.library && !tourDone()) setTour(true);
-  }, [settings?.library]);
   const [removeOf, setRemoveOf] = useState<DeviceView | null>(null);
   const [removing, setRemoving] = useState(false);
   const [editOf, setEditOf] = useState<{ p: PlaylistSummary; mode: "edit" | "add" } | null>(null);
@@ -499,8 +501,21 @@ export function App() {
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
-  // CD の取り込みでは機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
-  const panelOpen = !!current && view.kind !== "cd";
+  // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
+  const panelOpen = !!current && view.kind !== "cd" && view.kind !== "settings";
+  const home = () => setView({ kind: "albums" });
+  // ホームでない画面には、左上に戻るボタンを置く。
+  const withBack = (node: React.ReactNode, back: () => void = home) => (
+    <div className="paged">
+      <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={back} /></div>
+      {node}
+    </div>
+  );
+  const playIds = (ids: string[], shuffle: boolean) => {
+    if (ids.length === 0) return;
+    const list = shuffle ? [...ids].sort(() => Math.random() - 0.5) : ids;
+    void api.playerPlay(null, list).then(setPlayer).catch(console.error);
+  };
 
   // 最低幅は機器パネルを開いているかで変える。本文の上の並び（絞り込みと並び順）が1行に収まる幅。
   // パネルを開いたときにウィンドウがそれより狭ければ、その幅まで広げる。
@@ -531,14 +546,10 @@ export function App() {
             onPlay={(x) => void api.playerPlay(null, [x.id]).then(setPlayer).catch(console.error)}
             onMenu={(e, x) => trackMenu(e, x.id, x.title)}
           >
-            <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={(q) => {
-              setQuery(q);
-              if (view.kind !== "albums") setView({ kind: "albums" });
-            }} />
+            <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={setQuery} />
           </SearchSongs>
         </div>
         <div className="end" data-tauri-drag-region>
-          <IconButton icon="refresh" label={t.reload} disabled={syncing || !settings?.library} onClick={() => void loadLibrary(true)} />
           <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => setView({ kind: "settings" })} />
           <WindowButtons />
         </div>
@@ -553,69 +564,9 @@ export function App() {
           </div>
         )}
 
-        <nav className="side">
-          <div className="grp" data-tour="library">
-            <span className="t-cap">LIBRARY</span>
-            <button type="button" className="nav-a" aria-current={view.kind === "albums" || view.kind === "album" ? "page" : undefined} onClick={() => setView({ kind: "albums" })}>
-              <Icon name="album" />
-              {t.albums}
-            </button>
-            <button type="button" className="nav-a" aria-current={view.kind === "playlists" || view.kind === "playlist" ? "page" : undefined} onClick={() => setView({ kind: "playlists" })}>
-              <Icon name="queue_music" />
-              {t.playlists}
-            </button>
-            {cdDrive && (
-              <button type="button" className="nav-a" data-tour="cd" aria-current={view.kind === "cd" ? "page" : undefined} onClick={() => setView({ kind: "cd" })}>
-                <Icon name="input" />
-                {t.importCd}
-                <span style={{ flex: 1 }} />
-                <span className="mute" style={{ fontSize: 12 }}>{cdDrive.drive}</span>
-              </button>
-            )}
-          </div>
-          <div className="grp" data-tour="devices">
-            <span className="t-cap">DEVICES</span>
-            {devices?.length === 0 && (
-              <div className="v16" style={{ padding: "8px 24px", gap: 4 }}>
-                <span className="t-body dim">{t.noDevices}</span>
-                <span className="t-sub mute">{t.noDevicesSub}</span>
-              </div>
-            )}
-            {(devices ?? []).map((d) => {
-              const key = deviceKey(d);
-              const isSyncing = syncing && sync?.deviceKey === key;
-              const kind = d.settings ? kindLabel[d.settings.kind][0] : t.notSetUp;
-              const seenAt = d.settings?.last_seen?.at;
-              const sub = isSyncing ? t.syncingPct(syncPct(sync!)) : !d.settings ? t.notSetUp : !d.connected && seenAt ? t.connectedAgo(when(seenAt)) : null;
-              const label = d.connected ? kind : `${kind} · ${t.notConnected}`;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="nav-a dev"
-                  aria-current={key === selected ? "page" : undefined}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    deviceMenu(e, d);
-                  }}
-                  onClick={() => !syncing && setSelected((cur) => (cur === key ? null : key))}
-                >
-                  <span role="img" aria-label={label} title={label} style={{ color: d.connected ? "var(--silver-hi)" : "#5e626a" }}>
-                    <Icon name={isSyncing ? "progress_activity" : d.settings ? kindIcon[d.settings.kind] : "devices"} className={isSyncing ? "spin" : undefined} />
-                  </span>
-                  <span style={{ display: "flex", flexDirection: "column", gap: 2, paddingTop: 1, minWidth: 0 }}>
-                    <span className="ellipsis" style={{ color: d.connected ? "var(--text)" : "var(--text-3)" }}>{deviceName(d)}</span>
-                    {sub && <span className="mute" style={{ fontSize: 12 }}>{sub}</span>}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <Player view={player} onChange={setPlayer} />
-        </nav>
 
         {view.kind === "playlists" ? (
-          <Playlists
+          withBack(<Playlists
             lists={playlists}
             error={playlistError}
             covers={covers}
@@ -623,7 +574,20 @@ export function App() {
             onNew={() => setNameDialog({})}
             onOpen={(p) => (p.rule ? setAutoDialog({ edit: p }) : setView({ kind: "playlist", id: p.id }))}
             onMenu={playlistMenu}
-          />
+          />)
+        ) : view.kind === "list" ? (
+          withBack(
+            <main className="main home">
+              <section className="row">
+                <div className="rh"><h2 className="t-title">{view.title}</h2><span className="t-sub tnum">{t.allAlbumsSub(count(view.keys.length), count((library?.albums ?? []).filter((a) => view.keys.includes(a.key)).reduce((n, a) => n + a.tracks, 0)))}</span></div>
+                <div className="grid">
+                  {(library?.albums ?? []).filter((a) => view.keys.includes(a.key)).map((a) => (
+                    <AlbumCard key={a.key} a={a} cover={covers[a.key]} onOpen={(key) => setView({ kind: "album", key })} onMenu={albumMenu} />
+                  ))}
+                </div>
+              </section>
+            </main>,
+          )
         ) : view.kind === "playlist" && openPlaylist ? (
           <PlaylistDetail
             playlist={openPlaylist}
@@ -643,19 +607,16 @@ export function App() {
             }}
           />
         ) : view.kind === "settings" && settings ? (
-          <SettingsPage
+          withBack(<SettingsPage
             settings={settings}
             devices={devices ?? []}
             onChange={setSettings}
             onChooseLibrary={chooseLibrary}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
-            onTour={() => {
-              setView({ kind: "albums" });
-              setTour(true);
-            }}
-          />
+            onTour={home}
+          />)
         ) : view.kind === "cd" && cdDrive ? (
-          <CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} />
+          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} />)
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}
@@ -670,6 +631,24 @@ export function App() {
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
             onPlay={(i) => void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error)}
             playingId={player?.id ?? null}
+          />
+        ) : library && settings?.library ? (
+          <Home
+            library={library}
+            songs={allSongs}
+            playlists={playlists}
+            covers={covers}
+            cdDrive={cdDrive?.drive ?? null}
+            sort={sort}
+            onSort={setSort}
+            onOpenAlbum={(key) => setView({ kind: "album", key })}
+            onAlbumMenu={albumMenu}
+            onPlayIds={playIds}
+            onImportCd={() => setView({ kind: "cd" })}
+            onOpenPlaylist={(p) => (p.rule ? setAutoDialog({ edit: p }) : setView({ kind: "playlist", id: p.id }))}
+            onNewPlaylist={() => setNameDialog({})}
+            onSeeAll={(title, keys) => setView({ kind: "list", title, keys })}
+            onSeePlaylists={() => setView({ kind: "playlists" })}
           />
         ) : (
           <Library
@@ -699,9 +678,15 @@ export function App() {
           />
         )}
 
-        {panelOpen &&
-          current &&
-          (syncHere ? (
+        {panelOpen && current && (
+          <div
+            style={{ display: "contents" }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              deviceMenu(e, current);
+            }}
+          >
+          {syncHere ? (
             <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
           ) : (
             <DevicePanel
@@ -713,8 +698,12 @@ export function App() {
               onEdit={() => setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
               onSettings={() => setView({ kind: "settings" })}
             />
-          ))}
+          )}
+          </div>
+        )}
       </div>
+
+      <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} onChange={setPlayer} onOpen={() => player?.album_key && setView({ kind: "album", key: player.album_key })} />
 
       <Pops
         pops={pops}
@@ -776,7 +765,6 @@ export function App() {
           }}
         />
       )}
-      {tour && <Tour onClose={() => setTour(false)} />}
       {removeOf && (
         <ConfirmPop
           icon="delete"

@@ -1,0 +1,283 @@
+// ホーム（新しい構成）。そのとき来たもの（CD）をカードで一番上に、その下に横に流れる列
+//（おすすめ・最近追加・しばらく聴いていない・プレイリスト）、最後にすべてのアルバム。
+// デザイン案の「新しい構成」の NewHome の板と同じ。
+import { useEffect, useMemo, useState } from "react";
+import { api, type AlbumView, type DiscView, type LibraryView, type PlaylistSummary, type SongRow } from "./api";
+import { sortAlbums, type Sort } from "./Library";
+import { tiltPress } from "./motion";
+import { count } from "./format";
+import { Icon, Select } from "./ui";
+import { t } from "./text";
+
+const DAY = 86_400_000;
+const HALF_YEAR_DAYS = 180;
+const ROW_MAX = 12;
+const CD_POLL_MS = 4000;
+
+type Covers = Record<string, string | null>;
+type Ready = Extract<DiscView, { state: "ready" }>;
+
+export interface HomeProps {
+  library: LibraryView;
+  songs: SongRow[] | null;
+  playlists: PlaylistSummary[] | null;
+  covers: Covers;
+  cdDrive: string | null;
+  sort: Sort;
+  onSort: (s: Sort) => void;
+  onOpenAlbum: (key: string) => void;
+  onAlbumMenu: (e: React.MouseEvent, key: string) => void;
+  onPlayIds: (ids: string[], shuffle: boolean) => void;
+  onImportCd: () => void;
+  onOpenPlaylist: (p: PlaylistSummary) => void;
+  onNewPlaylist: () => void;
+  onSeeAll: (title: string, keys: string[]) => void;
+  onSeePlaylists: () => void;
+}
+
+export function Home(p: HomeProps) {
+  const disc = useDisc(p.cdDrive);
+  const forgotten = useForgotten(p.library);
+  const now = Date.now();
+  const monthAgo = now - 30 * DAY;
+
+  const recentSongs = useMemo(() => (p.songs ?? []).filter((s) => addedMs(s.added) >= monthAgo), [p.songs, monthAgo]);
+  const recentAlbums = useMemo(() => sortAlbums(p.library.albums, "added").filter((a) => addedMs(a.added) >= monthAgo), [p.library, monthAgo]);
+  const forgottenAlbums = useMemo(() => {
+    if (!forgotten) return [];
+    const keys = new Set(forgotten.map((s) => s.album_key));
+    return p.library.albums.filter((a) => keys.has(a.key));
+  }, [forgotten, p.library]);
+  const all = useMemo(() => sortAlbums(p.library.albums, p.sort), [p.library, p.sort]);
+  const totalSongs = p.library.albums.reduce((n, a) => n + a.tracks, 0);
+  // おすすめのアルバム：しばらく聴いていないものと最近のものから、重ならないように少し。
+  const picks = useMemo(() => {
+    const seen = new Set<string>();
+    return [...forgottenAlbums.slice(0, 2), ...recentAlbums.slice(0, 1), ...p.library.albums.slice(-3)]
+      .filter((a) => !seen.has(a.key) && !!seen.add(a.key))
+      .slice(0, 3);
+  }, [forgottenAlbums, recentAlbums, p.library]);
+
+  const albumKeysOf = (songs: SongRow[]) => [...new Set(songs.map((s) => s.album_key))];
+  const cv = (key: string) => p.covers[key];
+
+  return (
+    <main className="main home">
+      {disc && <CdCard disc={disc} cover={null} onImport={p.onImportCd} />}
+
+      <section className="row">
+        <div className="rh"><h2 className="rt">{t.forYou}</h2></div>
+        <div className="strip">
+          {p.songs && p.songs.length > 0 && (
+            <MixCard
+              title={t.shuffleAll}
+              sub={t.songsN(count(p.songs.length))}
+              covers={albumKeysOf(p.songs).slice(0, 4).map(cv)}
+              onClick={() => p.onPlayIds(p.songs!.map((s) => s.id), true)}
+            />
+          )}
+          {recentSongs.length > 0 && (
+            <MixCard
+              title={t.recentSongs}
+              sub={t.thisMonthSongs(count(recentSongs.length))}
+              covers={albumKeysOf(recentSongs).slice(0, 4).map(cv)}
+              onClick={() => p.onPlayIds(recentSongs.map((s) => s.id), false)}
+            />
+          )}
+          {forgotten && forgotten.length > 0 && (
+            <MixCard
+              title={t.forgottenSongs}
+              sub={t.forgottenSongsSub(count(forgotten.length))}
+              covers={albumKeysOf(forgotten).slice(0, 4).map(cv)}
+              onClick={() => p.onPlayIds(forgotten.map((s) => s.id), true)}
+            />
+          )}
+          {picks.map((a) => <AlbumCard key={a.key} a={a} cover={cv(a.key)} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}
+        </div>
+      </section>
+
+      {recentAlbums.length > 0 && (
+        <AlbumRow
+          title={t.recentAlbums}
+          sub={t.thisMonthAlbums(count(recentAlbums.length))}
+          albums={recentAlbums}
+          covers={p.covers}
+          onOpen={p.onOpenAlbum}
+          onMenu={p.onAlbumMenu}
+          onSeeAll={() => p.onSeeAll(t.recentAlbums, recentAlbums.map((a) => a.key))}
+        />
+      )}
+
+      {forgottenAlbums.length > 0 && (
+        <AlbumRow
+          title={t.forgottenAlbums}
+          sub={t.overHalfYear}
+          albums={forgottenAlbums}
+          covers={p.covers}
+          onOpen={p.onOpenAlbum}
+          onMenu={p.onAlbumMenu}
+          onSeeAll={() => p.onSeeAll(t.forgottenAlbums, forgottenAlbums.map((a) => a.key))}
+        />
+      )}
+
+      <section className="row">
+        <div className="rh">
+          <h2 className="rt">{t.playlists}</h2>
+          {p.playlists && <span className="t-sub tnum">{t.playlistsN(count(p.playlists.length))}</span>}
+          <button type="button" className="c-btn text" onClick={p.onSeePlaylists}>{t.seeAll}</button>
+        </div>
+        <div className="strip">
+          <button type="button" className="alb" onClick={p.onNewPlaylist}>
+            <span className="newpl"><span><Icon name="add" size={32} />{t.newPlaylistCard}</span></span>
+          </button>
+          {(p.playlists ?? []).slice(0, ROW_MAX).map((pl) => (
+            <MixCard key={pl.id} title={pl.name} sub={t.songsN(count(pl.tracks))} covers={pl.album_keys.slice(0, 4).map(cv)} onClick={() => p.onOpenPlaylist(pl)} />
+          ))}
+        </div>
+      </section>
+
+      <section className="row">
+        <div className="rh">
+          <h2 className="t-title">{t.allAlbums}</h2>
+          <span className="t-sub tnum">{t.allAlbumsSub(count(all.length), count(totalSongs))}</span>
+          <span className="end">
+            <Select<Sort>
+              width="w1"
+              value={p.sort}
+              label={t.allAlbums}
+              options={[["artist", t.sortArtist], ["added", t.sortAdded], ["year", t.sortYear], ["album", t.sortAlbum]]}
+              onChange={p.onSort}
+            />
+          </span>
+        </div>
+        <div className="grid">
+          {all.map((a) => <AlbumCard key={a.key} a={a} cover={cv(a.key)} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+/** ライブラリの日付は秒で届く。ミリ秒にそろえる。 */
+function addedMs(added: number | null): number {
+  if (!added) return 0;
+  return added < 1e12 ? added * 1000 : added;
+}
+
+/** 半年以上聴いていない曲（自動更新アルバムの「久しぶりの曲」と同じ決まり）。 */
+function useForgotten(library: LibraryView): SongRow[] | null {
+  const [songs, setSongs] = useState<SongRow[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api
+      .playlistPreview({ kind: "forgotten", days: HALF_YEAR_DAYS }, 100_000)
+      .then((v) => alive && setSongs(v.songs), () => alive && setSongs([]));
+    return () => {
+      alive = false;
+    };
+  }, [library]);
+  return songs;
+}
+
+/** ドライブに入っている CD。音楽の CD のときだけ返す。 */
+function useDisc(drive: string | null): Ready | null {
+  const [disc, setDisc] = useState<Ready | null>(null);
+  useEffect(() => {
+    if (!drive) return;
+    let alive = true;
+    const look = () =>
+      api.cdInfo(drive).then(
+        (d) => alive && setDisc(d.state === "ready" ? d : null),
+        () => alive && setDisc(null),
+      );
+    void look();
+    const h = window.setInterval(() => void look(), CD_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(h);
+    };
+  }, [drive]);
+  return disc;
+}
+
+function CdCard({ disc, onImport }: { disc: Ready; cover: string | null; onImport: () => void }) {
+  const rel = disc.releases[0];
+  const [cover, setCover] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rel) return;
+    let alive = true;
+    api.cdCover(rel.release_id).then((u) => alive && setCover(u), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [rel?.release_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const meta = [rel?.artist, rel?.date?.slice(0, 4), t.cdSongs(disc.tracks.length), t.cdMinutes(Math.round(disc.total_seconds / 60))].filter(Boolean) as string[];
+  return (
+    <section className="now" aria-label="CD">
+      <div className="cv" style={cover ? { backgroundImage: `url(${cover})` } : undefined}>{!cover && <Icon name="album" size={48} />}</div>
+      <div style={{ minWidth: 0 }}>
+        <span className="t-cap">{t.cdCap(disc.drive)}</span>
+        <div className="tt">{rel?.title ?? "Audio CD"}</div>
+        <span className="t-sub">{t.cdMeta(meta)}</span>
+      </div>
+      <div className="acts">
+        <button type="button" className="c-btn primary large" onClick={onImport}><Icon name="input" />{t.cdImport}</button>
+        <button type="button" className="c-btn text" onClick={() => void api.cdToggleTray(disc.drive)}>{t.cdEject}</button>
+      </div>
+    </section>
+  );
+}
+
+function AlbumRow(p: { title: string; sub: string; albums: AlbumView[]; covers: Covers; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void; onSeeAll: () => void }) {
+  return (
+    <section className="row">
+      <div className="rh">
+        <h2 className="rt">{p.title}</h2>
+        <span className="t-sub tnum">{p.sub}</span>
+        <button type="button" className="c-btn text" onClick={p.onSeeAll}>{t.seeAll}</button>
+      </div>
+      <div className="strip">
+        {p.albums.slice(0, ROW_MAX).map((a) => <AlbumCard key={a.key} a={a} cover={p.covers[a.key]} onOpen={p.onOpen} onMenu={p.onMenu} />)}
+      </div>
+    </section>
+  );
+}
+
+export function AlbumCard({ a, cover, onOpen, onMenu }: { a: AlbumView; cover: string | null | undefined; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void }) {
+  return (
+    <div
+      className="alb"
+      data-album={a.key}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu(e, a.key);
+      }}
+    >
+      <button
+        type="button"
+        className="cv"
+        aria-label={a.title}
+        style={cover ? { backgroundImage: `url(${cover})` } : undefined}
+        onPointerDown={(e) => tiltPress(e.currentTarget, e)}
+        onClick={() => onOpen(a.key)}
+      >
+        {!cover && <span className="cv-t">{a.title}</span>}
+      </button>
+      <span className="a1" title={a.title}>{a.title}</span>
+      <span className="a2">{a.artist}</span>
+    </div>
+  );
+}
+
+function MixCard({ title, sub, covers, onClick }: { title: string; sub: string; covers: (string | null | undefined)[]; onClick: () => void }) {
+  const four = [0, 1, 2, 3].map((i) => covers[i]);
+  return (
+    <button type="button" className="alb" onClick={onClick} onPointerDown={(e) => tiltPress(e.currentTarget, e)}>
+      <span className="mx4">
+        {four.map((u, i) => <i key={i} style={u ? { backgroundImage: `url(${u})` } : undefined} />)}
+      </span>
+      <span className="a1" title={title}>{title}</span>
+      <span className="a2">{sub}</span>
+    </button>
+  );
+}

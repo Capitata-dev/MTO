@@ -1,0 +1,74 @@
+// 下の再生のバー（新しい構成）。上の境目の線が再生位置。左にジャケットと曲名、真ん中に操作、
+// 右に時間と音量。一度も再生していないときは出さない。音量は触れたときだけスライダーを重ねる。
+import { useState } from "react";
+import { api, type PlayerView, type Repeat } from "./api";
+import { duration } from "./format";
+import { Icon, IconButton } from "./ui";
+import { t } from "./text";
+
+const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
+
+export function PlayBar({ view, cover, onChange, onOpen }: { view: PlayerView | null; cover: string | null | undefined; onChange: (v: PlayerView) => void; onOpen: () => void }) {
+  const [vol, setVol] = useState(false);
+  if (!view || !view.id) return null;
+  const run = (p: Promise<PlayerView | null>) => void p.then((v) => v && onChange(v)).catch(console.error);
+  const len = Math.max(1, view.len_ms);
+  const p = Math.min(1, view.pos_ms / len);
+  const time = duration(view.pos_ms / 1000);
+  const length = duration(view.len_ms / 1000);
+  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    run(api.playerSeek(Math.round(((e.clientX - r.left) / r.width) * view.len_ms)));
+  };
+  const volume = view.volume ?? 1;
+  return (
+    <section className="pb" aria-label={t.nowPlaying}>
+      <div
+        className="edge"
+        role="slider"
+        aria-label={t.seek}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(view.len_ms / 1000)}
+        aria-valuenow={Math.round(view.pos_ms / 1000)}
+        aria-valuetext={t.playPositionText(time, length)}
+        style={{ "--p": `${(p * 100).toFixed(2)}%` } as React.CSSProperties}
+        onClick={seek}
+      />
+      <button type="button" className="sg" aria-label={t.openNowPlaying} onClick={onOpen}>
+        <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
+        <span className="tx">
+          <span className="t" title={view.title}>{view.title}</span>
+          <span className="a" title={view.artist}>{view.artist}</span>
+        </span>
+      </button>
+      <span className="ops" role="group" aria-label={t.playbackControls}>
+        <IconButton icon="shuffle" label={t.shuffle} on={view.shuffle} onClick={() => run(api.playerSetShuffle(!view.shuffle))} />
+        <IconButton icon="skip_previous" label={t.prevSong} onClick={() => run(api.playerPrev())} />
+        <IconButton icon={view.playing ? "pause" : "play_arrow"} label={view.playing ? t.pause : t.play} onClick={() => run(api.playerToggle())} />
+        <IconButton icon="skip_next" label={t.nextSong} onClick={() => run(api.playerNext())} />
+        <IconButton icon={view.repeat === "one" ? "repeat_one" : "repeat"} label={t.repeatLabel[view.repeat]} on={view.repeat !== "off"} onClick={() => run(api.playerSetRepeat(nextRepeat[view.repeat]))} />
+      </span>
+      <div className="rt3">
+        <span className="clock tnum">{time} / {length}</span>
+        <span className="vol" onMouseEnter={() => setVol(true)} onMouseLeave={() => setVol(false)}>
+          {vol && (
+            <span className="vol-pop float">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(volume * 100)}
+                aria-label={t.volume}
+                style={{ "--v": `${Math.round(volume * 100)}%` } as React.CSSProperties}
+                onChange={(e) => run(api.playerSetVolume(Number(e.currentTarget.value) / 100))}
+              />
+            </span>
+          )}
+          <button type="button" className="c-btn icon" aria-label={t.volume} title={t.volume} onClick={() => setVol((v) => !v)}>
+            <Icon name={volume === 0 ? "volume_off" : "volume_up"} />
+          </button>
+        </span>
+      </div>
+    </section>
+  );
+}

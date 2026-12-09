@@ -220,6 +220,7 @@ export const api = {
   playerSeek: (ms: number) => invoke<PlayerView | null>("player_seek", { ms }),
   playerSetShuffle: (on: boolean) => invoke<PlayerView | null>("player_set_shuffle", { on }),
   playerSetRepeat: (repeat: Repeat) => invoke<PlayerView | null>("player_set_repeat", { repeat }),
+  playerSetVolume: (volume: number) => invoke<PlayerView>("player_set_volume", { volume }),
   playerState: () => invoke<PlayerView | null>("player_state"),
   onPlayer: (f: (v: PlayerView) => void): Promise<UnlistenFn> => listen<PlayerView>("player", (e) => f(e.payload)),
 };
@@ -237,4 +238,6 @@ export type PlayerView = {
   playing: boolean;
   shuffle: boolean;
   repeat: Repeat;
+  /** 音量（0〜1）。 */
+  volume: number;
 };

@@ -40,7 +40,7 @@ const albums: AlbumView[] = RAW.map(([title, artist, year, genre], i) => {
   return {
     key: `album-${i}`, title, artist, year, genre, tracks,
     bytes: tracks * 38_000_000,
-    added: now - (i < 4 ? i * 5 * DAY : (30 + i * 20) * DAY),
+    added: Math.floor((now - (i < 4 ? i * 5 * DAY : (30 + i * 20) * DAY)) / 1000),
     duration_ms: tracks * 248_000,
   };
 });
@@ -62,7 +62,7 @@ const songRows: SongRow[] = albums.flatMap((a) =>
 
 function cover(c: string[]): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c[0]}"/><stop offset="0.55" stop-color="${c[1]}"/><stop offset="1" stop-color="${c[2]}"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/></svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
 const m0: DeviceSettings = {
@@ -111,7 +111,7 @@ function status(): DeviceStatus {
 
 let player: PlayerView | null = flag("play", "1") === "0" ? null : {
   id: "album-2-t1", title: "はじまりの音", artist: "Hikari", album_key: "album-2",
-  pos_ms: 72_000, len_ms: 252_000, playing: true, shuffle: true, repeat: "all",
+  pos_ms: 72_000, len_ms: 252_000, playing: true, shuffle: true, repeat: "all", volume: 0.8,
 };
 
 const playlists: PlaylistSummary[] = [
@@ -256,13 +256,14 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         const key = (a.album as string | null) ?? songRows.find((s) => s.id === ids[0])?.album_key ?? "album-2";
         const al = albums.find((x) => x.key === key) ?? albums[2];
         const tr = trackList(al)[(a.start as number) ?? 0] ?? trackList(al)[0];
-        player = { id: tr.id, title: tr.title, artist: al.artist, album_key: al.key, pos_ms: 0, len_ms: tr.duration_ms, playing: true, shuffle: player?.shuffle ?? false, repeat: player?.repeat ?? "off" };
+        player = { id: tr.id, title: tr.title, artist: al.artist, album_key: al.key, pos_ms: 0, len_ms: tr.duration_ms, playing: true, shuffle: player?.shuffle ?? false, repeat: player?.repeat ?? "off", volume: player?.volume ?? 1 };
         return player;
       }
       case "player_toggle": if (player) player = { ...player, playing: !player.playing }; return player;
       case "player_next": case "player_prev": if (player) player = { ...player, pos_ms: 0 }; return player;
       case "player_seek": if (player) player = { ...player, pos_ms: a.ms as number }; return player;
       case "player_set_shuffle": if (player) player = { ...player, shuffle: a.on as boolean }; return player;
+      case "player_set_volume": if (player) player = { ...player, volume: a.volume as number }; return player;
       case "player_set_repeat": if (player) player = { ...player, repeat: a.repeat as PlayerView["repeat"] }; return player;
       default:
         console.warn("[mock] 見本のない命令:", cmd, a);
