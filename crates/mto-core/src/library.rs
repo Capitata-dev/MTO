@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// 音声の形式（ファイルの拡張子と中身から判断）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AudioFormat {
     Flac,
     Mp3,
@@ -132,7 +132,20 @@ pub fn scan(root: &Path) -> Library {
 
 /// `scan` と同じ。先に曲のファイルを数え、タグを1曲読むたびに
 /// `progress(読んだ曲数, 曲の総数, 読んだ曲)` を呼ぶ。
-pub fn scan_with(root: &Path, mut progress: impl FnMut(usize, usize, &Track)) -> Library {
+pub fn scan_with(root: &Path, progress: impl FnMut(usize, usize, &Track)) -> Library {
+    scan_reuse(root, None, progress)
+}
+
+/// `scan_with` と同じ。`prev`（前に読んだライブラリ）に、大きさと更新時刻が同じファイルがあれば、
+/// タグを読み直さずにそれを使う。
+pub fn scan_reuse(
+    root: &Path,
+    prev: Option<&Library>,
+    mut progress: impl FnMut(usize, usize, &Track),
+) -> Library {
+    let known: std::collections::HashMap<&Path, &Track> = prev
+        .map(|l| l.tracks.iter().map(|t| (t.path.as_path(), t)).collect())
+        .unwrap_or_default();
     let mut lib = Library {
         root: root.to_path_buf(),
         ..Default::default()
@@ -177,6 +190,16 @@ pub fn scan_with(root: &Path, mut progress: impl FnMut(usize, usize, &Track)) ->
     let total = found.len();
     for (i, (path, format, meta)) in found.into_iter().enumerate() {
         let path = path.as_path();
+        if let Some(old) = known.get(path)
+            && old.size == meta.len()
+            && old.modified == meta.modified().ok()
+        {
+            let mut t = (*old).clone();
+            t.rel_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+            progress(i + 1, total, &t);
+            lib.tracks.push(t);
+            continue;
+        }
         let mut track = Track {
             path: path.to_path_buf(),
             rel_path: path.strip_prefix(root).unwrap_or(path).to_path_buf(),

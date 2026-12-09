@@ -192,6 +192,28 @@ pub struct Settings {
     /// 変換したファイルの保存（`transcode::TranscodeCache`）。
     #[serde(default)]
     pub cache: CacheSettings,
+    /// ライブラリの読み込み。
+    #[serde(default)]
+    pub scan: ScanSettings,
+}
+
+/// ライブラリの読み込みの設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanSettings {
+    /// 起動したときに、控えを使ったあとフォルダーを読み直す。
+    pub on_start: bool,
+    /// 増えた曲の情報（曲名・ジャケット）を MusicBrainz で調べる。
+    pub lookup_new: bool,
+}
+
+impl Default for ScanSettings {
+    fn default() -> Self {
+        Self {
+            on_start: true,
+            lookup_new: true,
+        }
+    }
 }
 
 /// CD の取り込みの設定。

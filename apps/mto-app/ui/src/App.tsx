@@ -192,23 +192,27 @@ export function App() {
     }
   }, []);
 
-  const loadLibrary = useCallback(async (force: boolean) => {
+  /** quiet のときは「読み込み中」のカードを出さずに読み直す（起動したときの読み直し）。 */
+  const loadLibrary = useCallback(async (force: boolean, quiet = false) => {
     setScan(null);
-    setLibState("loading");
+    if (!quiet) setLibState("loading");
     setLibError(null);
     try {
       setLibrary(await api.loadLibrary(force));
       setLibState("idle");
+      return true;
     } catch (e) {
       setLibError(String(e));
       setLibState("error");
+      return false;
     }
   }, []);
 
   useEffect(() => {
     api.getSettings().then((s) => {
       setSettings(s);
-      if (s.library) void loadLibrary(false);
+      // 控えがあればすぐ出し、設定によってはそのあと黙って読み直す。
+      if (s.library) void loadLibrary(false).then((ok) => ok && s.scan?.on_start !== false && loadLibrary(true, true));
     });
     void refreshDevices();
     // CD ドライブ（あれば最初の1台）。サイドバーの「CD を取り込む」に出す。

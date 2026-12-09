@@ -122,6 +122,8 @@ const ja = {
   unfavorite: "お気に入りから外す",
   autoplay: "自動再生",
   mostPlayed: "よく聴く曲",
+  rescanOnStart: "起動時に再読み込み",
+  lookupNew: "増えた曲の情報を調べる",
   artistCap: "アーティスト",
   artistMeta: (a: string, s: string, len: string) => `${a}枚 · ${s}曲 · ${len}`,
   // Windows の通知
@@ -589,6 +591,8 @@ const en: Text = {
   unfavorite: "Remove from favorites",
   autoplay: "Autoplay",
   mostPlayed: "Most played",
+  rescanOnStart: "Rescan on launch",
+  lookupNew: "Look up new songs",
   artistCap: "Artist",
   artistMeta: (a, s, len) => `${a} albums · ${s} songs · ${len}`,
   ntSyncing: (d) => `Syncing with ${d}`,

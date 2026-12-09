@@ -131,6 +131,8 @@ export function SettingsPage(props: {
   const cd = settings.cd;
   const setCd = async (c: Partial<CdSettings>) => props.onChange(await api.setCdSettings({ ...cd, ...c }));
   const setCache = async (c: Partial<CacheSettings>) => props.onChange(await api.setCache({ ...settings.cache, ...c }));
+  const scan = settings.scan ?? { on_start: true, lookup_new: true };
+  const setScan = async (n: Partial<NonNullable<Settings["scan"]>>) => props.onChange(await api.setScan({ ...scan, ...n }));
   const setNotify = async (n: Partial<Settings["notify"]>) => props.onChange(await api.setNotify({ ...settings.notify, ...n }));
   const cdDir = cd.dir ?? settings.library;
   const cdExample = `${cdDir ? `${cdDir.replace(/[\\/]+$/, "")}\\` : ""}Hikari\\夜明けの手前\\01 はじまりの音.${cd.format}`;
@@ -163,6 +165,7 @@ export function SettingsPage(props: {
       <div className="scol" ref={col}>
         {section(
           "library",
+          <>
           <Row label={t.libraryFolder}>
             <span className="h8">
               <ReadField text={settings.library ?? "—"} />
@@ -176,7 +179,14 @@ export function SettingsPage(props: {
                 {settings.library ? t.change : t.chooseFolder}
               </Button>
             </span>
-          </Row>,
+          </Row>
+          <Row label={t.rescanOnStart}>
+            <Switch checked={scan.on_start} label={t.rescanOnStart} stateText={[t.on, t.off]} onChange={(on_start) => void setScan({ on_start })} />
+          </Row>
+          <Row label={t.lookupNew} sub={t.cdLookupSub}>
+            <Switch checked={scan.lookup_new} label={t.lookupNew} stateText={[t.on, t.off]} onChange={(lookup_new) => void setScan({ lookup_new })} />
+          </Row>
+          </>,
         )}
 
         {section(

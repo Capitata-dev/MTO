@@ -6,6 +6,7 @@ pub mod discid;
 pub mod format;
 pub mod layout;
 pub mod library;
+pub mod library_cache;
 pub mod marker;
 pub mod musicbrainz;
 pub mod pc_manifest;

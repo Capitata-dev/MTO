@@ -15,6 +15,7 @@ use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
 use mto_core::layout::LayoutOptions;
 use mto_core::library::{self, AlbumInfo, Library};
+use mto_core::library_cache;
 use mto_core::marker;
 use mto_core::pc_manifest::PcManifest;
 use mto_core::playlist::{self, Playlist, PlaylistStore};
@@ -73,6 +74,8 @@ struct LoadedLibrary {
 }
 
 struct AppState {
+    /// 読み直したときに増えていた曲（`rel_key`）。「増えた曲の確認」で片付けるまで残す。
+    added: Mutex<Vec<String>>,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     library: Mutex<Option<LoadedLibrary>>,
@@ -146,11 +149,24 @@ async fn ensure_library_with(
         .snapshot()
         .library
         .ok_or("ライブラリのフォルダを選んでください")?;
+    // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
+    let prev = state.cached_library().map(|(l, _)| l);
     let r = root.clone();
-    let (lib, albums) = blocking(move || {
+    let (lib, albums, added) = blocking(move || {
+        let root_path = Path::new(&r);
+        let cache_path = library_cache::default_path();
+        let prev = prev.or_else(|| library_cache::load(&cache_path, root_path).map(Arc::new));
+        // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。
+        if !force && let Some(p) = &prev {
+            let albums = p.albums();
+            return Ok((p.clone(), Arc::new(albums), Vec::new()));
+        }
+        if !root_path.is_dir() {
+            return Err(format!("フォルダーが見つかりません: {r}"));
+        }
         let mut keys = std::collections::HashSet::new();
         let mut last = std::time::Instant::now();
-        let lib = library::scan_with(Path::new(&r), |done, total, t| {
+        let lib = library::scan_reuse(root_path, prev.as_deref(), |done, total, t| {
             keys.insert(library::album_key(t));
             if let Some(app) = &app
                 && (done == total || last.elapsed().as_millis() >= 150)
@@ -165,9 +181,33 @@ async fn ensure_library_with(
             }
         });
         let albums = lib.albums();
-        Ok((Arc::new(lib), Arc::new(albums)))
+        // 前に読んだときになかった曲（増えた曲の確認に使う）。初めて読むときは数えない。
+        let added: Vec<String> = match &prev {
+            Some(p) => {
+                let old: std::collections::HashSet<&Path> =
+                    p.tracks.iter().map(|t| t.path.as_path()).collect();
+                lib.tracks
+                    .iter()
+                    .filter(|t| !old.contains(t.path.as_path()))
+                    .map(rel_key)
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        if let Err(e) = library_cache::save(&lib, &cache_path) {
+            eprintln!("ライブラリの控えを書けません: {e}");
+        }
+        Ok((Arc::new(lib), Arc::new(albums), added))
     })
     .await?;
+    if !added.is_empty() {
+        let mut a = state.added.lock().unwrap();
+        for id in added {
+            if !a.contains(&id) {
+                a.push(id);
+            }
+        }
+    }
     *state.library.lock().unwrap() = Some(LoadedLibrary {
         root,
         lib: lib.clone(),
@@ -197,6 +237,11 @@ fn set_ffmpeg(state: State<'_, AppState>, path: Option<String>) -> Res<Settings>
 #[tauri::command]
 fn set_cd_settings(state: State<'_, AppState>, cd: CdSettings) -> Res<Settings> {
     state.update(|s| s.cd = cd)
+}
+
+#[tauri::command]
+fn set_scan(state: State<'_, AppState>, scan: mto_core::settings::ScanSettings) -> Res<Settings> {
+    state.update(|s| s.scan = scan)
 }
 
 #[tauri::command]
@@ -1739,6 +1784,7 @@ fn main() {
             Ok(())
         })
         .manage(AppState {
+            added: Mutex::new(Vec::new()),
             settings_path,
             settings: Mutex::new(settings),
             library: Mutex::new(None),
@@ -1757,6 +1803,7 @@ fn main() {
             set_ffmpeg,
             set_cd_settings,
             set_notify,
+            set_scan,
             set_cache,
             cache_size,
             cache_clear,

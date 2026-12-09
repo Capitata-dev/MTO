@@ -57,7 +57,11 @@ export interface Settings {
   cd: CdSettings;
   notify: NotifySettings;
   cache: CacheSettings;
+  scan?: ScanSettings;
 }
+
+/** ライブラリの読み込み：起動時に読み直す・増えた曲を調べる。 */
+export interface ScanSettings { on_start: boolean; lookup_new: boolean }
 
 export type RipFormat = "flac" | "wav";
 export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean }
@@ -231,6 +235,7 @@ export const api = {
   playerSetVolume: (volume: number) => invoke<PlayerView>("player_set_volume", { volume }),
   playerQueue: () => invoke<QueueView>("player_queue"),
   favorites: () => invoke<string[]>("favorites"),
+  setScan: (scan: ScanSettings) => invoke<Settings>("set_scan", { scan }),
   setFavorite: (id: string, on: boolean, name: string) => invoke<string[]>("set_favorite", { id, on, name }),
   mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
