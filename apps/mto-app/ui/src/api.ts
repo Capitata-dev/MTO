@@ -41,7 +41,7 @@ export interface DeviceSettings {
 /** ライブラリの読み込みの進み具合。 */
 export interface ScanProgress { done: number; total: number; albums: number }
 /** 増えた曲（フォルダーごと）。pending は調べる前、ok はもともと情報がそろっていたもの。 */
-export interface NewAlbum { folder: string; title: string; artist: string | null; songs: number; status: "pending" | "ok" | "added" | "review"; album_key: string }
+export interface NewAlbum { folder: string; path?: string; title: string; artist: string | null; songs: number; status: "pending" | "ok" | "added" | "review"; album_key: string }
 export interface NewSongs { root: string; albums: NewAlbum[]; songs: number }
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
@@ -59,6 +59,8 @@ export interface DeviceView {
 
 export interface Settings {
   library: string | null;
+  /** 追加したライブラリのフォルダー。 */
+  library_extra?: string[];
   ffmpeg: string | null;
   devices: Record<string, DeviceSettings>;
   ignored: string[];
@@ -253,6 +255,7 @@ export const api = {
   playerQueue: () => invoke<QueueView>("player_queue"),
   favorites: () => invoke<string[]>("favorites"),
   setScan: (scan: ScanSettings) => invoke<Settings>("set_scan", { scan }),
+  setLibraryExtra: (paths: string[]) => invoke<Settings>("set_library_extra", { paths }),
   newSongs: () => invoke<NewSongs>("new_songs"),
   lookupNewSongs: () => invoke<NewSongs>("lookup_new_songs"),
   reviewCandidates: (folder: string, query: string | null) => invoke<Review>("review_candidates", { folder, query }),

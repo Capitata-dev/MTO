@@ -81,6 +81,7 @@ export function SettingsPage(props: {
   devices: DeviceView[];
   onChange: (s: Settings) => void;
   onChooseLibrary: (path: string) => void;
+  onLibraryExtra: (paths: string[]) => void;
   onEditDevice: (d: DeviceView) => void;
 }) {
   const { settings } = props;
@@ -167,6 +168,7 @@ export function SettingsPage(props: {
           "library",
           <>
           <Row label={t.libraryFolder}>
+            <span className="v16" style={{ gap: 8 }}>
             <span className="h8">
               <ReadField text={settings.library ?? "—"} />
               <Button
@@ -178,6 +180,29 @@ export function SettingsPage(props: {
               >
                 {settings.library ? t.change : t.chooseFolder}
               </Button>
+            </span>
+            {(settings.library_extra ?? []).map((x) => (
+              <span key={x} className="h8">
+                <ReadField text={x} />
+                <button type="button" className="c-btn icon dim2" aria-label={t.removeFolder(x)} title={t.removeFolder(x)} onClick={() => props.onLibraryExtra((settings.library_extra ?? []).filter((y) => y !== x))}>
+                  <Icon name="close" />
+                </button>
+              </span>
+            ))}
+            {settings.library && (
+              <span>
+                <Button
+                  kind="text"
+                  className="bare"
+                  onClick={async () => {
+                    const dir = await openDialog({ directory: true, multiple: false });
+                    if (typeof dir === "string") props.onLibraryExtra([...(settings.library_extra ?? []), dir]);
+                  }}
+                >
+                  {t.addFolder}
+                </Button>
+              </span>
+            )}
             </span>
           </Row>
           <Row label={t.rescanOnStart}>

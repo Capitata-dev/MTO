@@ -15,6 +15,9 @@ const VERSION: u32 = 1;
 #[derive(Serialize, Deserialize)]
 struct CachedTrack {
     path: PathBuf,
+    /// ライブラリからの相対パス。追加したフォルダーの曲は頭にフォルダー名が付く（`Library::add_folder`）。
+    #[serde(default)]
+    rel: Option<PathBuf>,
     format: AudioFormat,
     size: u64,
     /// 更新時刻（UNIX 紀元からのナノ秒）。
@@ -57,6 +60,7 @@ pub fn default_path() -> PathBuf {
 fn to_cached(t: &Track) -> CachedTrack {
     CachedTrack {
         path: t.path.clone(),
+        rel: Some(t.rel_path.clone()),
         format: t.format,
         size: t.size,
         modified: t
@@ -89,7 +93,9 @@ fn to_cached(t: &Track) -> CachedTrack {
 
 fn from_cached(c: CachedTrack, root: &Path) -> Track {
     Track {
-        rel_path: c.path.strip_prefix(root).unwrap_or(&c.path).to_path_buf(),
+        rel_path: c
+            .rel
+            .unwrap_or_else(|| c.path.strip_prefix(root).unwrap_or(&c.path).to_path_buf()),
         path: c.path,
         format: c.format,
         size: c.size,

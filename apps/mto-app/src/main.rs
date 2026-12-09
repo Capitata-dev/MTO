@@ -149,10 +149,12 @@ async fn ensure_library_with(
     if !force && let Some(l) = state.cached_library() {
         return Ok(l);
     }
-    let root = state
-        .snapshot()
+    let settings = state.snapshot();
+    let root = settings
         .library
+        .clone()
         .ok_or("ライブラリのフォルダを選んでください")?;
+    let extras = settings.library_extra.clone();
     // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
     let prev = state.cached_library().map(|(l, _)| l);
     let own = state.own_files.clone();
@@ -160,11 +162,17 @@ async fn ensure_library_with(
     let (lib, albums, added) = blocking(move || {
         let root_path = Path::new(&r);
         let cache_path = library_cache::default_path();
-        let prev = prev.or_else(|| library_cache::load(&cache_path, root_path).map(Arc::new));
+        // 控えはファイルのタグのまま（アプリの中だけの情報を重ねる前）。読み直しで使い回すのはこちら。
+        let raw = library_cache::load(&cache_path, root_path).map(Arc::new);
+        let prev = prev.or_else(|| raw.clone());
         let ov = Overrides::load_from(&Overrides::default_path());
-        // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。
+        let roots: Vec<PathBuf> = std::iter::once(PathBuf::from(&r))
+            .chain(extras.iter().map(PathBuf::from))
+            .collect();
+        // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。外したフォルダーの曲は除く。
         if !force && let Some(p) = &prev {
             let mut l = (**p).clone();
+            l.tracks.retain(|t| roots.iter().any(|x| t.path.starts_with(x)));
             ov.apply(&mut l);
             let albums = l.albums();
             return Ok((Arc::new(l), Arc::new(albums), Vec::new()));
@@ -172,22 +180,38 @@ async fn ensure_library_with(
         if !root_path.is_dir() {
             return Err(format!("フォルダーが見つかりません: {r}"));
         }
+        let reuse = raw.as_deref().or(prev.as_deref());
         let mut keys = std::collections::HashSet::new();
         let mut last = std::time::Instant::now();
-        let mut lib = library::scan_reuse(root_path, prev.as_deref(), |done, total, t| {
+        let base = std::cell::Cell::new(0usize);
+        let mut progress = |done: usize, total: usize, t: &library::Track| {
             keys.insert(library::album_key(t));
             if let Some(app) = &app
                 && (done == total || last.elapsed().as_millis() >= 150)
             {
                 last = std::time::Instant::now();
                 let p = ScanProgress {
-                    done,
-                    total,
+                    done: base.get() + done,
+                    total: base.get() + total,
                     albums: keys.len(),
                 };
                 let _ = app.emit("library-scan", p);
             }
-        });
+        };
+        let mut lib = library::scan_reuse(root_path, reuse, &mut progress);
+        // 追加したフォルダー。曲の ID（相対パス）の頭にフォルダー名を付けて足す。
+        for x in &extras {
+            let x = Path::new(x);
+            if !x.is_dir() {
+                lib.errors
+                    .push((x.to_path_buf(), "フォルダーが見つかりません".to_string()));
+                continue;
+            }
+            base.set(lib.tracks.len());
+            let other = library::scan_reuse(x, reuse, &mut progress);
+            let prefix = library::folder_prefix(x, &lib.top_names());
+            lib.add_folder(other, &prefix);
+        }
         // 前に読んだときになかった曲（増えた曲の確認に使う）。初めて読むときは数えない。
         let added: Vec<String> = match &prev {
             Some(p) => {
@@ -237,7 +261,26 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 fn set_library(state: State<'_, AppState>, path: String) -> Res<Settings> {
     *state.library.lock().unwrap() = None;
-    state.update(|s| s.library = Some(path))
+    state.update(|s| {
+        s.library_extra.retain(|x| x != &path);
+        s.library = Some(path)
+    })
+}
+
+/// 追加したライブラリのフォルダーを決める（読み直しは画面から頼む）。
+#[tauri::command]
+fn set_library_extra(state: State<'_, AppState>, paths: Vec<String>) -> Res<Settings> {
+    *state.library.lock().unwrap() = None;
+    state.update(|s| {
+        let main = s.library.clone();
+        let mut out: Vec<String> = Vec::new();
+        for p in paths {
+            if Some(&p) != main.as_ref() && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        s.library_extra = out;
+    })
 }
 
 #[tauri::command]
@@ -1903,6 +1946,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             cd::cd_search,
             set_song_included,
+            set_library_extra,
             newsongs::new_songs,
             newsongs::lookup_new_songs,
             newsongs::review_candidates,

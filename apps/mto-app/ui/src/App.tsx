@@ -859,6 +859,10 @@ export function App() {
             devices={devices ?? []}
             onChange={setSettings}
             onChooseLibrary={chooseLibrary}
+            onLibraryExtra={async (paths) => {
+              setSettings(await api.setLibraryExtra(paths));
+              await loadLibrary(true);
+            }}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
           />)
         ) : view.kind === "cd" && cdDrive ? (

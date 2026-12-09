@@ -138,6 +138,43 @@ pub fn scan_with(root: &Path, progress: impl FnMut(usize, usize, &Track)) -> Lib
 
 /// `scan_with` と同じ。`prev`（前に読んだライブラリ）に、大きさと更新時刻が同じファイルがあれば、
 /// タグを読み直さずにそれを使う。
+/// 追加したフォルダーの曲に付ける頭の名前。フォルダー名で、`taken`（使っている名前、小文字）と重なれば
+/// 「 (2)」などを付ける。
+pub fn folder_prefix(root: &Path, taken: &std::collections::HashSet<String>) -> String {
+    let base = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Music".to_string());
+    let mut name = base.clone();
+    let mut n = 2;
+    while taken.contains(&name.to_lowercase()) {
+        name = format!("{base} ({n})");
+        n += 1;
+    }
+    name
+}
+
+impl Library {
+    /// いちばん上の名前（相対パスの最初の部分、小文字）。
+    pub fn top_names(&self) -> std::collections::HashSet<String> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.rel_path.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    }
+
+    /// ほかのフォルダーで読んだ曲を足す。相対パス（曲の ID）の頭に `prefix` を付ける。
+    pub fn add_folder(&mut self, other: Library, prefix: &str) {
+        for mut t in other.tracks {
+            t.rel_path = Path::new(prefix).join(&t.rel_path);
+            self.tracks.push(t);
+        }
+        self.errors.extend(other.errors);
+    }
+}
+
 pub fn scan_reuse(
     root: &Path,
     prev: Option<&Library>,
@@ -491,7 +528,9 @@ fn same_as_library(t: &Track, ext: &str) -> Vec<String> {
         .into_iter()
         .flat_map(|p| p.components())
         .filter_map(|c| match c {
-            std::path::Component::Normal(n) => Some(layout::sanitize_component(&n.to_string_lossy())),
+            std::path::Component::Normal(n) => {
+                Some(layout::sanitize_component(&n.to_string_lossy()))
+            }
             _ => None,
         })
         .collect();
@@ -546,6 +585,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn added_folders_get_a_unique_prefix() {
+        let a = temp_dir("lib-a");
+        let b = temp_dir("lib-b").join("Rock");
+        std::fs::create_dir_all(a.join("Rock")).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        write_wav(&a.join("Rock/one.wav"));
+        write_wav(&b.join("two.wav"));
+        let mut lib = scan(&a);
+        let other = scan(&b);
+        let prefix = folder_prefix(&b, &lib.top_names());
+        assert_eq!(prefix, "Rock (2)", "同じ名前のフォルダーと重ならない");
+        lib.add_folder(other, &prefix);
+        let rels: Vec<String> = lib
+            .tracks
+            .iter()
+            .map(|t| t.rel_path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert!(rels.contains(&"Rock/one.wav".to_string()));
+        assert!(rels.contains(&"Rock (2)/two.wav".to_string()));
+        assert!(lib.tracks.iter().all(|t| t.path.exists()));
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(b.parent().unwrap());
     }
 
     #[test]

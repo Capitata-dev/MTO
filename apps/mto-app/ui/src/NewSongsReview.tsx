@@ -58,7 +58,7 @@ export function NewSongsReview(p: {
   }, [p.onClose]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sep = p.root.includes("\\") ? "\\" : "/";
-  const path = `${p.root}${sep}${item.folder.split("/").join(sep)}`;
+  const path = item.path ?? `${p.root}${sep}${item.folder.split("/").join(sep)}`;
   const cand = review?.candidates[sel];
 
   const apply = async () => {

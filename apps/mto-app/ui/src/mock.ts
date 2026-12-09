@@ -79,6 +79,7 @@ const pixel: DeviceSettings = {
 };
 let settings: Settings = {
   library: flag("lib", "1") === "0" ? null : "D:\\Music",
+  library_extra: ["E:\\Hi-Res"],
   ffmpeg: null,
   devices: { m0: m0, px: pixel },
   ignored: ["nw-a306"],
@@ -297,6 +298,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
     switch (cmd) {
       case "get_settings": return settings;
       case "set_library": settings = { ...settings, library: a.path as string }; return settings;
+      case "set_library_extra": settings = { ...settings, library_extra: a.paths as string[] }; return settings;
       case "set_ffmpeg": settings = { ...settings, ffmpeg: a.path as string | null }; return settings;
       case "set_cd_settings": settings = { ...settings, cd: a.cd as Settings["cd"] }; return settings;
       case "set_notify": settings = { ...settings, notify: a.notify as Settings["notify"] }; return settings;

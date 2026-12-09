@@ -170,6 +170,9 @@ pub struct Settings {
     /// 音楽ライブラリのフォルダ。
     #[serde(default)]
     pub library: Option<String>,
+    /// 追加したライブラリのフォルダー（`library` のほか）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_extra: Vec<String>,
     /// FFmpeg の場所。なければ探す。
     #[serde(default)]
     pub ffmpeg: Option<String>,

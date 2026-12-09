@@ -40,6 +40,8 @@ static STATUS: LazyLock<Mutex<HashMap<String, Status>>> = LazyLock::new(Default:
 pub struct NewAlbumView {
     /// ライブラリからの相対パス（`/` 区切り）。
     folder: String,
+    /// フォルダーの場所（画面に出す）。
+    path: String,
     title: String,
     artist: Option<String>,
     songs: usize,
@@ -98,6 +100,11 @@ fn view(lib: &Library, added: &[String]) -> NewSongsView {
             let t = &lib.tracks[idx[0]];
             NewAlbumView {
                 folder: folder.clone(),
+                path: t
+                    .path
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                 title: t
                     .tags
                     .album
