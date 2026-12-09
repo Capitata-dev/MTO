@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
 import type { DeviceView, Outcome, SyncAlbumRow } from "./api";
 import { DeviceHead } from "./DevicePanel";
-import { bytesParts, bytesText, count, when } from "./format";
+import { bytesText, count, when } from "./format";
 import { Button, Icon, StateIcon } from "./ui";
 import { t } from "./text";
 import { reducedMotion } from "./prefs";
@@ -134,65 +134,115 @@ function minutesLeft(sync: SyncState): number | null {
   return Math.max(1, Math.ceil(rest / (sent / secs) / 60));
 }
 
-export function SyncPanel({ sync, device, onCancel, onClose, onResume, onDecline }: { sync: SyncState; device: DeviceView; onCancel: () => void; onClose: () => void; onResume: () => void; onDecline: () => void }) {
-  const ended = !!sync.outcome || !!sync.error;
+/** 何事もなく終わった同期。結果はいつもの機器の欄の上にカードで出す（NewSyncDone の板）。 */
+export function syncCleanDone(s: SyncState): boolean {
+  const o = s.outcome;
+  return !!o && !s.error && !o.cancelled && !o.disconnected && o.failed.length === 0;
+}
+
+/** 同期完了のカード。右上の × で閉じる。 */
+export function DoneCard({ sync, device, onClose }: { sync: SyncState; device: DeviceView; onClose: () => void }) {
+  const o = sync.outcome!;
+  const sent = (sync.carriedOk ?? 0) + o.copied + o.adopted;
   return (
-    <aside className="panel" aria-label={sync.deviceName}>
-      <DeviceHead device={device} disabled onEdit={() => {}} />
-      {ended ? <Result sync={sync} device={device} onClose={onClose} onResume={onResume} onDecline={onDecline} /> : <Progress sync={sync} onCancel={onCancel} />}
-    </aside>
+    <div className="rs" role="status">
+      <button type="button" className="c-btn icon dim2 x" aria-label={t.close} title={t.close} onClick={onClose}>
+        <Icon name="close" />
+      </button>
+      <span className="h8">
+        <StateIcon state="done" size={24} />
+        <span className="t-head">{t.syncDone}</span>
+      </span>
+      <span>
+        <span className="n-hero">{count(sent)}</span>
+        <span className="t-sub">{t.songsAdded}</span>
+      </span>
+      <div className="kv2 tnum">
+        {o.encoded > 0 && (
+          <>
+            <span>{t.convertedL}</span>
+            <span>{t.songsN(count(o.encoded))}</span>
+          </>
+        )}
+        {(o.free_bytes ?? device.info?.free_bytes) != null && (
+          <>
+            <span>{t.freeShort}</span>
+            <span>{bytesText(o.free_bytes ?? device.info!.free_bytes)}</span>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
-function Progress({ sync, onCancel }: { sync: SyncState; onCancel: () => void }) {
+export function SyncPanel({ sync, device, covers, onCancel, onClose, onResume, onDecline }: { sync: SyncState; device: DeviceView; covers: Record<string, string | null>; onCancel: () => void; onClose: () => void; onResume: () => void; onDecline: () => void }) {
+  const ended = !!sync.outcome || !!sync.error;
+  return (
+    <div className="dv">
+      <DeviceHead device={device} state={ended ? undefined : t.syncingNow} disabled onEdit={() => {}} />
+      {ended ? <Result sync={sync} device={device} onClose={onClose} onResume={onResume} onDecline={onDecline} /> : <Progress sync={sync} covers={covers} onCancel={onCancel} />}
+    </div>
+  );
+}
+
+function Progress({ sync, covers, onCancel }: { sync: SyncState; covers: Record<string, string | null>; onCancel: () => void }) {
   const pct = syncPct(sync);
-  const albumTitle = sync.albums.find((a) => a.key === sync.currentAlbum)?.title;
-  const [doneN, doneU] = bytesParts(syncBytes(sync));
   const left = minutesLeft(sync);
   const pctRef = useRef<HTMLSpanElement>(null);
   useRollIn(pctRef, pct);
   const titleRef = useRef<HTMLSpanElement>(null);
-  const nowTitle = `${sync.currentTitle ?? ""}${albumTitle ? ` · ${albumTitle}` : ""}`;
-  useMarquee(titleRef, nowTitle);
+  useMarquee(titleRef, sync.currentTitle ?? "");
+  const cur = sync.currentAlbum ? covers[sync.currentAlbum] : null;
   return (
     <>
-      <div className="v16" style={{ gap: 10 }}>
+      <div className="v16" style={{ gap: 12 }}>
         <span>
           <span ref={pctRef} className="n-hero">{pct}</span>
           <span className="t-sub"> %</span>
         </span>
         <GlideBar ratio={syncRatio(sync)} role="progressbar" aria-label={t.regionProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} />
+        <span className="t-sub tnum">
+          {t.syncLine(count(sync.finished), count(sync.totalTracks))}
+          {left !== null && ` · ${t.minsLeft(String(left))}`}
+        </span>
       </div>
 
       {sync.currentTitle && (
-        <div className="v16" style={{ gap: 6, paddingTop: 8 }}>
-          <span className="h8" style={{ justifyContent: "space-between" }}>
-            <span className="t-sub">{t.nowSending}</span>
-            {sync.encoding && <span className="t-sub">{t.toFormat(sync.encoding)}</span>}
-          </span>
-          <span ref={titleRef} className={reducedMotion() ? "t-body ellipsis" : "t-body marquee"}>
-            <span>{nowTitle}</span>
+        <div className="sy-now">
+          <i style={cur ? { backgroundImage: `url(${cur})` } : undefined} />
+          <span style={{ minWidth: 0 }}>
+            <span ref={titleRef} className={reducedMotion() ? "t ellipsis" : "t marquee"}>
+              <span>{sync.currentTitle}</span>
+            </span>
+            {sync.encoding && <span className="t-sub tnum">{t.toFormat(sync.encoding)}</span>}
           </span>
         </div>
       )}
 
-      <div className="kv tnum" style={{ paddingTop: 8 }}>
-        <span>{t.songsSent}</span>
-        <span>{count(sync.finished)} / {count(sync.totalTracks)}</span>
-        <span>{t.dataSent}</span>
-        <span>{doneN} {doneU} / {bytesText(sync.totalBytes)}</span>
-        {left !== null && (
-          <>
-            <span>{t.timeLeft}</span>
-            <span>{t.aboutMin(String(left))}</span>
-          </>
-        )}
+      <div className="dvb">
+        <div className="syl">
+          {sync.albums.map((a) => {
+            const done = (sync.doneByAlbum[a.key] ?? 0) >= a.tracks;
+            const now = sync.currentAlbum === a.key && !done;
+            const c = covers[a.key];
+            return (
+              <div key={a.key}>
+                <i style={c ? { backgroundImage: `url(${c})` } : undefined} />
+                <span style={{ minWidth: 0 }}>
+                  <span className="t">{a.title}</span>
+                  <span className="a">{t.albumLine(a.artist, count(a.tracks))}</span>
+                </span>
+                <span className="s">{done ? <StateIcon state="done" size={16} /> : now && a.convert ? <span className="hi">{t.toFormat(a.convert)}</span> : null}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="c-acts">
-        <Button large icon="stop" disabled={sync.canceling} onClick={onCancel}>{sync.canceling ? t.cancelingSync : t.cancelSync}</Button>
+      <div className="dfoot">
+        <span />
+        <Button className="w1" disabled={sync.canceling} onClick={onCancel}>{sync.canceling ? t.cancelingSync : t.abortSync}</Button>
       </div>
-      <span className="t-sub mute" style={{ textAlign: "center" }}>{sync.canceling ? t.cancelingSyncSub : t.cancelSyncSub}</span>
     </>
   );
 }

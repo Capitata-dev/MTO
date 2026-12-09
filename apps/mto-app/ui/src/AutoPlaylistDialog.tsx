@@ -36,7 +36,7 @@ export function AutoPlaylistDialog(props: {
   edit: PlaylistSummary | null;
   covers: Record<string, string | null>;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (p?: PlaylistSummary) => void;
 }) {
   const e = props.edit;
   const r0 = e?.rule ?? { kind: "random" };
@@ -83,9 +83,8 @@ export function AutoPlaylistDialog(props: {
     setError(null);
     const s = { name: name.trim(), rule, size, refresh, excludePrevious: skip };
     try {
-      if (e) await api.playlistUpdateAuto(e.id, s);
-      else await api.playlistCreateAuto(s);
-      props.onSaved();
+      if (e) props.onSaved(await api.playlistUpdateAuto(e.id, s));
+      else props.onSaved(await api.playlistCreateAuto(s));
     } catch (err) {
       setError(String(err));
       setBusy(false);

@@ -68,6 +68,7 @@ function cover(c: string[]): string {
 const m0: DeviceSettings = {
   name: "M0 Pro", kind: "dap", preset: "flac", music_dir: "F:\\Music", info_encoding: "utf8", layout: "artist-album",
   scope: { kind: "albums", albums: ["album-0", "album-1", "album-2", "album-3", "album-5", "album-6", "album-8"] },
+  playlists: ["auto-0", "auto-1"],
   on_connect: "show", last_sync: { at: now - 3 * 3_600_000, copied: 92, failed: 0 }, last_seen: null,
 };
 const pixel: DeviceSettings = {
@@ -141,6 +142,14 @@ const playlists: PlaylistSummary[] = [
 playlists.push({
   id: "auto-0", name: "久しぶりの曲", rule: { kind: "forgotten", days: 180 }, size: 50, refresh: "on-connect", exclude_previous: true,
   tracks: 50, duration_ms: 50 * 240_000, album_keys: ["album-10", "album-11", "album-12", "album-13"], created: now - 20 * DAY, updated: now - DAY,
+});
+playlists.push({
+  id: "auto-1", name: "ランダム", rule: { kind: "random" }, size: 200, refresh: "daily", exclude_previous: false,
+  tracks: 200, duration_ms: 200 * 240_000, album_keys: ["album-3", "album-7", "album-9", "album-1"], created: now - 9 * DAY, updated: now - DAY,
+});
+playlists.push({
+  id: "auto-2", name: "最近の曲", rule: { kind: "recent" }, size: 30, refresh: "manual", exclude_previous: false,
+  tracks: 30, duration_ms: 30 * 240_000, album_keys: ["album-0", "album-2", "album-4", "album-6"], created: now - 5 * DAY, updated: now - DAY,
 });
 
 const disc: DiscView = flag("cd", "0") === "1" ? {
@@ -246,7 +255,21 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "list_devices": return devices();
       case "music_dirs": return [{ path: "F:\\Music", songs: 162, preferred: true }];
       case "register_device": return "new";
-      case "update_device": case "set_album_included": case "set_scope": case "ignore_device": case "unignore_device": case "remove_device": return settings;
+      case "set_device_playlists": {
+        const d = settings.devices[a.id as string];
+        if (d) settings = { ...settings, devices: { ...settings.devices, [a.id as string]: { ...d, playlists: a.playlists as string[] } } };
+        return settings;
+      }
+      case "set_album_included": {
+        const d = settings.devices[a.id as string];
+        if (d && d.scope.kind === "albums") {
+          const k = a.key as string;
+          const albums = a.include ? [...d.scope.albums.filter((x) => x !== k), k] : d.scope.albums.filter((x) => x !== k);
+          settings = { ...settings, devices: { ...settings.devices, [a.id as string]: { ...d, scope: { kind: "albums", albums } } } };
+        }
+        return settings;
+      }
+      case "update_device": case "set_scope": case "ignore_device": case "unignore_device": case "remove_device": return settings;
       case "device_status": return status();
       case "estimate_presets": return { original: 31.2e9, flac: 24.8e9, mp3: 6.1e9, opus: 3.9e9 };
       case "start_sync": return runSync();

@@ -12,20 +12,20 @@ import { usePlayer } from "./Player";
 import { PlayBar } from "./PlayBar";
 import { AlbumCard, Home } from "./Home";
 import { NowPlaying } from "./NowPlaying";
-import { ConfirmPop, Field, HoloDefs, IconButton } from "./ui";
+import { ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
 import { SettingsPage } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
-import { SyncPanel, syncPct, type SyncState } from "./SyncView";
+import { DoneCard, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
 import { CdImport } from "./CdImport";
 import { bytesText, count } from "./format";
-import { t } from "./text";
+import { kindIcon, t } from "./text";
 
 /** ウィンドウの最低の大きさ（tauri.conf.json の minWidth / minHeight と同じ）と、機器パネルを開いているときの最低幅。 */
 const MIN_WIDTH = 960;
@@ -109,7 +109,8 @@ export function App() {
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
   const [playlistSongs, setPlaylistSongs] = useState<Record<string, SongRow[]>>({});
-  const [autoDialog, setAutoDialog] = useState<{ edit: PlaylistSummary | null } | null>(null);
+  // forDevice：機器の欄の「追加…」から作ったとき、その機器に入れる。
+  const [autoDialog, setAutoDialog] = useState<{ edit: PlaylistSummary | null; forDevice?: string } | null>(null);
   // 名前のダイアログ。rename なら名前を変更、そうでなければ作る。album か ids があれば右クリックメニューから開いたので、その曲を入れて作る。
   const [nameDialog, setNameDialog] = useState<{ rename?: PlaylistSummary; album?: string | null; ids?: string[] } | null>(null);
   const [deleteOf, setDeleteOf] = useState<PlaylistSummary | null>(null);
@@ -219,6 +220,39 @@ export function App() {
     const s = await api.setAlbumIncluded(id, key, include);
     setSettings(s);
     setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
+  };
+  const setDeviceLists = async (id: string, ids: string[]) => {
+    const s = await api.setDevicePlaylists(id, [...new Set(ids)]);
+    setSettings(s);
+    setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
+  };
+  // 機器の欄の「追加…」：まだ入れていない自動更新アルバムと、新しく作る。
+  const addAutoMenu = (e: React.MouseEvent, d: DeviceView) => {
+    if (!d.id || !d.settings) return;
+    const id = d.id;
+    const have = d.settings.playlists ?? [];
+    const rest = (playlists ?? []).filter((p) => p.rule && !have.includes(p.id));
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        ...rest.map((p): MenuItem => ({ icon: "autorenew", label: p.name, onClick: () => void setDeviceLists(id, [...have, p.id]) })),
+        ...(rest.length > 0 ? (["gap"] as MenuItem[]) : []),
+        { icon: "add", label: t.newAutoAlbum, onClick: () => setAutoDialog({ edit: null, forDevice: id }) },
+      ],
+    });
+  };
+  const autoOnDeviceMenu = (e: React.MouseEvent, d: DeviceView, p: PlaylistSummary) => {
+    if (!d.id || !d.settings) return;
+    const id = d.id;
+    const have = d.settings.playlists ?? [];
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        { icon: "tune", label: t.editItem, onClick: () => setAutoDialog({ edit: p }) },
+        "gap",
+        { icon: "remove", label: t.removeFromDevice, disabled: syncing, onClick: () => void setDeviceLists(id, have.filter((x) => x !== p.id)) },
+      ],
+    });
   };
   const toggleAlbum = (key: string, include: boolean) => {
     if (current?.id) void toggleFor(current.id, key, include);
@@ -511,6 +545,8 @@ export function App() {
   };
 
   const syncHere = sync && current && sync.deviceKey === deviceKey(current);
+  // 機器の欄の上のタブ：つないでいる機器が2台以上のとき。
+  const tabs = (devices ?? []).filter((d) => d.connected);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
   // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
@@ -569,13 +605,6 @@ export function App() {
       </header>
 
       <div className={panelOpen ? "body with-panel" : "body"}>
-        {panelOpen && current && (
-          <div className={current.connected ? "c-dir" : "c-dir off"} aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-              <path d="M5.5 12H18.5M13 6.5L18.5 12L13 17.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            </svg>
-          </div>
-        )}
 
 
         {view.kind === "now" && player?.id ? (
@@ -717,19 +746,49 @@ export function App() {
               deviceMenu(e, current);
             }}
           >
-          {syncHere ? (
-            <SyncPanel sync={sync} device={current} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
+          <section className="box" aria-label={deviceName(current)}>
+          {tabs.length > 1 && (
+            <div className="tabs" role="tablist" aria-label={t.regionDevices}>
+              {tabs.map((d) => {
+                const k = deviceKey(d);
+                const on = k === deviceKey(current);
+                const running = sync && !sync.outcome && !sync.error ? sync : null;
+                const st = running && running.deviceKey === k ? `${syncPct(running)} %` : running ? t.waitingSync : "";
+                return (
+                  <button key={k} type="button" role="tab" aria-selected={on} className={on ? "tab on" : "tab"} onClick={() => setSelected(k)}>
+                    <Icon name={d.settings ? kindIcon[d.settings.kind] : "devices"} size={18} />
+                    <span className="tn">{deviceName(d)}</span>
+                    {st && <span className="ts tnum">{st}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {syncHere && !syncCleanDone(sync) ? (
+            <SyncPanel sync={sync} device={current} covers={covers} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} onClose={closeSync} onResume={() => void startSync(false, true)} onDecline={() => setSync((s) => (s?.outcome ? { ...s, outcome: { ...s.outcome, disconnected: false, cancelled: true } } : s))} />
           ) : (
             <DevicePanel
               device={current}
               status={status}
               statusError={statusError}
               busy={syncing}
+              albums={sortAlbums(library?.albums ?? [], sort)}
+              playlists={playlists}
+              covers={covers}
+              result={syncHere && syncCleanDone(sync) ? <DoneCard sync={sync} device={current} onClose={closeSync} /> : undefined}
               onSync={startSync}
               onEdit={() => setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
               onSettings={() => setView({ kind: "settings" })}
+              onOpenAlbum={(key) => setView({ kind: "album", key })}
+              onAlbumMenu={albumMenu}
+              onSeeAll={(keys) => setView({ kind: "list", title: t.deviceAlbums(deviceName(current)), keys })}
+              onAddAlbum={(key) => current.id && void toggleFor(current.id, key, true)}
+              onAddAuto={(e) => addAutoMenu(e, current)}
+              onAutoMenu={(e, p) => autoOnDeviceMenu(e, current, p)}
+              onOpenAuto={(p) => setAutoDialog({ edit: p })}
             />
           )}
+          </section>
           </div>
         )}
       </div>
@@ -775,8 +834,10 @@ export function App() {
           edit={autoDialog.edit}
           covers={covers}
           onClose={() => setAutoDialog(null)}
-          onSaved={() => {
+          onSaved={(p) => {
+            const dev = autoDialog.forDevice;
             setAutoDialog(null);
+            if (dev && p) void setDeviceLists(dev, [...(settings?.devices[dev]?.playlists ?? []), p.id]);
             void loadPlaylists();
           }}
         />

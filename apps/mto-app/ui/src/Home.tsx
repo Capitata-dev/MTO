@@ -248,6 +248,11 @@ export function AlbumCard({ a, cover, onOpen, onMenu }: { a: AlbumView; cover: s
     <div
       className="alb"
       data-album={a.key}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/x-mto-album", a.key);
+        e.dataTransfer.effectAllowed = "copy";
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e, a.key);

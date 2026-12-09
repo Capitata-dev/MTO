@@ -530,3 +530,58 @@ ul { margin: 0; padding: 0; list-style: none; }
   .mt .song { font-size: 36px; line-height: 40px; }
   .mt .fmt { margin-top: 16px; }
 }
+
+/* ---- 右半分：機器の欄。境目は線を引かず、面の色の違いで分ける ---- */
+.body.with-panel { --panel-w: 560px; }
+@media (max-width: 1360px) { .body.with-panel { --panel-w: 480px; } }
+.box { min-width: 0; min-height: 0; background: var(--panel); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.box:has(.tabs) { background: var(--bg); }
+.box:has(.tabs) .dv { background: var(--panel); }
+.tabs { display: flex; gap: 2px; height: 40px; flex-shrink: 0; background: var(--bg); }
+.tab { flex: 1 1 0; display: flex; align-items: center; gap: 8px; padding: 0 16px; min-width: 0; border: 0; background: rgba(255, 255, 255, 0.04); color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.tab:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.tab.on { background: var(--panel); color: var(--text); }
+.tab .tn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab .ts { font-size: 11px; color: var(--text-3); margin-left: auto; white-space: nowrap; }
+.dv { padding: 28px 32px 24px; display: flex; flex-direction: column; gap: 20px; min-height: 0; flex: 1; overflow: hidden; }
+.box:has(.tabs) .dv { padding-top: 20px; gap: 16px; }
+.dvh { display: flex; align-items: flex-start; gap: 16px; }
+.dvh .kd { margin-top: 8px; }
+.dvh .nm { font-size: 40px; font-weight: 200; line-height: 1.05; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dvh .st { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.dvh .dim2 { color: var(--text-3); }
+.cap { display: flex; flex-direction: column; gap: 10px; }
+.cap .l { display: flex; align-items: baseline; justify-content: space-between; }
+.hi { color: var(--text); }
+.dvb { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
+.dvr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dvr .lh { display: flex; align-items: baseline; gap: 10px; }
+.dvr .lh h3 { font-size: 20px; font-weight: 200; line-height: 1.2; }
+.dvr .lh .c-btn.text { margin-left: auto; height: 24px; font-size: 12px; }
+.dstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 88px; gap: 12px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+.dstrip .alb { gap: 6px; }
+.dstrip .alb .a1 { font-size: 12px; line-height: 18px; }
+.dstrip .alb .a2 { font-size: 11px; margin-top: -6px; }
+.dstrip .alb > .cv { padding: 6px; font-size: 11px; }
+.dstrip.dgrid { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, 88px); grid-auto-columns: auto; gap: 16px 12px; mask-image: none; }
+.dstrip .mx4 { padding: 0; border: 0; cursor: pointer; }
+.drop { width: 100%; aspect-ratio: 1; display: grid; place-items: center; background: var(--f3); color: var(--text); }
+.drop .ms { width: 26px; height: 26px; }
+.dvb.over .drop { background: var(--silver); color: var(--bg); }
+.dfoot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-shrink: 0; }
+/* 同期完了のカード */
+.rs { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 20px 24px; background: rgba(255, 255, 255, 0.04); position: relative; flex-shrink: 0; }
+.rs .x { position: absolute; right: 8px; top: 8px; }
+.kv2 { display: grid; grid-template-columns: auto 1fr; gap: 6px 24px; font-size: 13px; margin-top: 10px; }
+.kv2 > span:nth-child(odd) { color: var(--text-2); }
+/* 同期中 */
+.sy-now { display: flex; gap: 12px; align-items: center; flex-shrink: 0; }
+.sy-now > i { display: block; width: 48px; height: 48px; flex-shrink: 0; background: var(--f1) center / cover no-repeat; }
+.sy-now .t { display: block; font-size: 13px; margin-top: 2px; }
+.sy-now .t-sub { display: block; }
+.syl { display: flex; flex-direction: column; }
+.syl > div { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; height: 52px; font-size: 13px; }
+.syl i { width: 40px; height: 40px; display: block; background: var(--f1) center / cover no-repeat; }
+.syl .s { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 4px; }
+.syl .a { display: block; font-size: 12px; color: var(--text-2); }
+.syl .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
