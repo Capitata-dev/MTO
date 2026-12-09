@@ -21,6 +21,9 @@ export interface NowPlayingProps {
   onOpenAlbum: (key: string) => void;
   onTrackMenu: (e: React.MouseEvent, id: string, title: string) => void;
   onAddToPlaylist: (e: React.MouseEvent, id: string, title: string) => void;
+  favorites: Set<string>;
+  onOpenArtist: (name: string) => void;
+  onFavorite: (id: string, on: boolean) => void;
 }
 
 export function NowPlaying(p: NowPlayingProps) {
@@ -45,6 +48,7 @@ export function NowPlaying(p: NowPlayingProps) {
   };
   const rate = v.rate ? fmtKhz(v.rate) : null;
   const id = v.id ?? "";
+  const fav = p.favorites.has(id);
 
   return (
     <div className={queueOpen ? "stg" : "stg solo"} style={tint ? ({ "--tint": tint } as React.CSSProperties) : undefined}>
@@ -62,9 +66,10 @@ export function NowPlaying(p: NowPlayingProps) {
           <div className="mt">
             {p.album && <span className="t-cap">{t.npCap(p.album.title, p.album.year)}</span>}
             <div className="song" title={v.title}>{v.title}</div>
-            <div className="art">{v.artist}</div>
+            <button type="button" className="art lnk" onClick={() => v.artist && p.onOpenArtist(v.artist)}>{v.artist}</button>
             {v.codec && <span className="fmt tnum">{t.npFormat(v.codec, rate, v.bits)}</span>}
             <div className="acts">
+              <button type="button" className="c-btn icon fav" aria-pressed={fav} aria-label={fav ? t.unfavorite : t.favorite} title={fav ? t.unfavorite : t.favorite} onClick={() => p.onFavorite(id, !fav)}><Icon name={fav ? "favorite_fill" : "favorite"} /></button>
               <button type="button" className="c-btn icon" aria-label={t.addToPlaylist} title={t.addToPlaylist} onClick={(e) => p.onAddToPlaylist(e, id, v.title)}><Icon name="playlist_add" /></button>
               {v.album_key && <IconButton icon="album" label={t.goToAlbum} onClick={() => p.onOpenAlbum(v.album_key!)} />}
               <button type="button" className="c-btn icon" aria-label={t.moreActions} title={t.moreActions} onClick={(e) => p.onTrackMenu(e, id, v.title)}><Icon name="more_horiz" /></button>
@@ -204,6 +209,17 @@ function Queue({ q, covers, source, onChange }: { q: QueueView; covers: Record<s
         {next.map(({ it, i }) => row(it, i))}
         {from.length > 0 && source && <div className="qs2">{t.queueFrom(source)}</div>}
         {from.map(({ it, i }) => row(it, i))}
+        {(q.autoplay?.length ?? 0) > 0 && <div className="qs2">{t.autoplay}</div>}
+        {q.autoplay?.map((it) => (
+          <div key={`a:${it.id}`} className="qr2 auto">
+            <i style={covers[it.album_key] ? { backgroundImage: `url(${covers[it.album_key]})` } : undefined} />
+            <span style={{ minWidth: 0 }}>
+              <span className="t">{it.title}</span>
+              <span className="a">{it.artist}</span>
+            </span>
+            <span className="d tnum">{duration(it.len_ms / 1000)}</span>
+          </div>
+        ))}
       </div>
     </section>
   );

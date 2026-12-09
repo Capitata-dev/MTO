@@ -183,6 +183,9 @@ pub struct PlaylistStore {
     /// 機器の ID → MTO が機器に置いたプレイリストのファイル名。これ以外のファイルには触れない。
     #[serde(default)]
     pub written: BTreeMap<String, Vec<String>>,
+    /// お気に入りのプレイリスト（自分で作るプレイリストの1つ）の id。初めて ♡ を押したときに作る。
+    #[serde(default)]
+    pub favorites_id: Option<String>,
 }
 
 impl PlaylistStore {
@@ -238,6 +241,41 @@ impl PlaylistStore {
             updated: now,
         });
         id
+    }
+
+    /// お気に入りの曲（新しく入れた順）。
+    pub fn favorites(&self) -> Vec<String> {
+        self.favorites_id
+            .as_deref()
+            .and_then(|id| self.get(id))
+            .map(|p| p.tracks().iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// 曲をお気に入りに入れる・外す。プレイリストがなければ `name` で作る。
+    pub fn set_favorite(&mut self, track: &str, on: bool, name: &str, now: u64) {
+        let id = match self
+            .favorites_id
+            .clone()
+            .filter(|id| self.get(id).is_some_and(|p| !p.is_auto()))
+        {
+            Some(id) => id,
+            None if !on => return,
+            None => {
+                let id = self.create_manual(name, Vec::new(), now);
+                self.favorites_id = Some(id.clone());
+                id
+            }
+        };
+        let mut t = self
+            .get(&id)
+            .map(|p| p.tracks().to_vec())
+            .unwrap_or_default();
+        t.retain(|x| x != track);
+        if on {
+            t.push(track.to_string());
+        }
+        self.set_tracks(&id, t, now);
     }
 
     /// 自動プレイリストを足し、すぐ曲を選ぶ。返り値は新しい id。

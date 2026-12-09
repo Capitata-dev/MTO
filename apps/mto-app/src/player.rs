@@ -72,6 +72,95 @@ struct Ctl {
     /// 最後の曲を流し終える位置。そこを過ぎたら止まっている。
     end_at: Option<u64>,
     ffmpeg: Option<Ffmpeg>,
+    /// 再生待ちが終わったあとに流す曲（自動再生）。曲の情報は `tracks` に入れてある。
+    autoplay: Vec<String>,
+    /// 自動再生の曲を選ぶためのライブラリ。
+    lib: Option<Arc<Library>>,
+}
+
+/// 自動再生で先に選んでおく曲の数。
+const AUTOPLAY: usize = 20;
+
+impl Ctl {
+    /// 自動再生の曲を選び直す。再生待ちの曲と同じアーティスト、次に同じジャンルの曲を、
+    /// 再生待ちにない曲から混ぜて選ぶ。
+    fn refill_autoplay(&mut self) {
+        let Some(lib) = self.lib.clone() else {
+            return;
+        };
+        let in_queue: std::collections::HashSet<&str> = self.queue.in_order().into_iter().collect();
+        let artists: std::collections::HashSet<String> = self
+            .queue
+            .in_order()
+            .iter()
+            .filter_map(|id| self.tracks.get(*id))
+            .map(|i| i.artist.to_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
+        let queue_paths: std::collections::HashSet<&PathBuf> = in_queue
+            .iter()
+            .filter_map(|id| self.tracks.get(*id).map(|i| &i.path))
+            .collect();
+        let genres: std::collections::HashSet<String> = lib
+            .tracks
+            .iter()
+            .filter(|t| queue_paths.contains(&t.path))
+            .filter_map(|t| t.extra.genre.as_ref().map(|g| g.to_lowercase()))
+            .collect();
+        let mut seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64)
+            | 1;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut scored: Vec<(u64, &library::Track)> = lib
+            .tracks
+            .iter()
+            .filter(|t| !in_queue.contains(rel_key(t).as_str()))
+            .map(|t| {
+                let artist = t
+                    .tags
+                    .artist
+                    .as_deref()
+                    .or(t.tags.album_artist.as_deref())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let genre = t.extra.genre.as_deref().unwrap_or("").to_lowercase();
+                let score = if artists.contains(&artist) {
+                    2
+                } else if !genre.is_empty() && genres.contains(&genre) {
+                    1
+                } else {
+                    0
+                };
+                // 点の高い順。同じ点の中は混ぜる。
+                ((score << 60) | (rnd() >> 4), t)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        let picked: Vec<(String, TrackInfo)> = scored
+            .into_iter()
+            .take(AUTOPLAY)
+            .map(|(_, t)| (rel_key(t), info_of(t)))
+            .collect();
+        self.autoplay = picked.iter().map(|(id, _)| id.clone()).collect();
+        self.tracks.extend(picked);
+    }
+
+    /// 再生待ちが終わったとき、自動再生の曲を列の最後に移す。移したら true。
+    fn take_autoplay(&mut self) -> bool {
+        if self.autoplay.is_empty() || self.queue.repeat() != Repeat::Off {
+            return false;
+        }
+        let ids = std::mem::take(&mut self.autoplay);
+        self.queue.append(ids);
+        self.refill_autoplay();
+        true
+    }
 }
 
 /// スレッドの間で分け合うもの。
@@ -363,10 +452,11 @@ fn decoder_loop(shared: Arc<Shared>, mut prod: HeapProd<f32>) {
                     next = if failures >= limit {
                         None
                     } else {
-                        ctl.queue.advance().map(|id| Job {
-                            id: id.to_string(),
-                            start_ms: 0,
-                        })
+                        let mut id = ctl.queue.advance().map(str::to_string);
+                        if id.is_none() && ctl.take_autoplay() {
+                            id = ctl.queue.advance().map(str::to_string);
+                        }
+                        id.map(|id| Job { id, start_ms: 0 })
                     };
                     if next.is_none() {
                         ctl.end_at = Some(shared.pushed.load(Ordering::Acquire));
@@ -544,6 +634,8 @@ fn spawn_engine() -> Res<Arc<Shared>> {
             marks: Vec::new(),
             end_at: None,
             ffmpeg: None,
+            autoplay: Vec::new(),
+            lib: None,
         }),
         wake: Condvar::new(),
         paused: AtomicBool::new(false),
@@ -635,6 +727,7 @@ async fn prepare(
     ids: Vec<String>,
 ) -> Res<(Arc<Shared>, Vec<(String, TrackInfo)>)> {
     let (lib, albums) = ensure_library(state, false).await?;
+    let lib2 = lib.clone();
     let settings = state.snapshot();
     let shared = player.ensure(app)?;
     let need_ffmpeg = shared.ctl.lock().unwrap().ffmpeg.is_none();
@@ -648,8 +741,12 @@ async fn prepare(
         Ok((list, ff))
     })
     .await?;
-    if let Some(ff) = ff {
-        shared.ctl.lock().unwrap().ffmpeg = Some(ff);
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        if let Some(ff) = ff {
+            ctl.ffmpeg = Some(ff);
+        }
+        ctl.lib = Some(lib2);
     }
     Ok((shared, list))
 }
@@ -670,6 +767,7 @@ pub async fn player_play(
         let order: Vec<String> = list.iter().map(|(id, _)| id.clone()).collect();
         ctl.tracks.extend(list);
         ctl.queue.play(order, start.unwrap_or(0));
+        ctl.refill_autoplay();
         let id = ctl.queue.current().map(str::to_string);
         if let Some(id) = id {
             shared.start(&mut ctl, id, 0);
@@ -698,6 +796,7 @@ pub async fn player_play_next(
             // まだ何も鳴らしていない。
             None => {
                 ctl.queue.play_next(order);
+                ctl.refill_autoplay();
                 if let Some(id) = ctl.queue.current().map(str::to_string) {
                     shared.start(&mut ctl, id, 0);
                 }
@@ -706,6 +805,7 @@ pub async fn player_play_next(
             Some((m, _)) if ended => {
                 ctl.queue.set_position(m.queue_pos);
                 ctl.queue.play_next(order);
+                ctl.refill_autoplay();
                 if let Some(id) = ctl.queue.skip_forward().map(str::to_string) {
                     shared.start(&mut ctl, id, 0);
                 }
@@ -715,6 +815,7 @@ pub async fn player_play_next(
             Some((m, _)) => {
                 ctl.queue.set_position(m.queue_pos);
                 ctl.queue.play_next(order);
+                ctl.refill_autoplay();
             }
         }
         if !ended {
@@ -760,7 +861,11 @@ pub fn player_next(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
         if let Some((m, _)) = shared.heard(&ctl) {
             ctl.queue.set_position(m.queue_pos);
         }
-        match ctl.queue.skip_forward().map(str::to_string) {
+        let mut next = ctl.queue.skip_forward().map(str::to_string);
+        if next.is_none() && ctl.take_autoplay() {
+            next = ctl.queue.skip_forward().map(str::to_string);
+        }
+        match next {
             Some(id) => shared.start(&mut ctl, id, 0),
             None => shared.stop(&mut ctl),
         }
@@ -907,6 +1012,8 @@ pub struct QueueItem {
 pub struct QueueView {
     items: Vec<QueueItem>,
     current: Option<usize>,
+    /// 再生待ちが終わったあとに流す曲。
+    autoplay: Vec<QueueItem>,
 }
 
 #[tauri::command]
@@ -915,6 +1022,7 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
         return QueueView {
             items: Vec::new(),
             current: None,
+            autoplay: Vec::new(),
         };
     };
     let ctl = shared.ctl.lock().unwrap();
@@ -940,7 +1048,26 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
             }
         })
         .collect();
-    QueueView { items, current }
+    let autoplay = ctl
+        .autoplay
+        .iter()
+        .filter_map(|id| {
+            let info = ctl.tracks.get(id)?;
+            Some(QueueItem {
+                id: id.clone(),
+                title: info.title.clone(),
+                artist: info.artist.clone(),
+                album_key: info.album_key.clone(),
+                len_ms: info.len_ms,
+                next: false,
+            })
+        })
+        .collect();
+    QueueView {
+        items,
+        current,
+        autoplay,
+    }
 }
 
 /// 今の状態（画面を開き直したとき用）。

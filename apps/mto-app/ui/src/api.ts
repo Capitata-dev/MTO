@@ -230,6 +230,9 @@ export const api = {
   playerSetRepeat: (repeat: Repeat) => invoke<PlayerView | null>("player_set_repeat", { repeat }),
   playerSetVolume: (volume: number) => invoke<PlayerView>("player_set_volume", { volume }),
   playerQueue: () => invoke<QueueView>("player_queue"),
+  favorites: () => invoke<string[]>("favorites"),
+  setFavorite: (id: string, on: boolean, name: string) => invoke<string[]>("set_favorite", { id, on, name }),
+  mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
   playerQueueMove: (from: number, to: number) => invoke<QueueView>("player_queue_move", { from, to }),
   playerState: () => invoke<PlayerView | null>("player_state"),
@@ -265,7 +268,7 @@ export type PlayerView = {
 
 export interface QueueItem { id: string; title: string; artist: string; album_key: string; len_ms: number; next: boolean }
 /** 再生待ちの列（再生する順）と、今の曲が何番目か。 */
-export interface QueueView { items: QueueItem[]; current: number | null }
+export interface QueueView { items: QueueItem[]; current: number | null; autoplay?: QueueItem[] }
 
 /** アプリが前に出ていないときだけ、Windows の通知を出す。 */
 export function osNotify(tag: string, title: string, body = "", buttons: { id: string; label: string }[] = []): void {

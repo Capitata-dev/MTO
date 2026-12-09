@@ -14,6 +14,7 @@ export function AlbumDetail(props: {
   status: DeviceStatus | null;
   busy: boolean;
   onBack: () => void;
+  onOpenArtist?: (name: string) => void;
   onToggle: (deviceId: string, key: string, include: boolean) => void;
   /** 右クリック（メニューキー）と Alt+Enter（プロパティ）。曲は id、アルバムは null。 */
   onMenu: (e: React.MouseEvent, trackId: string | null, title: string) => void;
@@ -79,7 +80,7 @@ export function AlbumDetail(props: {
         <div className="v16" style={{ gap: 20, minWidth: 0 }}>
           <div className="v16" style={{ gap: 4 }}>
             <h1 className="t-title">{album.title}</h1>
-            <span className="t-body dim">{album.artist}</span>
+            <button type="button" className="t-body dim lnk" onClick={() => props.onOpenArtist?.(album.artist)}>{album.artist}</button>
             <span className="t-sub mute tnum">{meta}</span>
           </div>
           <dl className="kvd">

@@ -86,11 +86,11 @@ export function Button(props: {
 }
 
 /** アイコンだけのボタン。名前はツールチップと読み上げに使う。 */
-export function IconButton(props: { icon: IconName; label: string; on?: boolean; disabled?: boolean; onClick?: () => void }) {
+export function IconButton(props: { icon: IconName; label: string; on?: boolean; disabled?: boolean; className?: string; onClick?: (e: React.MouseEvent) => void }) {
   return (
     <button
       type="button"
-      className={props.on ? "c-btn icon on" : "c-btn icon"}
+      className={["c-btn icon", props.on && "on", props.className].filter(Boolean).join(" ")}
       title={props.label}
       aria-label={props.label}
       aria-pressed={props.on}

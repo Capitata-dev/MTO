@@ -134,6 +134,15 @@ impl Queue {
         self.order.splice(at..at, base..base + n);
     }
 
+    /// 列の最後に足す（自動再生の曲）。
+    pub fn append(&mut self, ids: Vec<String>) {
+        let base = self.items.len();
+        let n = ids.len();
+        self.items.extend(ids);
+        self.next.resize(self.items.len(), false);
+        self.order.extend(base..base + n);
+    }
+
     /// シャッフルを切り替える。今の曲はそのまま。
     pub fn set_shuffle(&mut self, on: bool) {
         if on == self.shuffle {

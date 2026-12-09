@@ -336,6 +336,49 @@ pub async fn playlist_set_tracks(
     summary_of(&state, &lib, &id).await
 }
 
+/// お気に入りの曲の id（新しく入れた順）。
+#[tauri::command]
+pub fn favorites(state: State<'_, AppState>) -> Vec<String> {
+    state.playlists.lock().unwrap().favorites()
+}
+
+/// 曲をお気に入りに入れる・外す。`name` は初めて作るときのプレイリストの名前。
+#[tauri::command]
+pub fn set_favorite(
+    state: State<'_, AppState>,
+    id: String,
+    on: bool,
+    name: String,
+) -> Res<Vec<String>> {
+    state.update_playlists(|s| s.set_favorite(&id, on, &name, now_secs()))?;
+    Ok(state.playlists.lock().unwrap().favorites())
+}
+
+/// アーティストのよく聴く曲（再生した回数の多い順。1回も聴いていない曲は入れない）。
+#[tauri::command]
+pub async fn most_played(
+    state: State<'_, AppState>,
+    artist: String,
+    limit: usize,
+) -> Res<Vec<SongRow>> {
+    let (lib, _) = ensure_library(&state, false).await?;
+    let counts = state.playlists.lock().unwrap().play_counts.clone();
+    let key = artist.to_lowercase();
+    let mut v: Vec<(u32, &library::Track)> = lib
+        .tracks
+        .iter()
+        .filter(|t| {
+            [t.tags.artist.as_deref(), t.tags.album_artist.as_deref()]
+                .iter()
+                .flatten()
+                .any(|a| a.to_lowercase() == key)
+        })
+        .filter_map(|t| counts.get(&crate::rel_key(t)).map(|&c| (c, t)))
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(v.into_iter().take(limit).map(|(_, t)| row(t)).collect())
+}
+
 /// 自分で作るプレイリストの最後に曲を足す（同じ曲がすでにあれば足さない）。
 #[tauri::command]
 pub async fn playlist_add(

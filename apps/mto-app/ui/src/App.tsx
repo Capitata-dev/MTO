@@ -12,6 +12,7 @@ import { usePlayer } from "./Player";
 import { PlayBar } from "./PlayBar";
 import { AlbumCard, Home } from "./Home";
 import { NowPlaying } from "./NowPlaying";
+import { Artist } from "./Artist";
 import { Button, ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
@@ -41,14 +42,17 @@ type View =
   | { kind: "playlists" }
   | { kind: "playlist"; id: string }
   | { kind: "list"; title: string; keys: string[] }
-  | { kind: "now" };
-const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind);
+  | { kind: "now" }
+  | { kind: "artist"; name: string; from: View };
+const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
 const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
 
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  useEffect(() => void api.favorites().then((ids) => setFavorites(new Set(ids)), () => undefined), []);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
@@ -728,8 +732,24 @@ export function App() {
             onChange={setPlayer}
             onClose={home}
             onOpenAlbum={(key) => setView({ kind: "album", key })}
+            onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
             onTrackMenu={trackMenu}
             onAddToPlaylist={(e, id) => setMenu({ ...menuPoint(e), items: [playItems(null, [id])[2]] })}
+            favorites={favorites}
+            onFavorite={(id, on) => void api.setFavorite(id, on, t.favorite).then((ids) => { setFavorites(new Set(ids)); void loadPlaylists(); }, console.error)}
+          />
+        ) : view.kind === "artist" && library ? (
+          <Artist
+            name={view.name}
+            albums={library.albums}
+            songs={allSongs}
+            covers={covers}
+            onBack={() => setView(view.from)}
+            onOpenAlbum={(key) => setView({ kind: "album", key })}
+            onAlbumMenu={albumMenu}
+            onTrackMenu={trackMenu}
+            onMore={(e, ids) => setMenu({ ...menuPoint(e), items: playItems(null, ids) })}
+            onPlayIds={playIds}
           />
         ) : view.kind === "playlists" ? (
           withBack(<Playlists
@@ -788,6 +808,7 @@ export function App() {
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}
+            onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
             cover={covers[openAlbum.key]}
             devices={devices ?? []}
             current={current}

@@ -313,7 +313,7 @@ function AlbumRow(p: { title: string; sub: string; albums: AlbumView[]; covers: 
   );
 }
 
-export function AlbumCard({ a, cover, onOpen, onMenu }: { a: AlbumView; cover: string | null | undefined; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void }) {
+export function AlbumCard({ a, cover, onOpen, onMenu, sub }: { a: AlbumView; cover: string | null | undefined; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void; sub?: string }) {
   return (
     <div
       className="alb"
@@ -339,7 +339,7 @@ export function AlbumCard({ a, cover, onOpen, onMenu }: { a: AlbumView; cover: s
         {!cover && <span className="cv-t">{a.title}</span>}
       </button>
       <span className="a1" title={a.title}>{a.title}</span>
-      <span className="a2">{a.artist}</span>
+      <span className="a2 tnum">{sub ?? a.artist}</span>
     </div>
   );
 }

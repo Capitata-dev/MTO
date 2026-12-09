@@ -129,6 +129,7 @@ function queueView(): QueueView {
       const s = songRows.find((x) => x.id === id)!;
       return { id, title: s.title, artist: s.artist, album_key: s.album_key, len_ms: s.duration_ms, next };
     }),
+    autoplay: songRows.filter((r) => !queue.some((q) => q.id === r.id)).slice(0, 5).map((s) => ({ id: s.id, title: s.title, artist: s.artist, album_key: s.album_key, len_ms: s.duration_ms, next: false })),
   };
 }
 
@@ -251,6 +252,8 @@ function props(album: string | null): PropsView {
   };
 }
 
+const favs = new Set<string>();
+
 export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   await wait(30);
   // ?scan=1 で、読み込み中のカードを見る（6 秒かけて読む）。
@@ -371,6 +374,9 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "player_set_shuffle": if (player) player = { ...player, shuffle: a.on as boolean }; return player;
       case "player_set_volume": if (player) player = { ...player, volume: a.volume as number }; return player;
       case "player_set_repeat": if (player) player = { ...player, repeat: a.repeat as PlayerView["repeat"] }; return player;
+      case "favorites": return [...favs];
+      case "set_favorite": if (a.on) favs.add(a.id as string); else favs.delete(a.id as string); return [...favs];
+      case "most_played": return songRows.filter((r) => r.artist === a.artist).slice(0, a.limit as number);
       case "os_notify": console.info("[mock] 通知", a); return null;
       case "os_notify_hide": return null;
       default:

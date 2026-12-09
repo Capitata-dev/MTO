@@ -697,3 +697,28 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* ---- ウィンドウが狭いとき：機器の欄を右から重ねる ---- */
 .body .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 8; }
 .box.ovl { position: absolute; top: 0; right: 0; bottom: 0; width: min(480px, calc(100% - 120px)); z-index: 9; box-shadow: -24px 0 60px rgba(0, 0, 0, 0.5); }
+.mt .acts .fav[aria-pressed="true"] { color: var(--text); }
+.qr2.auto { opacity: 0.5; }
+
+/* ---- アーティスト ---- */
+.artist { position: relative; gap: 32px; }
+.artist .abk { position: absolute; left: 12px; top: 12px; z-index: 2; }
+.arh { display: flex; align-items: flex-end; gap: 32px; padding-top: 24px; }
+.arh .cv3 { width: 200px; height: 200px; flex-shrink: 0; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
+.arh .cv3 .mix { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 100%; height: 100%; }
+.arh .cv3 i { display: block; min-height: 0; width: 100%; height: 100%; background: var(--f1) center / cover no-repeat; }
+.arh .nm3 { font-size: 96px; font-weight: 200; line-height: 1; letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arh .meta { display: block; margin-top: 12px; }
+.arh .row2 { display: flex; gap: 8px; margin-top: 16px; }
+.acols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.acols.one { grid-template-columns: minmax(0, 1fr); }
+.atop h2 { margin-bottom: 10px; }
+.atr { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 180px) 56px 32px; gap: 12px; align-items: center; height: 44px; font-size: 13px; cursor: pointer; }
+.atr:hover { background: var(--f1); }
+.atr .n { color: var(--text-3); text-align: right; font-size: 12px; }
+.atr .s { color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.atr .d { color: var(--text-3); font-size: 12px; text-align: right; }
+.mt .art.lnk { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.mt .art.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
+button.lnk { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; align-self: flex-start; }
+button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
