@@ -670,7 +670,6 @@ export function App() {
             onChange={setSettings}
             onChooseLibrary={chooseLibrary}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
-            onTour={home}
           />)
         ) : view.kind === "cd" && cdDrive ? (
           withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} onClose={home} />)
