@@ -2,7 +2,7 @@
 // 中央にアルバム、右に選んだ機器のパネル。パネルは機器を選んでいるときだけ出す。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { currentWindow, LogicalSize } from "./host";
 import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
@@ -506,13 +506,13 @@ export function App() {
   // パネルを開いたときにウィンドウがそれより狭ければ、その幅まで広げる。
   useEffect(() => {
     const minW = panelOpen ? MIN_WIDTH_PANEL : MIN_WIDTH;
-    const win = getCurrentWindow();
+    const win = currentWindow();
     void (async () => {
       await win.setMinSize(new LogicalSize(minW, MIN_HEIGHT));
       if (await win.isMaximized()) return;
       const scale = await win.scaleFactor();
-      const size = (await win.innerSize()).toLogical(scale);
-      if (size.width < minW) await win.setSize(new LogicalSize(minW, size.height));
+      const size = await win.innerSize();
+      if (size.width / scale < minW) await win.setSize(new LogicalSize(minW, size.height / scale));
     })().catch(console.error);
   }, [panelOpen]);
 

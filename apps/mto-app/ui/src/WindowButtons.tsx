@@ -1,12 +1,12 @@
 // 上のバーの右端の、最小化・最大化（最大化中は元に戻す）・閉じる。
 // ウィンドウに Windows の枠をつけていないので、上のバーがその代わりをする。
 import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentWindow } from "./host";
 import { Icon } from "./ui";
 import { t } from "./text";
 
 export function WindowButtons() {
-  const win = getCurrentWindow();
+  const win = currentWindow();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {

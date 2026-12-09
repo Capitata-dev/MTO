@@ -2,7 +2,7 @@
 // ジャケットを押すとアルバムの詳細を開く。印を押すと同期の対象に入れたり外したりする。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tiltPress, useReorder } from "./motion";
-import { open } from "@tauri-apps/plugin-dialog";
+import { openDialog } from "./host";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
 import { bytesText, count } from "./format";
 import { albumRatio, GlideBar, type SyncState } from "./SyncView";
@@ -111,7 +111,7 @@ export function Library(props: {
   useReorder(grid, `${props.filter}|${props.sort}`);
 
   const chooseFolder = async () => {
-    const dir = await open({ directory: true, multiple: false });
+    const dir = await openDialog({ directory: true, multiple: false });
     if (typeof dir === "string") props.onChooseLibrary(dir);
   };
 

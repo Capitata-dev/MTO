@@ -1,6 +1,5 @@
 // Rust 側（apps/mto-app/src/main.rs）のコマンドと、その型。
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke, listen, type UnlistenFn } from "./host";
 
 export type DeviceKind = "android" | "dap" | "dap-dsd" | "mp3-player";
 export type PresetName = "original" | "flac" | "mp3" | "opus";

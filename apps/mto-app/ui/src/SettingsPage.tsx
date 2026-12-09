@@ -1,7 +1,7 @@
 // 設定の画面（中央の欄）。ライブラリ / CD の取り込み / 同期と変換 / 機器 / 表示と言語 / このアプリについて。
 // 再生（アップサンプリング・排他モード）は、再生の出力を作り直す段階で足す。
 import { useEffect, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { openDialog } from "./host";
 import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";
 import { bytesText } from "./format";
 import { langPref, motionPref, reducedMotion, setLangPref, setMotionPref, type LangPref, type MotionPref } from "./prefs";
@@ -135,7 +135,7 @@ export function SettingsPage(props: {
             <Button
               className="w1"
               onClick={async () => {
-                const dir = await open({ directory: true, multiple: false });
+                const dir = await openDialog({ directory: true, multiple: false });
                 if (typeof dir === "string") props.onChooseLibrary(dir);
               }}
             >
@@ -152,7 +152,7 @@ export function SettingsPage(props: {
             <Button
               className="w1"
               onClick={async () => {
-                const dir = await open({ directory: true, multiple: false });
+                const dir = await openDialog({ directory: true, multiple: false });
                 if (typeof dir === "string") void setCd({ dir: dir === settings.library ? null : dir });
               }}
             >
@@ -194,7 +194,7 @@ export function SettingsPage(props: {
               <Button
                 className="w1"
                 onClick={async () => {
-                  const f = await open({ multiple: false, directory: false, filters: [{ name: "ffmpeg", extensions: ["exe"] }] });
+                  const f = await openDialog({ multiple: false, directory: false, filters: [{ name: "ffmpeg", extensions: ["exe"] }] });
                   if (typeof f === "string") props.onChange(await api.setFfmpeg(f));
                 }}
               >
