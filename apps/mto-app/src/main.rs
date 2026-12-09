@@ -121,6 +121,23 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
 
 /// ライブラリを読む（読み込み済みならそれを返す）。
 async fn ensure_library(state: &AppState, force: bool) -> Res<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
+    ensure_library_with(state, force, None).await
+}
+
+/// 読み込みの進み具合（ホームの「読み込み中」のカード）。
+#[derive(Clone, Serialize)]
+struct ScanProgress {
+    done: usize,
+    total: usize,
+    albums: usize,
+}
+
+/// `ensure_library` と同じ。`app` があれば、読み込みの進み具合を `library-scan` で知らせる。
+async fn ensure_library_with(
+    state: &AppState,
+    force: bool,
+    app: Option<AppHandle>,
+) -> Res<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
     if !force && let Some(l) = state.cached_library() {
         return Ok(l);
     }
@@ -130,7 +147,22 @@ async fn ensure_library(state: &AppState, force: bool) -> Res<(Arc<Library>, Arc
         .ok_or("ライブラリのフォルダを選んでください")?;
     let r = root.clone();
     let (lib, albums) = blocking(move || {
-        let lib = library::scan(Path::new(&r));
+        let mut keys = std::collections::HashSet::new();
+        let mut last = std::time::Instant::now();
+        let lib = library::scan_with(Path::new(&r), |done, total, t| {
+            keys.insert(library::album_key(t));
+            if let Some(app) = &app
+                && (done == total || last.elapsed().as_millis() >= 150)
+            {
+                last = std::time::Instant::now();
+                let p = ScanProgress {
+                    done,
+                    total,
+                    albums: keys.len(),
+                };
+                let _ = app.emit("library-scan", p);
+            }
+        });
         let albums = lib.albums();
         Ok((Arc::new(lib), Arc::new(albums)))
     })
@@ -241,8 +273,8 @@ struct LibraryView {
 }
 
 #[tauri::command]
-async fn load_library(state: State<'_, AppState>, force: bool) -> Res<LibraryView> {
-    let (lib, albums) = ensure_library(&state, force).await?;
+async fn load_library(app: AppHandle, state: State<'_, AppState>, force: bool) -> Res<LibraryView> {
+    let (lib, albums) = ensure_library_with(&state, force, Some(app)).await?;
     Ok(LibraryView {
         root: lib.root.to_string_lossy().into_owned(),
         songs: lib.tracks.len(),
@@ -672,6 +704,28 @@ async fn list_routes(state: State<'_, AppState>) -> Res<Vec<RouteView>> {
                 .cloned(),
             info,
         })
+        .collect())
+}
+
+/// 充電のためだけにつないだスマホ（上のバーの札）。「この機器を表示しない」にしたものは除く。
+#[derive(Serialize)]
+struct ChargingPhone {
+    /// 「表示しない」に使う ID（`usb:<シリアル番号>`）。
+    stable_id: String,
+    name: String,
+}
+
+#[tauri::command]
+async fn charging_phones(state: State<'_, AppState>) -> Res<Vec<ChargingPhone>> {
+    let ignored = state.snapshot().ignored;
+    let phones = blocking(|| Ok(mto_device::aoa::list_charging_phones())).await?;
+    Ok(phones
+        .into_iter()
+        .map(|p| ChargingPhone {
+            stable_id: format!("usb:{}", p.serial),
+            name: p.product,
+        })
+        .filter(|p| !ignored.contains(&p.stable_id))
         .collect())
 }
 
@@ -1750,6 +1804,7 @@ fn main() {
             lists::set_device_playlists,
             lists::sync_additions,
             list_routes,
+            charging_phones,
             link_phone_link,
             link_aoa,
             read_aoa_marker

@@ -127,6 +127,12 @@ pub struct Library {
 
 /// フォルダの下を全部たどって曲を集める。隠しフォルダ（名前が `.` で始まるもの）は飛ばす。
 pub fn scan(root: &Path) -> Library {
+    scan_with(root, |_, _, _| {})
+}
+
+/// `scan` と同じ。先に曲のファイルを数え、タグを1曲読むたびに
+/// `progress(読んだ曲数, 曲の総数, 読んだ曲)` を呼ぶ。
+pub fn scan_with(root: &Path, mut progress: impl FnMut(usize, usize, &Track)) -> Library {
     let mut lib = Library {
         root: root.to_path_buf(),
         ..Default::default()
@@ -135,6 +141,7 @@ pub fn scan(root: &Path) -> Library {
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+    let mut found = Vec::new();
     for entry in walker {
         let entry = match entry {
             Ok(e) => e,
@@ -165,6 +172,11 @@ pub fn scan(root: &Path) -> Library {
                 continue;
             }
         };
+        found.push((path.to_path_buf(), format, meta));
+    }
+    let total = found.len();
+    for (i, (path, format, meta)) in found.into_iter().enumerate() {
+        let path = path.as_path();
         let mut track = Track {
             path: path.to_path_buf(),
             rel_path: path.strip_prefix(root).unwrap_or(path).to_path_buf(),
@@ -181,6 +193,7 @@ pub fn scan(root: &Path) -> Library {
             tags_repaired: false,
         };
         read_tags(&mut track);
+        progress(i + 1, total, &track);
         lib.tracks.push(track);
     }
     lib.tracks.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));

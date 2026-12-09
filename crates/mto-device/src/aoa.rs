@@ -99,6 +99,50 @@ pub fn list_phones() -> Vec<Phone> {
     out
 }
 
+/// 主な Android スマホのメーカーの USB ベンダー ID。
+const ANDROID_VENDORS: &[u16] = &[
+    0x18d1, // Google
+    0x04e8, // Samsung
+    0x0fce, // Sony
+    0x04dd, // Sharp
+    0x2717, // Xiaomi
+    0x2a70, // OnePlus
+    0x22d9, // OPPO
+    0x22b8, // Motorola
+    0x1004, // LG
+    0x12d1, // Huawei
+    0x0b05, // ASUS
+    0x0bb4, // HTC
+    0x054c, // Sony（古い機種）
+    0x1bbb, // TCL
+    0x2d95, // vivo
+    0x0489, // FCNT（arrows）
+    0x0409, // NEC
+    0x04c5, // 富士通
+    0x0482, // 京セラ
+];
+
+/// 充電のためだけにつないだらしいスマホ（ファイル転送を選んでいない）。
+/// Android のメーカーの USB 機器で、MTP / PTP（クラス 6）も USB ストレージ（クラス 8）も出していないもの。
+pub fn list_charging_phones() -> Vec<Phone> {
+    let Ok(devices) = nusb::list_devices().wait() else {
+        return Vec::new();
+    };
+    devices
+        .filter(|d| ANDROID_VENDORS.contains(&d.vendor_id()))
+        .filter(|d| !accessory::is_accessory(d))
+        .filter(|d| !d.interfaces().any(|i| i.class() == 6 || i.class() == 8))
+        .filter_map(|d| {
+            Some(Phone {
+                serial: d.serial_number()?.to_owned(),
+                instance_id: d.instance_id().to_string_lossy().into_owned(),
+                product: d.product_string().unwrap_or_default().to_owned(),
+                accessory: false,
+            })
+        })
+        .collect()
+}
+
 /// `MTO_AOA_TRACE=1` のとき、接続の各段階の時刻を標準エラーに出す（10 秒の期限の調査用）。
 fn trace(what: &str) {
     use std::sync::OnceLock;

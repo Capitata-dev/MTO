@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
-import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type PlaylistSummary, type Settings, type SongRow } from "./api";
+import { api, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
@@ -12,7 +12,7 @@ import { usePlayer } from "./Player";
 import { PlayBar } from "./PlayBar";
 import { AlbumCard, Home } from "./Home";
 import { NowPlaying } from "./NowPlaying";
-import { ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
+import { Button, ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
@@ -29,7 +29,8 @@ import { kindIcon, t } from "./text";
 
 /** ウィンドウの最低の大きさ（tauri.conf.json の minWidth / minHeight と同じ）と、機器パネルを開いているときの最低幅。 */
 const MIN_WIDTH = 960;
-const MIN_WIDTH_PANEL = 1200;
+/** これより狭いと、機器の欄を右半分に分けずに重ねて出す。 */
+const NARROW = "(max-width: 1199px)";
 const MIN_HEIGHT = 600;
 
 type View =
@@ -52,6 +53,11 @@ export function App() {
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [libState, setLibState] = useState<"idle" | "loading" | "error">("idle");
   const [libError, setLibError] = useState<string | null>(null);
+  const [scan, setScan] = useState<ScanProgress | null>(null);
+  useEffect(() => {
+    const un = api.onLibraryScan(setScan);
+    return () => void un.then((f) => f());
+  }, []);
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -125,6 +131,25 @@ export function App() {
   syncRef.current = sync;
 
   const current = devices?.find((d) => deviceKey(d) === selected) ?? null;
+  const narrow = useMedia(NARROW);
+  const [panelHidden, setPanelHidden] = useState(false);
+  // 別の機器に替わったら、狭いときも機器の欄をまた開く。
+  useEffect(() => setPanelHidden(false), [selected]);
+  // 充電のためだけにつないだスマホ（上のバーの札）。
+  const [charging, setCharging] = useState<ChargingPhone[]>([]);
+  const [chargingOpen, setChargingOpen] = useState<string | null>(null);
+  useEffect(() => {
+    const look = () => void api.chargingPhones().then(setCharging, () => setCharging([]));
+    look();
+    const h = window.setInterval(look, 5000);
+    return () => window.clearInterval(h);
+  }, []);
+  useEffect(() => {
+    if (!chargingOpen) return;
+    const close = (e: PointerEvent) => !(e.target as Element).closest(".chip, .cpop") && setChargingOpen(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [chargingOpen]);
   const syncing = sync !== null && !sync.outcome && !sync.error;
 
   // ---- 読み込み ----
@@ -159,6 +184,7 @@ export function App() {
   }, []);
 
   const loadLibrary = useCallback(async (force: boolean) => {
+    setScan(null);
     setLibState("loading");
     setLibError(null);
     try {
@@ -550,7 +576,10 @@ export function App() {
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
   // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
-  const panelOpen = !!current && view.kind !== "cd" && view.kind !== "settings" && view.kind !== "now";
+  const panelWanted = !!current && view.kind !== "cd" && view.kind !== "settings" && view.kind !== "now";
+  // 狭いときは重ねて出す。閉じると上のバーに機器の札が残る。
+  const panelOpen = panelWanted && !(narrow && panelHidden);
+  const overlay = panelOpen && narrow;
   const home = () => setView({ kind: "albums" });
   // ホームでない画面には、左上に戻るボタンを置く。
   const withBack = (node: React.ReactNode, back: () => void = home) => (
@@ -566,19 +595,16 @@ export function App() {
     void api.playerPlay(null, list).then(setPlayer).catch(console.error);
   };
 
-  // 最低幅は機器パネルを開いているかで変える。本文の上の並び（絞り込みと並び順）が1行に収まる幅。
-  // パネルを開いたときにウィンドウがそれより狭ければ、その幅まで広げる。
+  // 最低幅。機器の欄は狭いときは重ねて出すので、開いていても広げない。
   useEffect(() => {
-    const minW = panelOpen ? MIN_WIDTH_PANEL : MIN_WIDTH;
-    const win = currentWindow();
-    void (async () => {
-      await win.setMinSize(new LogicalSize(minW, MIN_HEIGHT));
-      if (await win.isMaximized()) return;
-      const scale = await win.scaleFactor();
-      const size = await win.innerSize();
-      if (size.width / scale < minW) await win.setSize(new LogicalSize(minW, size.height / scale));
-    })().catch(console.error);
-  }, [panelOpen]);
+    void currentWindow().setMinSize(new LogicalSize(MIN_WIDTH, MIN_HEIGHT)).catch(console.error);
+  }, []);
+  useEffect(() => {
+    if (!overlay) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPanelHidden(true);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [overlay]);
 
   return (
     <div className="app">
@@ -599,12 +625,42 @@ export function App() {
           </SearchSongs>
         </div>
         <div className="end" data-tauri-drag-region>
+          {charging.map((c) => (
+            <button key={c.stable_id} type="button" className="chip" aria-expanded={chargingOpen === c.stable_id} onClick={() => setChargingOpen((o) => (o === c.stable_id ? null : c.stable_id))}>
+              <Icon name="smartphone" />
+              {c.name || t.phone}
+              <Icon name="battery_charging_full" size={16} />
+            </button>
+          ))}
+          {panelWanted && narrow && panelHidden && current && (
+            <button type="button" className="chip on" onClick={() => setPanelHidden(false)}>
+              <Icon name={current.settings ? kindIcon[current.settings.kind] : "devices"} />
+              {deviceName(current)}
+              {!!status?.next_tracks && <span className="tnum dim3">{t.chipAdds(count(status.next_tracks))}</span>}
+            </button>
+          )}
           <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => setView({ kind: "settings" })} />
           <WindowButtons />
         </div>
       </header>
 
-      <div className={panelOpen ? "body with-panel" : "body"}>
+      {chargingOpen && charging.some((c) => c.stable_id === chargingOpen) && (() => {
+        const c = charging.find((x) => x.stable_id === chargingOpen)!;
+        return (
+          <div className="cpop" role="dialog" aria-label={c.name || t.phone}>
+            <span className="t-cap">{t.chargingOnly}</span>
+            <span className="nm2">{c.name || t.phone}</span>
+            <span className="t-sub">{t.chargingHow}</span>
+            <Button kind="text" className="bare" onClick={async () => {
+              setChargingOpen(null);
+              setSettings(await api.ignoreDevice(c.stable_id, c.name || t.phone));
+              setCharging((cs) => cs.filter((x) => x.stable_id !== c.stable_id));
+            }}>{t.hideDevice}</Button>
+          </div>
+        );
+      })()}
+
+      <div className={panelOpen && !overlay ? "body with-panel" : "body"}>
 
 
         {view.kind === "now" && player?.id ? (
@@ -691,9 +747,10 @@ export function App() {
             }}
             playingId={player?.id ?? null}
           />
-        ) : (library || libState === "error") && settings?.library ? (
+        ) : (library || libState !== "idle") && settings?.library ? (
           <Home
             library={library ?? { root: settings.library, songs: 0, albums: [], unreadable: 0 }}
+            scan={libState === "loading" ? (scan ?? "start") : null}
             missing={libState === "error" ? { path: settings.library, error: libError ?? "" } : null}
             onRescan={() => void loadLibrary(true)}
             onChangeFolder={async () => {
@@ -751,7 +808,8 @@ export function App() {
               deviceMenu(e, current);
             }}
           >
-          <section className="box" aria-label={deviceName(current)}>
+          {overlay && <div className="scrim" onClick={() => setPanelHidden(true)} />}
+          <section className={overlay ? "box ovl" : "box"} aria-label={deviceName(current)}>
           {tabs.length > 1 && (
             <div className="tabs" role="tablist" aria-label={t.regionDevices}>
               {tabs.map((d) => {
@@ -932,4 +990,16 @@ export function App() {
       )}
     </div>
   );
+}
+
+/** メディアクエリに合っているか。変わると描き直す。 */
+function useMedia(q: string): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setOn(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, [q]);
+  return on;
 }

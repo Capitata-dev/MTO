@@ -2,7 +2,7 @@
 //（おすすめ・最近追加・しばらく聴いていない・プレイリスト）、最後にすべてのアルバム。
 // デザイン案の「新しい構成」の NewHome の板と同じ。
 import { useEffect, useMemo, useState } from "react";
-import { api, type AlbumView, type DiscView, type LibraryView, type PlaylistSummary, type SongRow } from "./api";
+import { api, type AlbumView, type DiscView, type LibraryView, type PlaylistSummary, type ScanProgress, type SongRow } from "./api";
 import { sortAlbums, type Sort } from "./Library";
 import { tiltPress } from "./motion";
 import { count } from "./format";
@@ -21,6 +21,8 @@ export interface HomeProps {
   library: LibraryView;
   /** ライブラリのフォルダーが見つからないとき。アルバムは薄く残し、再生はさせない。 */
   missing: { path: string; error: string } | null;
+  /** 読み込み中の進み具合（読み込み中でなければ null）。 */
+  scan: ScanProgress | "start" | null;
   onRescan: () => void;
   onChangeFolder: () => void;
   songs: SongRow[] | null;
@@ -64,6 +66,40 @@ export function Home(p: HomeProps) {
 
   const albumKeysOf = (songs: SongRow[]) => [...new Set(songs.map((s) => s.album_key))];
   const cv = (key: string) => p.covers[key];
+
+  if (p.scan) {
+    const s = p.scan === "start" ? null : p.scan;
+    const pct = s && s.total > 0 ? (s.done / s.total) * 100 : 0;
+    const known = sortAlbums(p.library.albums, p.sort);
+    return (
+      <main className="main home">
+        <section className="now scan" aria-label={t.tabLibrary}>
+          {known.length >= 4 ? (
+            <div className="cv mx4">{known.slice(0, 4).map((a) => <i key={a.key} style={p.covers[a.key] ? { backgroundImage: `url(${p.covers[a.key]})` } : undefined} />)}</div>
+          ) : (
+            <div className="cv ph"><Icon name="library_music" size={48} /></div>
+          )}
+          <div style={{ minWidth: 0 }}>
+            <span className="t-cap">{t.libraryCap(p.library.root)}</span>
+            <div className="tt">{t.scanning}</div>
+            <span className="t-sub tnum">{s ? t.scanProgress(count(s.done), count(s.total), count(s.albums)) : " "}</span>
+            <span className="sbar" role="progressbar" aria-label={t.scanning} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} style={{ "--p": `${pct.toFixed(1)}%` } as React.CSSProperties} />
+          </div>
+        </section>
+        {known.length > 0 && (
+          <section className="row">
+            <div className="rh">
+              <h2 className="t-title">{t.allAlbums}</h2>
+              <span className="t-sub tnum">{t.albumsScanning(count(known.length))}</span>
+            </div>
+            <div className="grid">
+              {known.map((a) => <AlbumCard key={a.key} a={a} cover={p.covers[a.key]} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}
+            </div>
+          </section>
+        )}
+      </main>
+    );
+  }
 
   if (p.missing) {
     return (

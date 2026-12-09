@@ -253,6 +253,14 @@ function props(album: string | null): PropsView {
 
 export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   await wait(30);
+  // ?scan=1 で、読み込み中のカードを見る（6 秒かけて読む）。
+  if (cmd === "load_library" && settings.library && flag("scan", "0") === "1") {
+    const total = songRows.length * 40;
+    for (let k = 1; k <= 30; k++) {
+      await wait(200);
+      emit("library-scan", { done: Math.round((total * k) / 30), total, albums: Math.round((albums.length * k) / 30) });
+    }
+  }
   const r = ((): unknown => {
     switch (cmd) {
       case "get_settings": return settings;
@@ -269,6 +277,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         if (flag("lib", "1") === "missing") throw "フォルダーが見つかりません: D:\Music";
         return { root: settings.library, songs: songRows.length, albums, unreadable: 0 } satisfies LibraryView;
       }
+      case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a" }] : [];
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }
       case "cd_cover": return cover(["#f0a58a", "#c26a55", "#5a2a24"]);
       case "album_detail": return albumDetail(a.key as string);
@@ -290,7 +299,8 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         }
         return settings;
       }
-      case "update_device": case "set_scope": case "ignore_device": case "unignore_device": case "remove_device": return settings;
+      case "ignore_device": settings.ignored = [...settings.ignored, a.stableId as string]; return { ...settings };
+      case "update_device": case "set_scope": case "unignore_device": case "remove_device": return settings;
       case "device_status": return status();
       case "estimate_presets": return { original: 31.2e9, flac: 24.8e9, mp3: 6.1e9, opus: 3.9e9 };
       case "start_sync": return runSync();

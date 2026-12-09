@@ -15,7 +15,7 @@
         "title": "Music Take-Out",
         "width": 1400,
         "height": 800,
-        "minWidth": 1200,
+        "minWidth": 960,
         "minHeight": 600,
         "decorations": false,
         "center": true,

@@ -36,6 +36,11 @@ export interface DeviceSettings {
   last_seen?: SeenInfo | null;
 }
 
+/** ライブラリの読み込みの進み具合。 */
+export interface ScanProgress { done: number; total: number; albums: number }
+/** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
+export interface ChargingPhone { stable_id: string; name: string }
+
 export interface DeviceView {
   id: string | null;
   info: TargetInfo | null;
@@ -228,6 +233,8 @@ export const api = {
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
   playerQueueMove: (from: number, to: number) => invoke<QueueView>("player_queue_move", { from, to }),
   playerState: () => invoke<PlayerView | null>("player_state"),
+  onLibraryScan: (f: (p: ScanProgress) => void): Promise<UnlistenFn> => listen<ScanProgress>("library-scan", (e) => f(e.payload)),
+  chargingPhones: () => invoke<ChargingPhone[]>("charging_phones"),
   onPlayer: (f: (v: PlayerView) => void): Promise<UnlistenFn> => listen<PlayerView>("player", (e) => f(e.payload)),
 };
 
