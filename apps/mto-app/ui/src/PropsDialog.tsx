@@ -1,7 +1,10 @@
 // プロパティ。デザイン案の「プロパティ（一般・ファイル）」の板に合わせる。
 // 1曲・アルバム全体のどちらでも開く。曲ごとに値が違う項目は「（複数の値）」と出し、触らなければそのまま残す。
 import { useEffect, useState } from "react";
-import { api, type PropsView } from "./api";
+import { api, type AlbumCandidate, type PropsView } from "./api";
+import { coverChanged } from "./Library";
+import { Candidate } from "./NewSongsReview";
+import { openDialog } from "./host";
 import { bytesText, duration, when } from "./format";
 import { Button, Dialog, Disclosure, Message, Seg } from "./ui";
 import { t } from "./text";
@@ -42,6 +45,41 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
   useEffect(() => {
     if (view?.album_key) api.albumCover(view.album_key).then(setCover, console.error);
   }, [view?.album_key]);
+
+  // ジャケットの差し替え（アルバムのときだけ）。
+  const [cands, setCands] = useState<AlbumCandidate[] | null>(null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const coverDone = async (key: string) => {
+    setCover(await api.albumCover(key));
+    coverChanged.dispatchEvent(new CustomEvent("change", { detail: key }));
+  };
+  const withCover = async (f: (key: string) => Promise<void>) => {
+    const key = view?.album_key;
+    if (!key) return;
+    setCoverBusy(true);
+    setError(null);
+    try {
+      await f(key);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+  const findOnMb = () => withCover(async (key) => setCands(await api.albumCandidates(key, null)));
+  const chooseImage = () =>
+    withCover(async (key) => {
+      const f = await openDialog({ multiple: false, directory: false, filters: [{ name: t.propsCover, extensions: ["jpg", "jpeg", "png", "webp", "bmp", "gif"] }] });
+      if (typeof f !== "string") return;
+      await api.setAlbumImage(key, f);
+      await coverDone(key);
+    });
+  const pickCand = (c: AlbumCandidate) =>
+    withCover(async (key) => {
+      await api.setAlbumCoverFrom(key, c.release_id);
+      setCands(null);
+      await coverDone(key);
+    });
 
   const readOnly = !view?.editable || busy;
   const value = (k: string) => edits[k] ?? view?.values[k] ?? "";
@@ -129,8 +167,19 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
           </form>
         )}
         {view && tab === "cover" && (
-          <div style={{ paddingTop: 8 }}>
+          <div className="v16" style={{ paddingTop: 8 }}>
             {cover ? <img src={cover} alt={t.propsCover} style={{ width: 320, height: 320, objectFit: "cover", display: "block" }} /> : <span className="t-sub mute">—</span>}
+            {view.album_key && (
+              <span className="cvb">
+                <Button disabled={coverBusy} onClick={() => void findOnMb()}>{t.findOnMb}</Button>
+                <Button disabled={coverBusy} onClick={() => void chooseImage()}>{t.chooseImage}</Button>
+              </span>
+            )}
+            {cands && (
+              <div className="cand" role="listbox" aria-label={t.findOnMb}>
+                {cands.map((c) => <Candidate key={c.release_id} c={c} on={false} onClick={() => void pickCand(c)} />)}
+              </div>
+            )}
           </div>
         )}
         {view && tab === "file" && f && (

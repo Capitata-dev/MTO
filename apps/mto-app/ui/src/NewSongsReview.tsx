@@ -103,7 +103,7 @@ export function NewSongsReview(p: {
         )}
         <div className="cand" role="listbox" aria-label={t.candidates}>
           {review?.candidates.map((c, i) => (
-            <Candidate key={c.release_id} c={c} on={i === sel} hit={matched(review, c)} onClick={() => setSel(i)} />
+            <Candidate key={c.release_id} c={c} on={i === sel} right={t.candSongs(matched(review, c), c.track_count)} onClick={() => setSel(i)} />
           ))}
           {error && <span className="t-sub">{error}</span>}
         </div>
@@ -138,7 +138,8 @@ export function NewSongsReview(p: {
   );
 }
 
-function Candidate({ c, on, hit, onClick }: { c: AlbumCandidate; on: boolean; hit: number; onClick: () => void }) {
+/** 候補の1行（ジャケット・名前・アーティストなど）。right は右端の値。 */
+export function Candidate({ c, on, right, onClick }: { c: AlbumCandidate; on: boolean; right?: string; onClick: () => void }) {
   const [cover, setCover] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -155,7 +156,7 @@ function Candidate({ c, on, hit, onClick }: { c: AlbumCandidate; on: boolean; hi
         <span className="t">{c.title}</span>
         <span className="a">{meta}</span>
       </span>
-      <span className="p tnum">{t.candSongs(hit, c.track_count)}</span>
+      {right && <span className="p tnum">{right}</span>}
     </button>
   );
 }

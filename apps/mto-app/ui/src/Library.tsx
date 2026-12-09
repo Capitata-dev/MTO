@@ -24,8 +24,19 @@ export function albumState(key: string, device: DeviceView | null, status: Devic
 }
 
 /** ジャケットを少しずつ読む（同時に 3 つまで）。読んだものは覚えておく。 */
+/** ジャケットを差し替えたときに知らせる（detail はアルバムの鍵）。 */
+export const coverChanged = new EventTarget();
+
 export function useCovers(library: LibraryView | null): Record<string, string | null> {
   const [covers, setCovers] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    const on = (e: Event) => {
+      const key = (e as CustomEvent<string>).detail;
+      void api.albumCover(key).then((url) => setCovers((c) => ({ ...c, [key]: url })), console.error);
+    };
+    coverChanged.addEventListener("change", on);
+    return () => coverChanged.removeEventListener("change", on);
+  }, []);
   useEffect(() => {
     if (!library) return;
     let stop = false;

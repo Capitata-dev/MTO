@@ -748,3 +748,4 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .map > div.x .t, .map > div.x .d { color: #e8b44b; }
 .cdp .cds { margin-top: 10px; }
 .cdp .cds .c-input { width: 320px; max-width: 100%; }
+.cvb { display: flex; gap: 8px; }

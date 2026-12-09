@@ -321,6 +321,8 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         newAlbums = newAlbums.map((x) => (x.folder === a.folder ? { ...x, status: "added", title: "Sunday Paper", artist: "Mio" } : x));
         return newView();
       case "dismiss_new_songs": newAlbums = []; return undefined;
+      case "album_candidates": return [candidate("c1", "Sunday Paper", "Mio", "2023", "JP", 12), candidate("c2", "Sunday Paper (Deluxe)", "Mio", "2024", "JP", 15)];
+      case "set_album_cover_from": case "set_album_image": return undefined;
       case "cd_search": {
         if (disc.state !== "ready") return [];
         disc = { ...disc, releases: [{
