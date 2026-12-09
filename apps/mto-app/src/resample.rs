@@ -5,13 +5,16 @@
 //!   そのため出力の長さは「入力の長さ × 周波数の比」にそろい、曲と曲の間に隙間や重なりができない。
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Indexing, Resampler};
+use rubato::{
+    Async, Fft, FixedAsync, FixedSync, Indexing, Resampler, SincInterpolationParameters,
+    SincInterpolationType, WindowFunction,
+};
 
 const CH: usize = 2;
 const CHUNK: usize = 1024;
 
 pub struct Converter {
-    inner: Fft<f32>,
+    inner: Box<dyn Resampler<f32>>,
     ratio: f64,
     /// まだ変換していない入力（インターリーブ）。
     pending: Vec<f32>,
@@ -24,12 +27,29 @@ pub struct Converter {
 
 impl Converter {
     /// 周波数が同じなら変換はいらないので None。
-    pub fn new(from: u32, to: u32) -> Option<Self> {
+    /// `best` なら長い sinc フィルターで変換する（標準は FFT。どちらも同期型で、長さは比のとおり）。
+    pub fn new(from: u32, to: u32, best: bool) -> Option<Self> {
         if from == to || from == 0 || to == 0 {
             return None;
         }
-        let inner =
-            Fft::<f32>::new(from as usize, to as usize, CHUNK, CH, FixedSync::Input).ok()?;
+        let inner: Box<dyn Resampler<f32>> = if best {
+            let params = SincInterpolationParameters::new(256, WindowFunction::BlackmanHarris2)
+                .oversampling_factor(256)
+                .interpolation(SincInterpolationType::Cubic);
+            Box::new(
+                Async::<f32>::new_sinc(
+                    to as f64 / from as f64,
+                    1.0,
+                    &params,
+                    CHUNK,
+                    CH,
+                    FixedAsync::Input,
+                )
+                .ok()?,
+            )
+        } else {
+            Box::new(Fft::<f32>::new(from as usize, to as usize, CHUNK, CH, FixedSync::Input).ok()?)
+        };
         let skip = inner.output_delay();
         let out = vec![0.0; inner.output_frames_max() * CH];
         Some(Self {
@@ -120,7 +140,11 @@ mod tests {
     use super::*;
 
     fn convert(from: u32, to: u32, frames: usize) -> Vec<f32> {
-        let mut c = Converter::new(from, to).unwrap();
+        convert_with(from, to, frames, false)
+    }
+
+    fn convert_with(from: u32, to: u32, frames: usize, best: bool) -> Vec<f32> {
+        let mut c = Converter::new(from, to, best).unwrap();
         let input: Vec<f32> = (0..frames)
             .flat_map(|i| {
                 let v = (i as f32 * 440.0 * std::f32::consts::TAU / from as f32).sin() * 0.5;
@@ -143,7 +167,7 @@ mod tests {
 
     #[test]
     fn same_rate_needs_no_converter() {
-        assert!(Converter::new(48_000, 48_000).is_none());
+        assert!(Converter::new(48_000, 48_000, true).is_none());
     }
 
     #[test]
@@ -166,6 +190,20 @@ mod tests {
         let early = out[..200 * CH].iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!(early > 0.2, "{early}");
         // 音量も保たれる。
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 0.5).abs() < 0.05, "{peak}");
+    }
+
+    #[test]
+    fn best_quality_keeps_length_and_starts_at_once() {
+        for (from, to, frames) in [(44_100, 192_000, 44_100), (96_000, 48_000, 30_000)] {
+            let out = convert_with(from, to, frames, true);
+            let want = (frames as f64 * to as f64 / from as f64).round() as usize;
+            assert_eq!(out.len() / CH, want, "{from} -> {to}");
+        }
+        let out = convert_with(44_100, 96_000, 44_100, true);
+        let early = out[..400 * CH].iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(early > 0.2, "{early}");
         let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!((peak - 0.5).abs() < 0.05, "{peak}");
     }

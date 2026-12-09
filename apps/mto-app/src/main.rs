@@ -298,6 +298,18 @@ fn set_scan(state: State<'_, AppState>, scan: mto_core::settings::ScanSettings) 
     state.update(|s| s.scan = scan)
 }
 
+/// 再生の設定（アップサンプリング・変換の品質・排他モード）。鳴っている曲にもすぐ効かせる。
+#[tauri::command]
+fn set_playback(
+    state: State<'_, AppState>,
+    player: State<'_, player::PlayerState>,
+    playback: mto_core::settings::PlaybackSettings,
+) -> Res<Settings> {
+    let s = state.update(|s| s.playback = playback.clone())?;
+    player::apply_playback(&player, &playback);
+    Ok(s)
+}
+
 #[tauri::command]
 fn set_notify(state: State<'_, AppState>, notify: NotifySettings) -> Res<Settings> {
     state.update(|s| s.notify = notify)
@@ -1947,6 +1959,7 @@ fn main() {
             cd::cd_search,
             set_song_included,
             set_library_extra,
+            set_playback,
             newsongs::new_songs,
             newsongs::lookup_new_songs,
             newsongs::review_candidates,

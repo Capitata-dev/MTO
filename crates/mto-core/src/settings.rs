@@ -201,6 +201,9 @@ pub struct Settings {
     /// ライブラリの読み込み。
     #[serde(default)]
     pub scan: ScanSettings,
+    /// 再生。
+    #[serde(default)]
+    pub playback: PlaybackSettings,
 }
 
 /// ライブラリの読み込みの設定。
@@ -220,6 +223,18 @@ impl Default for ScanSettings {
             lookup_new: true,
         }
     }
+}
+
+/// 再生の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlaybackSettings {
+    /// 出力のサンプリング周波数（Hz）。None なら機器の周波数のまま。
+    pub upsample: Option<u32>,
+    /// 周波数の変換を、時間をかけて高い品質で行う。
+    pub best_quality: bool,
+    /// 排他モードで出す（ほかのアプリの音は止まる）。
+    pub exclusive: bool,
 }
 
 /// CD の取り込みの設定。

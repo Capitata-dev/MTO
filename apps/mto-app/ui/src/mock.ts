@@ -339,6 +339,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         return ["rel-found"];
       }
       case "set_scan": settings = { ...settings, scan: a.scan as Settings["scan"] }; return settings;
+      case "set_playback": settings = { ...settings, playback: a.playback as Settings["playback"] }; return settings;
       case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a" }] : [];
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }
       case "cd_cover": return cover(["#f0a58a", "#c26a55", "#5a2a24"]);

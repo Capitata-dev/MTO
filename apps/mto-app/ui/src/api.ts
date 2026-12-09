@@ -69,6 +69,7 @@ export interface Settings {
   notify: NotifySettings;
   cache: CacheSettings;
   scan?: ScanSettings;
+  playback?: PlaybackSettings;
 }
 
 /** ライブラリの読み込み：起動時に読み直す・増えた曲を調べる。 */
@@ -255,6 +256,7 @@ export const api = {
   playerQueue: () => invoke<QueueView>("player_queue"),
   favorites: () => invoke<string[]>("favorites"),
   setScan: (scan: ScanSettings) => invoke<Settings>("set_scan", { scan }),
+  setPlayback: (playback: PlaybackSettings) => invoke<Settings>("set_playback", { playback }),
   setLibraryExtra: (paths: string[]) => invoke<Settings>("set_library_extra", { paths }),
   newSongs: () => invoke<NewSongs>("new_songs"),
   lookupNewSongs: () => invoke<NewSongs>("lookup_new_songs"),
@@ -282,6 +284,13 @@ export const api = {
 export type Repeat = "off" | "all" | "one";
 
 /** 再生の今の状態（再生中は 0.25 秒ごとに "player" で届く）。 */
+export interface PlaybackSettings {
+  /** 出力の周波数（Hz）。null ならオフ。 */
+  upsample: number | null;
+  best_quality: boolean;
+  exclusive: boolean;
+}
+
 export type PlayerView = {
   id: string | null;
   title: string;
@@ -298,6 +307,9 @@ export type PlayerView = {
   codec: string | null;
   rate: number | null;
   bits: number | null;
+  /** 出力の周波数と、排他モードか。 */
+  out_rate?: number;
+  exclusive?: boolean;
 };
 
 export interface QueueItem { id: string; title: string; artist: string; album_key: string; len_ms: number; next: boolean }

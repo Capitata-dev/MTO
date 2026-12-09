@@ -5,10 +5,10 @@ import { openDialog } from "./host";
 import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";
 import { bytesText } from "./format";
 import { langPref, motionPref, reducedMotion, setLangPref, setMotionPref, type LangPref, type MotionPref } from "./prefs";
-import { Button, Check, Icon, Seg, Switch } from "./ui";
+import { Button, Check, Icon, Select, Seg, Switch } from "./ui";
 import { kindIcon, t } from "./text";
 
-type Tab = "library" | "cd" | "sync" | "devices" | "display" | "about";
+export type Tab = "library" | "cd" | "playback" | "sync" | "devices" | "display" | "about";
 
 const CACHE_MIN_GB = 1;
 const CACHE_MAX_GB = 100;
@@ -81,6 +81,8 @@ export function SettingsPage(props: {
   devices: DeviceView[];
   onChange: (s: Settings) => void;
   onChooseLibrary: (path: string) => void;
+  /** 開いたときに見せる項目。 */
+  start?: Tab;
   onLibraryExtra: (paths: string[]) => void;
   onEditDevice: (d: DeviceView) => void;
 }) {
@@ -128,18 +130,27 @@ export function SettingsPage(props: {
     setTab(v);
     refs.current[v]?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
   };
+  useEffect(() => {
+    if (props.start) {
+      setTab(props.start);
+      refs.current[props.start]?.scrollIntoView({ block: "start" });
+    }
+  }, [props.start]);
   const registered = props.devices.filter((d) => d.settings && d.id);
   const cd = settings.cd;
   const setCd = async (c: Partial<CdSettings>) => props.onChange(await api.setCdSettings({ ...cd, ...c }));
   const setCache = async (c: Partial<CacheSettings>) => props.onChange(await api.setCache({ ...settings.cache, ...c }));
   const scan = settings.scan ?? { on_start: true, lookup_new: true };
   const setScan = async (n: Partial<NonNullable<Settings["scan"]>>) => props.onChange(await api.setScan({ ...scan, ...n }));
+  const playback = settings.playback ?? { upsample: null, best_quality: false, exclusive: false };
+  const setPlayback = async (n: Partial<NonNullable<Settings["playback"]>>) => props.onChange(await api.setPlayback({ ...playback, ...n }));
   const setNotify = async (n: Partial<Settings["notify"]>) => props.onChange(await api.setNotify({ ...settings.notify, ...n }));
   const cdDir = cd.dir ?? settings.library;
   const cdExample = `${cdDir ? `${cdDir.replace(/[\\/]+$/, "")}\\` : ""}Hikari\\夜明けの手前\\01 はじまりの音.${cd.format}`;
   const tabs: [Tab, string][] = [
     ["library", t.tabLibrary],
     ["cd", t.tabCd],
+    ["playback", t.tabPlayback],
     ["sync", t.tabSync],
     ["devices", t.tabDevices],
     ["display", t.tabDisplay],
@@ -259,6 +270,26 @@ export function SettingsPage(props: {
                 <ReadField text={t.cdFileNamePattern(cd.format)} />
                 <span className="rd">{t.layoutExample(cdExample)}</span>
               </span>
+            </Row>
+          </>,
+        )}
+
+        {section(
+          "playback",
+          <>
+            <Row label={t.upsampling}>
+              <Select
+                value={String(playback.upsample ?? 0)}
+                options={[["0", t.off], ["48000", "48 kHz"], ["96000", "96 kHz"], ["192000", "192 kHz"]]}
+                label={t.upsampling}
+                onChange={(v) => void setPlayback({ upsample: v === "0" ? null : Number(v) })}
+              />
+            </Row>
+            <Row label={t.convQuality}>
+              <Seg value={playback.best_quality ? "best" : "std"} options={[["std", t.qualityStandard], ["best", t.qualityBest]]} label={t.convQuality} onChange={(v) => void setPlayback({ best_quality: v === "best" })} />
+            </Row>
+            <Row label={t.exclusiveMode} sub={t.exclusiveSub}>
+              <Switch checked={playback.exclusive} label={t.exclusiveMode} stateText={[t.on, t.off]} onChange={(exclusive) => void setPlayback({ exclusive })} />
             </Row>
           </>,
         )}

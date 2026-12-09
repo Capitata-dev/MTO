@@ -8,7 +8,7 @@ import { t } from "./text";
 
 const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
 
-export function PlayBar({ view, cover, onChange, onOpen }: { view: PlayerView | null; cover: string | null | undefined; onChange: (v: PlayerView) => void; onOpen: () => void }) {
+export function PlayBar({ view, cover, upsample, onChange, onOpen, onUpsampling }: { view: PlayerView | null; cover: string | null | undefined; upsample: number | null; onChange: (v: PlayerView) => void; onOpen: () => void; onUpsampling: () => void }) {
   if (!view || !view.id) return null;
   const run = (p: Promise<PlayerView | null>) => void p.then((v) => v && onChange(v)).catch(console.error);
   const len = Math.max(1, view.len_ms);
@@ -49,6 +49,7 @@ export function PlayBar({ view, cover, onChange, onOpen }: { view: PlayerView | 
       </span>
       <div className="rt3">
         <span className="clock tnum">{time} / {length}</span>
+        <IconButton icon="high_quality" label={t.upsamplingState(upsample)} on={!!upsample} onClick={onUpsampling} />
         <VolumeButton volume={volume} onSet={(v) => run(api.playerSetVolume(v))} />
       </div>
     </section>

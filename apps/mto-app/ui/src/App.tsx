@@ -18,7 +18,7 @@ import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } fr
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
-import { SettingsPage } from "./SettingsPage";
+import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
 import { NewSongsReview } from "./NewSongsReview";
 import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
@@ -38,7 +38,7 @@ const MIN_HEIGHT = 600;
 type View =
   | { kind: "albums" }
   | { kind: "album"; key: string }
-  | { kind: "settings" }
+  | { kind: "settings"; start?: SettingsTab }
   | { kind: "cd" }
   | { kind: "playlists" }
   | { kind: "playlist"; id: string }
@@ -856,6 +856,7 @@ export function App() {
         ) : view.kind === "settings" && settings ? (
           withBack(<SettingsPage
             settings={settings}
+            start={view.start}
             devices={devices ?? []}
             onChange={setSettings}
             onChooseLibrary={chooseLibrary}
@@ -1050,7 +1051,7 @@ export function App() {
         )}
       </div>
 
-      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} />}
+      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
 
       <Pops
         pops={pops}

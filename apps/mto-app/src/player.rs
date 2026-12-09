@@ -6,18 +6,20 @@
 //!   そのため再生の順番は聞こえている曲より先に進む。画面に出す曲と位置は、バッファの中の
 //!   「ここから次の曲」の印と、流し終えた量から求める。
 //! - 一時停止はストリームを止めずに無音を流す（輪のバッファを空にするときに待てるように）。
-//! - 出力は Windows の共有モードなので、機器の今のサンプリング周波数に合わせる。曲は元の周波数のまま
-//!   ほどき、違えば rubato で変換する（resample.rs）。元の周波数が分からない曲だけ FFmpeg に変換させる。
+//! - 出口（output.rs）は共有モードか排他モード。出力の周波数は設定（アップサンプリング）か機器の周波数。
+//!   曲は元の周波数のままほどき、違えば rubato で変換する（resample.rs）。元の周波数が分からない曲だけ
+//!   FFmpeg に変換させる。
+
+mod output;
 
 use crate::resample::Converter;
 use crate::{AppState, Res, blocking, ensure_library, err, find_ffmpeg, rel_key};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SizedSample};
 use mto_core::library::{self, Library};
 use mto_core::queue::{Queue, Repeat};
+use mto_core::settings::PlaybackSettings;
 use mto_core::transcode::Ffmpeg;
-use ringbuf::traits::{Consumer, Producer, Split};
-use ringbuf::{HeapCons, HeapProd, HeapRb};
+use ringbuf::traits::{Observer, Producer, Split};
+use ringbuf::{HeapProd, HeapRb};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
@@ -25,10 +27,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-/// 輪のバッファの長さ（秒）。ほどく側が少し先まで用意しておく量。
+/// ほどく側が少し先まで用意しておく量（秒）。
 const BUFFER_SECS: usize = 2;
+/// 輪のバッファの大きさ（いちばん高い出力の周波数で BUFFER_SECS 秒分）。
+const BUFFER_SAMPLES: usize = 192_000 * 2 * BUFFER_SECS;
 /// 「前の曲」で、これより進んでいたら曲の頭に戻す。
 const PREV_RESTARTS_AFTER_MS: u64 = 3000;
 
@@ -182,6 +186,13 @@ struct Shared {
     volume: AtomicU32,
     /// 最後に再生の記録へ書いた曲（同じ曲を何度も数えないため）。
     recorded: Mutex<Option<(String, u64)>>,
+    /// 出口への頼みごと（output.rs）。
+    out: Mutex<output::OutCtl>,
+    out_cv: Condvar,
+    /// 今、排他モードで出しているか。
+    exclusive_on: AtomicBool,
+    /// 周波数の変換を高い品質で行う。
+    best: AtomicBool,
 }
 
 /// 再生の状態（アプリに1つ）。
@@ -208,6 +219,9 @@ pub struct PlayerView {
     codec: Option<String>,
     rate: Option<u32>,
     bits: Option<u8>,
+    /// 出力の周波数と、排他モードか。
+    out_rate: u32,
+    exclusive: bool,
 }
 
 impl Shared {
@@ -254,6 +268,8 @@ impl Shared {
             codec: info.map(|i| i.codec.clone()),
             rate: info.and_then(|i| i.rate),
             bits: info.and_then(|i| i.bits),
+            out_rate: rate as u32,
+            exclusive: self.exclusive_on.load(Ordering::Relaxed),
         }
     }
 
@@ -288,109 +304,6 @@ impl Shared {
 }
 
 // ---- 音を流す ----
-
-/// 音を流すスレッドを立てる。ストリームは Windows では別のスレッドに渡せないので、そのスレッドに持たせたままにする。
-fn open_output(shared: Arc<Shared>) -> Res<HeapProd<f32>> {
-    let (tx, rx) = std::sync::mpsc::channel::<Res<HeapProd<f32>>>();
-    std::thread::Builder::new()
-        .name("mto-audio".into())
-        .spawn(move || {
-            let built = (|| -> Res<(cpal::Stream, HeapProd<f32>)> {
-                let host = cpal::default_host();
-                let device = host
-                    .default_output_device()
-                    .ok_or("音を出す機器が見つかりません")?;
-                let supported = device.default_output_config().map_err(err)?;
-                let format = supported.sample_format();
-                let config: cpal::StreamConfig = supported.into();
-                let rate = config.sample_rate;
-                shared.rate.store(rate as u64, Ordering::Relaxed);
-                let rb = HeapRb::<f32>::new(rate as usize * 2 * BUFFER_SECS);
-                let (prod, cons) = rb.split();
-                let stream = match format {
-                    cpal::SampleFormat::F32 => build::<f32>(&device, &config, cons, shared.clone()),
-                    cpal::SampleFormat::I16 => build::<i16>(&device, &config, cons, shared.clone()),
-                    cpal::SampleFormat::I32 => build::<i32>(&device, &config, cons, shared.clone()),
-                    cpal::SampleFormat::U16 => build::<u16>(&device, &config, cons, shared.clone()),
-                    f => Err(format!("この出力の形式には対応していません: {f}")),
-                }?;
-                stream.play().map_err(err)?;
-                Ok((stream, prod))
-            })();
-            match built {
-                Ok((stream, prod)) => {
-                    let _ = tx.send(Ok(prod));
-                    // アプリが閉じるまでストリームを持っておく。
-                    loop {
-                        std::thread::park();
-                        let _ = &stream;
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                }
-            }
-        })
-        .map_err(err)?;
-    rx.recv().map_err(err)?
-}
-
-fn build<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    mut cons: HeapCons<f32>,
-    shared: Arc<Shared>,
-) -> Res<cpal::Stream>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let channels = config.channels as usize;
-    let mut buf = vec![0f32; 8192];
-    device
-        .build_output_stream(
-            *config,
-            move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let req = shared.flush_req.load(Ordering::Acquire);
-                if req != shared.flush_ack.load(Ordering::Relaxed) {
-                    let n = cons.clear();
-                    shared.consumed.fetch_add(n as u64, Ordering::AcqRel);
-                    shared.flush_ack.store(req, Ordering::Release);
-                }
-                if shared.paused.load(Ordering::Relaxed) {
-                    out.fill(T::from_sample(0.0));
-                    return;
-                }
-                // つまみの位置の 2 乗を掛ける（耳に自然な変わり方に近い）。
-                let v = shared.volume();
-                let gain = v * v;
-                for frames in out.chunks_mut(channels * (buf.len() / 2)) {
-                    let want = frames.len() / channels * 2;
-                    let got = cons.pop_slice(&mut buf[..want]);
-                    shared.consumed.fetch_add(got as u64, Ordering::AcqRel);
-                    for (i, frame) in frames.chunks_mut(channels).enumerate() {
-                        let (l, r) = if i * 2 + 1 < got {
-                            (buf[i * 2] * gain, buf[i * 2 + 1] * gain)
-                        } else {
-                            (0.0, 0.0)
-                        };
-                        for (c, s) in frame.iter_mut().enumerate() {
-                            // 3ch 以上の機器では、左右だけに出す。1ch なら混ぜる。
-                            let v = match (channels, c) {
-                                (1, _) => (l + r) * 0.5,
-                                (_, 0) => l,
-                                (_, 1) => r,
-                                _ => 0.0,
-                            };
-                            *s = T::from_sample(v);
-                        }
-                    }
-                }
-            },
-            |e| eprintln!("再生のストリーム: {e}"),
-            None,
-        )
-        .map_err(err)
-}
 
 // ---- ほどく ----
 
@@ -485,7 +398,9 @@ fn pump(
 ) -> Pumped {
     // 元の周波数でほどき、出力と違えば rubato で変換する。
     let src_rate = info.rate.unwrap_or(rate);
-    let mut conv = Converter::new(src_rate, rate);
+    let mut conv = Converter::new(src_rate, rate, shared.best.load(Ordering::Relaxed));
+    // 先に用意しておく量は、出力の周波数で BUFFER_SECS 秒分まで。
+    let ahead = (rate as usize * 2 * BUFFER_SECS).min(BUFFER_SAMPLES);
     let Ok(mut child) = ff.decode(&info.path, start_ms, src_rate) else {
         return Pumped::Failed;
     };
@@ -504,7 +419,13 @@ fn pump(
             if shared.generation.load(Ordering::Acquire) != generation {
                 return false;
             }
-            let k = prod.push_slice(&data[done..]);
+            let room = ahead.saturating_sub(prod.occupied_len());
+            let end = (done + room).min(data.len());
+            let k = if end > done {
+                prod.push_slice(&data[done..end])
+            } else {
+                0
+            };
             shared.pushed.fetch_add(k as u64, Ordering::AcqRel);
             done += k;
             if done < data.len() {
@@ -608,7 +529,8 @@ impl PlayerState {
         if let Some(s) = g.as_ref() {
             return Ok(s.clone());
         }
-        let shared = spawn_engine()?;
+        let playback = app.state::<AppState>().snapshot().playback;
+        let shared = spawn_engine(&playback)?;
         let s = shared.clone();
         let a = app.clone();
         std::thread::Builder::new()
@@ -624,8 +546,15 @@ impl PlayerState {
     }
 }
 
+fn want(p: &PlaybackSettings) -> output::Want {
+    output::Want {
+        exclusive: p.exclusive,
+        rate: p.upsample,
+    }
+}
+
 /// 音の出口と、ほどくスレッドを用意する。
-fn spawn_engine() -> Res<Arc<Shared>> {
+fn spawn_engine(playback: &PlaybackSettings) -> Res<Arc<Shared>> {
     let shared = Arc::new(Shared {
         ctl: Mutex::new(Ctl {
             queue: Queue::new(seed()),
@@ -647,8 +576,16 @@ fn spawn_engine() -> Res<Arc<Shared>> {
         rate: AtomicU64::new(48_000),
         volume: AtomicU32::new(1.0f32.to_bits()),
         recorded: Mutex::new(None),
+        out: Mutex::new(output::OutCtl {
+            want: want(playback),
+            ..Default::default()
+        }),
+        out_cv: Condvar::new(),
+        exclusive_on: AtomicBool::new(false),
+        best: AtomicBool::new(playback.best_quality),
     });
-    let prod = open_output(shared.clone())?;
+    let (prod, cons) = HeapRb::<f32>::new(BUFFER_SAMPLES).split();
+    output::spawn(shared.clone(), cons)?;
     let s = shared.clone();
     std::thread::Builder::new()
         .name("mto-decode".into())
@@ -897,6 +834,50 @@ pub fn player_prev(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
     Ok(Some(shared.view()))
 }
 
+/// 再生の設定を変えたとき。出口を開き直し、聞いていた曲を同じ位置から流し直す。
+pub fn apply_playback(player: &PlayerState, p: &PlaybackSettings) {
+    let Some(shared) = player.get() else {
+        return;
+    };
+    let best_changed = shared.best.swap(p.best_quality, Ordering::Relaxed) != p.best_quality;
+    let w = want(p);
+    let reopen = shared.out.lock().unwrap().want != w;
+    if !reopen && !best_changed {
+        return;
+    }
+    let mut ctl = shared.ctl.lock().unwrap();
+    let paused = shared.paused.load(Ordering::Relaxed);
+    let heard = shared.heard(&ctl);
+    let ended = ctl.end_at.is_some();
+    shared.stop(&mut ctl);
+    if reopen {
+        let turn = {
+            let mut o = shared.out.lock().unwrap();
+            o.want = w;
+            o.turn += 1;
+            o.turn
+        };
+        shared.out_cv.notify_all();
+        // 開き直すまで待つ（新しい周波数でほどき直すため）。
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut o = shared.out.lock().unwrap();
+        while o.opened < turn && std::time::Instant::now() < deadline {
+            o = shared
+                .out_cv
+                .wait_timeout(o, Duration::from_millis(100))
+                .unwrap()
+                .0;
+        }
+    }
+    if let Some((m, pos)) = heard
+        && !ended
+    {
+        ctl.queue.set_position(m.queue_pos);
+        shared.start(&mut ctl, m.id, pos);
+        shared.paused.store(paused, Ordering::Relaxed);
+    }
+}
+
 /// 再生位置を変える。
 #[tauri::command]
 pub fn player_seek(player: State<'_, PlayerState>, ms: u64) -> Res<Option<PlayerView>> {
@@ -1087,7 +1068,7 @@ mod tests {
     fn plays_seeks_and_moves_to_the_next_song() {
         let files = std::env::var("MTO_PLAY_TEST").expect("MTO_PLAY_TEST");
         let paths: Vec<PathBuf> = files.split(';').map(PathBuf::from).collect();
-        let shared = spawn_engine().unwrap();
+        let shared = spawn_engine(&PlaybackSettings::default()).unwrap();
         let rate = shared.rate.load(Ordering::Relaxed);
         eprintln!("出力 {rate} Hz");
         {
@@ -1192,7 +1173,7 @@ mod tests {
             assert!(ok);
             paths.push(p);
         }
-        let shared = spawn_engine().unwrap();
+        let shared = spawn_engine(&PlaybackSettings::default()).unwrap();
         {
             let mut ctl = shared.ctl.lock().unwrap();
             ctl.ffmpeg = Some(ff);
