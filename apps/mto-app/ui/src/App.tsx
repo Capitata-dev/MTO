@@ -11,6 +11,7 @@ import { DeletePlaylistPop, PlaylistDetail, PlaylistEditDialog, PlaylistNameDial
 import { usePlayer } from "./Player";
 import { PlayBar } from "./PlayBar";
 import { AlbumCard, Home } from "./Home";
+import { NowPlaying } from "./NowPlaying";
 import { ConfirmPop, Field, HoloDefs, IconButton } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
@@ -38,7 +39,8 @@ type View =
   | { kind: "cd" }
   | { kind: "playlists" }
   | { kind: "playlist"; id: string }
-  | { kind: "list"; title: string; keys: string[] };
+  | { kind: "list"; title: string; keys: string[] }
+  | { kind: "now" };
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -101,6 +103,8 @@ export function App() {
   const [pops, setPops] = useState<Pop[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [player, setPlayer] = usePlayer();
+  // 今流しているアルバムやプレイリストの名前（再生中の画面の「{name} から」）。
+  const [playFrom, setPlayFrom] = useState<string | null>(null);
   // プレイリスト。自分で作ったものは、右クリックの「プレイリストに追加」で入っているかを見るため曲も持っておく。
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
@@ -378,7 +382,15 @@ export function App() {
   // 再生と次に再生。album を渡せばアルバムの曲順、ids なら渡した曲。「プレイリストに追加」は自分で作ったプレイリストを並べる。
   const playAnd = (p: Promise<PlayerView>) => void p.then(setPlayer).catch(console.error).finally(() => setMenu(null));
   const playItems = (album: string | null, ids: string[]): MenuItem[] => [
-    { icon: "play_arrow", label: t.play, kb: "Enter", onClick: () => playAnd(api.playerPlay(album, ids)) },
+    {
+      icon: "play_arrow",
+      label: t.play,
+      kb: "Enter",
+      onClick: () => {
+        setPlayFrom(album ? (library?.albums.find((a) => a.key === album)?.title ?? null) : null);
+        playAnd(api.playerPlay(album, ids));
+      },
+    },
     { icon: "queue_play_next", label: t.playNext, onClick: () => playAnd(api.playerPlayNext(album, ids)) },
     {
       icon: "playlist_add",
@@ -392,7 +404,7 @@ export function App() {
     setMenu({
       ...menuPoint(e),
       items: [
-        { icon: "play_arrow", label: t.play, kb: "Enter", disabled: p.tracks === 0, onClick: () => void playIds().then((ids) => playAnd(api.playerPlay(null, ids))) },
+        { icon: "play_arrow", label: t.play, kb: "Enter", disabled: p.tracks === 0, onClick: () => void playIds().then((ids) => (setPlayFrom(p.name), playAnd(api.playerPlay(null, ids)))) },
         { icon: "queue_play_next", label: t.playNext, disabled: p.tracks === 0, onClick: () => void playIds().then((ids) => playAnd(api.playerPlayNext(null, ids))) },
       ],
     });
@@ -502,7 +514,7 @@ export function App() {
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
   // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
-  const panelOpen = !!current && view.kind !== "cd" && view.kind !== "settings";
+  const panelOpen = !!current && view.kind !== "cd" && view.kind !== "settings" && view.kind !== "now";
   const home = () => setView({ kind: "albums" });
   // ホームでない画面には、左上に戻るボタンを置く。
   const withBack = (node: React.ReactNode, back: () => void = home) => (
@@ -511,8 +523,9 @@ export function App() {
       {node}
     </div>
   );
-  const playIds = (ids: string[], shuffle: boolean) => {
+  const playIds = (ids: string[], shuffle: boolean, from: string) => {
     if (ids.length === 0) return;
+    setPlayFrom(from);
     const list = shuffle ? [...ids].sort(() => Math.random() - 0.5) : ids;
     void api.playerPlay(null, list).then(setPlayer).catch(console.error);
   };
@@ -565,7 +578,19 @@ export function App() {
         )}
 
 
-        {view.kind === "playlists" ? (
+        {view.kind === "now" && player?.id ? (
+          <NowPlaying
+            view={player}
+            album={library?.albums.find((a) => a.key === player.album_key)}
+            covers={covers}
+            source={playFrom ?? library?.albums.find((a) => a.key === player.album_key)?.title ?? null}
+            onChange={setPlayer}
+            onClose={home}
+            onOpenAlbum={(key) => setView({ kind: "album", key })}
+            onTrackMenu={trackMenu}
+            onAddToPlaylist={(e, id) => setMenu({ ...menuPoint(e), items: [playItems(null, [id])[2]] })}
+          />
+        ) : view.kind === "playlists" ? (
           withBack(<Playlists
             lists={playlists}
             error={playlistError}
@@ -598,7 +623,10 @@ export function App() {
             onEdit={() => setEditOf({ p: openPlaylist, mode: "edit" })}
             onRename={() => setNameDialog({ rename: openPlaylist })}
             onDelete={() => setDeleteOf(openPlaylist)}
-            onPlay={(i) => void api.playerPlay(null, (playlistSongs[openPlaylist.id] ?? []).map((s) => s.id), i).then(setPlayer).catch(console.error)}
+            onPlay={(i) => {
+              setPlayFrom(openPlaylist.name);
+              void api.playerPlay(null, (playlistSongs[openPlaylist.id] ?? []).map((s) => s.id), i).then(setPlayer).catch(console.error);
+            }}
             onRemove={(i) => void removeAt(openPlaylist, i)}
             onMenu={(e, i) => playlistRowMenu(e, openPlaylist, i)}
             onProps={(i) => {
@@ -629,7 +657,10 @@ export function App() {
             onToggle={(id, key, include) => void toggleFor(id, key, include)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
-            onPlay={(i) => void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error)}
+            onPlay={(i) => {
+              setPlayFrom(openAlbum.title);
+              void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error);
+            }}
             playingId={player?.id ?? null}
           />
         ) : library && settings?.library ? (
@@ -703,7 +734,7 @@ export function App() {
         )}
       </div>
 
-      <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} onChange={setPlayer} onOpen={() => player?.album_key && setView({ kind: "album", key: player.album_key })} />
+      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} />}
 
       <Pops
         pops={pops}

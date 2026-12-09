@@ -9,7 +9,6 @@ import { t } from "./text";
 const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
 
 export function PlayBar({ view, cover, onChange, onOpen }: { view: PlayerView | null; cover: string | null | undefined; onChange: (v: PlayerView) => void; onOpen: () => void }) {
-  const [vol, setVol] = useState(false);
   if (!view || !view.id) return null;
   const run = (p: Promise<PlayerView | null>) => void p.then((v) => v && onChange(v)).catch(console.error);
   const len = Math.max(1, view.len_ms);
@@ -50,25 +49,34 @@ export function PlayBar({ view, cover, onChange, onOpen }: { view: PlayerView | 
       </span>
       <div className="rt3">
         <span className="clock tnum">{time} / {length}</span>
-        <span className="vol" onMouseEnter={() => setVol(true)} onMouseLeave={() => setVol(false)}>
-          {vol && (
-            <span className="vol-pop float">
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(volume * 100)}
-                aria-label={t.volume}
-                style={{ "--v": `${Math.round(volume * 100)}%` } as React.CSSProperties}
-                onChange={(e) => run(api.playerSetVolume(Number(e.currentTarget.value) / 100))}
-              />
-            </span>
-          )}
-          <button type="button" className="c-btn icon" aria-label={t.volume} title={t.volume} onClick={() => setVol((v) => !v)}>
-            <Icon name={volume === 0 ? "volume_off" : "volume_up"} />
-          </button>
-        </span>
+        <VolumeButton volume={volume} onSet={(v) => run(api.playerSetVolume(v))} />
       </div>
     </section>
+  );
+}
+
+/** 音量のボタン。触れたときだけ縦のスライダーを上に重ねる。 */
+export function VolumeButton({ volume, onSet }: { volume: number; onSet: (v: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const pct = Math.round(volume * 100);
+  return (
+    <span className="vol" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      {open && (
+        <span className="vol-pop float">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={pct}
+            aria-label={t.volume}
+            style={{ "--v": `${pct}%` } as React.CSSProperties}
+            onChange={(e) => onSet(Number(e.currentTarget.value) / 100)}
+          />
+        </span>
+      )}
+      <button type="button" className="c-btn icon" aria-label={t.volume} title={t.volume} onClick={() => setOpen((v) => !v)}>
+        <Icon name={volume === 0 ? "volume_off" : "volume_up"} />
+      </button>
+    </span>
   );
 }

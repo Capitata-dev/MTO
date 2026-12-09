@@ -27,7 +27,7 @@ export interface HomeProps {
   onSort: (s: Sort) => void;
   onOpenAlbum: (key: string) => void;
   onAlbumMenu: (e: React.MouseEvent, key: string) => void;
-  onPlayIds: (ids: string[], shuffle: boolean) => void;
+  onPlayIds: (ids: string[], shuffle: boolean, from: string) => void;
   onImportCd: () => void;
   onOpenPlaylist: (p: PlaylistSummary) => void;
   onNewPlaylist: () => void;
@@ -73,7 +73,7 @@ export function Home(p: HomeProps) {
               title={t.shuffleAll}
               sub={t.songsN(count(p.songs.length))}
               covers={albumKeysOf(p.songs).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(p.songs!.map((s) => s.id), true)}
+              onClick={() => p.onPlayIds(p.songs!.map((s) => s.id), true, t.shuffleAll)}
             />
           )}
           {recentSongs.length > 0 && (
@@ -81,7 +81,7 @@ export function Home(p: HomeProps) {
               title={t.recentSongs}
               sub={t.thisMonthSongs(count(recentSongs.length))}
               covers={albumKeysOf(recentSongs).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(recentSongs.map((s) => s.id), false)}
+              onClick={() => p.onPlayIds(recentSongs.map((s) => s.id), false, t.recentSongs)}
             />
           )}
           {forgotten && forgotten.length > 0 && (
@@ -89,7 +89,7 @@ export function Home(p: HomeProps) {
               title={t.forgottenSongs}
               sub={t.forgottenSongsSub(count(forgotten.length))}
               covers={albumKeysOf(forgotten).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(forgotten.map((s) => s.id), true)}
+              onClick={() => p.onPlayIds(forgotten.map((s) => s.id), true, t.forgottenSongs)}
             />
           )}
           {picks.map((a) => <AlbumCard key={a.key} a={a} cover={cv(a.key)} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}

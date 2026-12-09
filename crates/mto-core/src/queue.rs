@@ -20,6 +20,8 @@ pub enum Repeat {
 pub struct Queue {
     /// 入れた順の曲。
     items: Vec<String>,
+    /// `items` と同じ並びで、「次に再生」で入れた曲か。
+    next: Vec<bool>,
     /// 再生する順（`items` の添え字）。シャッフルのときは混ぜてある。
     order: Vec<usize>,
     /// 今の曲が `order` の何番目か。
@@ -78,10 +80,39 @@ impl Queue {
         self.order.iter().map(|&i| self.items[i].as_str()).collect()
     }
 
+    /// 再生順の `p` 番目が「次に再生」で入れた曲か。
+    pub fn is_next(&self, p: usize) -> bool {
+        self.order.get(p).is_some_and(|&i| self.next[i])
+    }
+
+    /// 再生順の `p` 番目を列から外す。今の曲は外さない。外したら true。
+    pub fn remove(&mut self, p: usize) -> bool {
+        if p >= self.order.len() || p == self.pos {
+            return false;
+        }
+        self.order.remove(p);
+        if p < self.pos {
+            self.pos -= 1;
+        }
+        true
+    }
+
+    /// 再生順の `from` 番目を `to` 番目へ動かす。今の曲より後ろの間だけで動かせる。動かしたら true。
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        let n = self.order.len();
+        if from == to || from <= self.pos || to <= self.pos || from >= n || to >= n {
+            return false;
+        }
+        let i = self.order.remove(from);
+        self.order.insert(to, i);
+        true
+    }
+
     /// 列を置き換えて、`start` 番目の曲から再生する。
     pub fn play(&mut self, ids: Vec<String>, start: usize) {
         let start = start.min(ids.len().saturating_sub(1));
         self.items = ids;
+        self.next = vec![false; self.items.len()];
         self.order = (0..self.items.len()).collect();
         self.pos = start;
         if self.shuffle {
@@ -98,6 +129,7 @@ impl Queue {
         let base = self.items.len();
         let n = ids.len();
         self.items.extend(ids);
+        self.next.resize(self.items.len(), true);
         let at = (self.pos + 1).min(self.order.len());
         self.order.splice(at..at, base..base + n);
     }
@@ -262,6 +294,29 @@ mod tests {
         q.play_next(vec!["x".into(), "y".into()]);
         assert_eq!(q.in_order(), ["t1", "x", "y", "t2", "t3"]);
         assert_eq!(q.advance(), Some("x"));
+    }
+
+    #[test]
+    fn play_next_songs_are_marked_and_can_be_removed_or_moved() {
+        let mut q = Queue::new(7);
+        q.play(ids(3), 0);
+        q.play_next(vec!["x".into()]);
+        assert!(!q.is_next(0));
+        assert!(q.is_next(1));
+        assert!(!q.is_next(2));
+        // 今の曲は外せない。後ろの曲は外せる。
+        assert!(!q.remove(0));
+        assert!(q.remove(2));
+        assert_eq!(q.in_order(), ["t1", "x", "t3"]);
+        // 今の曲より前へは動かせない。
+        assert!(!q.move_item(2, 0));
+        assert!(q.move_item(2, 1));
+        assert_eq!(q.in_order(), ["t1", "t3", "x"]);
+        assert_eq!(q.advance(), Some("t3"));
+        // 再生し終えた曲を外すと、今の曲の位置がずれない。
+        assert!(q.remove(0));
+        assert_eq!(q.current(), Some("t3"));
+        assert_eq!(q.in_order(), ["t3", "x"]);
     }
 
     #[test]

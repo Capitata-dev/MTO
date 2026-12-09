@@ -42,6 +42,9 @@ struct TrackInfo {
     album_key: String,
     /// 元のサンプリング周波数。分からなければ None（そのときは FFmpeg に出力の周波数でほどかせる）。
     rate: Option<u32>,
+    /// 形式の名前（FLAC など）と量子化ビット数。再生中の画面に出す。
+    codec: String,
+    bits: Option<u8>,
 }
 
 /// バッファの中の「ここから次の曲」の印。
@@ -112,6 +115,10 @@ pub struct PlayerView {
     repeat: Repeat,
     /// 音量（0.0〜1.0）。
     volume: f32,
+    /// 曲の形式・元の周波数・ビット数。
+    codec: Option<String>,
+    rate: Option<u32>,
+    bits: Option<u8>,
 }
 
 impl Shared {
@@ -155,6 +162,9 @@ impl Shared {
             shuffle: ctl.queue.shuffle(),
             repeat: ctl.queue.repeat(),
             volume: self.volume(),
+            codec: info.map(|i| i.codec.clone()),
+            rate: info.and_then(|i| i.rate),
+            bits: info.and_then(|i| i.bits),
         }
     }
 
@@ -575,6 +585,8 @@ fn info_of(t: &library::Track) -> TrackInfo {
             .unwrap_or_default(),
         album_key: library::album_key(t),
         rate: t.sample_rate,
+        codec: format!("{:?}", t.format).to_uppercase(),
+        bits: t.bit_depth,
     }
 }
 
@@ -886,6 +898,8 @@ pub struct QueueItem {
     artist: String,
     album_key: String,
     len_ms: u64,
+    /// 「次に再生」で入れた曲か。
+    next: bool,
 }
 
 /// 再生待ちの列（再生する順）と、今の曲が何番目か。
@@ -913,7 +927,8 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
         .queue
         .in_order()
         .into_iter()
-        .map(|id| {
+        .enumerate()
+        .map(|(p, id)| {
             let info = ctl.tracks.get(id);
             QueueItem {
                 id: id.to_string(),
@@ -921,6 +936,7 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
                 artist: info.map(|i| i.artist.clone()).unwrap_or_default(),
                 album_key: info.map(|i| i.album_key.clone()).unwrap_or_default(),
                 len_ms: info.map_or(0, |i| i.len_ms),
+                next: ctl.queue.is_next(p),
             }
         })
         .collect();
@@ -962,6 +978,8 @@ mod tests {
                         artist: String::new(),
                         album_key: String::new(),
                         rate: Some(44_100),
+                        codec: "FLAC".into(),
+                        bits: Some(16),
                     },
                 );
                 ids.push(id);
@@ -1061,6 +1079,8 @@ mod tests {
                         artist: String::new(),
                         album_key: String::new(),
                         rate: Some(44_100),
+                        codec: "FLAC".into(),
+                        bits: Some(16),
                     },
                 );
             }
@@ -1078,4 +1098,26 @@ mod tests {
         assert!(!v.playing);
         assert_eq!(v.pos_ms, 1500);
     }
+}
+
+/// 再生待ちから外す（`index` は再生する順の何番目か）。今の曲は外せない。
+#[tauri::command]
+pub fn player_queue_remove(player: State<'_, PlayerState>, index: usize) -> QueueView {
+    if let Some(shared) = player.get() {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        ctl.queue.remove(index);
+    }
+    player_queue(player)
+}
+
+/// 再生待ちの曲を動かす（今の曲より後ろの間だけ）。
+#[tauri::command]
+pub fn player_queue_move(player: State<'_, PlayerState>, from: usize, to: usize) -> QueueView {
+    if let Some(shared) = player.get() {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        ctl.queue.move_item(from, to);
+    }
+    player_queue(player)
 }

@@ -6,7 +6,7 @@
 //   ?play=0  何も再生していない
 import type {
   AlbumDetail, AlbumView, CdDriveView, DeviceSettings, DeviceStatus, DeviceView, DiscView, LibraryView,
-  Outcome, PlayerView, PlaylistSummary, PropsView, Settings, SongPage, SongRow, SyncEvent, RipEvent,
+  Outcome, PlayerView, PlaylistSummary, PropsView, QueueView, Settings, SongPage, SongRow, SyncEvent, RipEvent,
 } from "./api";
 import type { UnlistenFn } from "./host";
 
@@ -110,9 +110,26 @@ function status(): DeviceStatus {
 }
 
 let player: PlayerView | null = flag("play", "1") === "0" ? null : {
-  id: "album-2-t1", title: "はじまりの音", artist: "Hikari", album_key: "album-2",
-  pos_ms: 72_000, len_ms: 252_000, playing: true, shuffle: true, repeat: "all", volume: 0.8,
+  id: "album-2-t1", title: songRows.find((x) => x.id === "album-2-t1")!.title, artist: "Hikari", album_key: "album-2",
+  pos_ms: 72_000, len_ms: songRows.find((x) => x.id === "album-2-t1")!.duration_ms, playing: true, shuffle: true, repeat: "all", volume: 0.8,
+  codec: "FLAC", rate: 96_000, bits: 24,
 };
+// 再生待ち：今の曲（0 番目）、次に再生で入れた 1 曲、アルバムの残り。
+let queue: { id: string; next: boolean }[] = [
+  { id: "album-2-t1", next: false },
+  { id: "album-4-t3", next: true },
+  ...["album-2-t2", "album-2-t3", "album-2-t4", "album-2-t5", "album-2-t6", "album-2-t7", "album-2-t8"].map((id) => ({ id, next: false })),
+];
+let queuePos = 0;
+function queueView(): QueueView {
+  return {
+    current: player ? queuePos : null,
+    items: queue.map(({ id, next }) => {
+      const s = songRows.find((x) => x.id === id)!;
+      return { id, title: s.title, artist: s.artist, album_key: s.album_key, len_ms: s.duration_ms, next };
+    }),
+  };
+}
 
 const playlists: PlaylistSummary[] = [
   ["ドライブ", 24], ["夜に聴く", 31], ["作業用", 58], ["86 名場面", 12], ["朝", 17], ["雨の日", 20],
@@ -251,16 +268,44 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "playlist_create_auto": case "playlist_update_auto": case "playlist_refresh":
         return playlists[0];
       case "player_state": return player;
+      case "player_queue": return queueView();
+      case "player_queue_remove": {
+        const i = a.index as number;
+        if (i !== queuePos && i < queue.length) {
+          queue.splice(i, 1);
+          if (i < queuePos) queuePos--;
+        }
+        return queueView();
+      }
+      case "player_queue_move": {
+        const [f, to] = [a.from as number, a.to as number];
+        if (f > queuePos && to > queuePos && f < queue.length && to < queue.length) queue.splice(to, 0, ...queue.splice(f, 1));
+        return queueView();
+      }
       case "player_play": case "player_play_next": {
         const ids = (a.ids as string[]) ?? [];
         const key = (a.album as string | null) ?? songRows.find((s) => s.id === ids[0])?.album_key ?? "album-2";
         const al = albums.find((x) => x.key === key) ?? albums[2];
         const tr = trackList(al)[(a.start as number) ?? 0] ?? trackList(al)[0];
-        player = { id: tr.id, title: tr.title, artist: al.artist, album_key: al.key, pos_ms: 0, len_ms: tr.duration_ms, playing: true, shuffle: player?.shuffle ?? false, repeat: player?.repeat ?? "off", volume: player?.volume ?? 1 };
+        const list = cmd === "player_play" ? (ids.length ? ids : trackList(al).map((x) => x.id)) : ids;
+        if (cmd === "player_play") {
+          queue = list.map((id) => ({ id, next: false }));
+          queuePos = (a.start as number) ?? 0;
+        } else {
+          queue.splice(queuePos + 1, 0, ...list.map((id) => ({ id, next: true })));
+          return player;
+        }
+        player = { id: tr.id, title: tr.title, artist: al.artist, album_key: al.key, pos_ms: 0, len_ms: tr.duration_ms, playing: true, shuffle: player?.shuffle ?? false, repeat: player?.repeat ?? "off", volume: player?.volume ?? 1, codec: "FLAC", rate: 44_100, bits: 16 };
         return player;
       }
       case "player_toggle": if (player) player = { ...player, playing: !player.playing }; return player;
-      case "player_next": case "player_prev": if (player) player = { ...player, pos_ms: 0 }; return player;
+      case "player_next": case "player_prev": {
+        if (!player) return player;
+        queuePos = Math.max(0, Math.min(queue.length - 1, queuePos + (cmd === "player_next" ? 1 : -1)));
+        const s = songRows.find((x) => x.id === queue[queuePos].id)!;
+        player = { ...player, id: s.id, title: s.title, artist: s.artist, album_key: s.album_key, pos_ms: 0, len_ms: s.duration_ms };
+        return player;
+      }
       case "player_seek": if (player) player = { ...player, pos_ms: a.ms as number }; return player;
       case "player_set_shuffle": if (player) player = { ...player, shuffle: a.on as boolean }; return player;
       case "player_set_volume": if (player) player = { ...player, volume: a.volume as number }; return player;

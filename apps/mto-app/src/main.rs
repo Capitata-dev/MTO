@@ -1729,6 +1729,8 @@ fn main() {
             player::player_set_volume,
             player::player_stop,
             player::player_queue,
+            player::player_queue_remove,
+            player::player_queue_move,
             lists::library_groups,
             lists::library_songs,
             lists::library_recent,
