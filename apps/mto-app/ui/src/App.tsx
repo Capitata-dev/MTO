@@ -197,6 +197,8 @@ export function App() {
   const [newSongs, setNewSongs] = useState<NewSongs | null>(null);
   /** 増えた曲の確認（右半分）で見ている番号。 */
   const [reviewAt, setReviewAt] = useState<number | null>(null);
+  /** 同期の内容を確認している機器（機器の欄に、同期の前の一覧を出す）。 */
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const refreshNew = useCallback(async () => {
     try {
       let v = await api.newSongs();
@@ -377,9 +379,9 @@ export function App() {
     } catch {
       return; // ライブラリがまだないときなど。機器パネルで知らせる。
     }
-    if (st.next_tracks === 0) return;
+    if (st.next_tracks === 0 && !st.remove_tracks) return;
     const name = deviceName(d);
-    const freeAfter = st.free_bytes - st.next_bytes;
+    const freeAfter = st.free_bytes - st.next_bytes + (st.remove_bytes ?? 0);
     const show = (p: Pop) => setPops((ps) => [...ps.filter((x) => x.key !== key), p]);
     // 設定の「通知：機器を接続したとき」がオフなら、つないだときの通知は出さない（自動の同期は進める）。
     const notify = settings?.notify.connect !== false;
@@ -646,7 +648,7 @@ export function App() {
       ...menuPoint(e),
       items: [
         { icon: "sync", label: t.sync, disabled: !ready, onClick: () => { setSelected(key); void startSyncFor(d); } },
-        { icon: "fact_check", label: t.reviewSync, disabled: !ready, onClick: () => { setSelected(key); if (view.kind === "cd" || view.kind === "settings") setView({ kind: "albums" }); } },
+        { icon: "fact_check", label: t.reviewSync, disabled: !ready, onClick: () => { setSelected(key); setPreviewKey(key); if (view.kind === "cd" || view.kind === "settings") setView({ kind: "albums" }); } },
         "gap",
         { icon: "tune", label: t.deviceSettingsMenu, disabled: syncing, onClick: () => setRegistering({ device: d, mode: d.settings ? "edit" : "new" }) },
         ...(d.id && d.settings ? (["gap", { icon: "delete", label: t.removeDeviceMenu, disabled: syncing, onClick: () => setRemoveOf(d) }] as MenuItem[]) : []),
@@ -989,7 +991,12 @@ export function App() {
                 const f = await openDialog({ multiple: false, directory: false, filters: [{ name: "ffmpeg", extensions: ["exe"] }] });
                 if (typeof f === "string") setSettings(await api.setFfmpeg(f));
               }}
-              onSync={startSync}
+              preview={previewKey === deviceKey(current) && !syncHere}
+              onCancelPreview={() => setPreviewKey(null)}
+              onSync={(...a) => {
+                setPreviewKey(null);
+                return startSync(...a);
+              }}
               onEdit={() => setRegistering({ device: current, mode: current.settings ? "edit" : "new" })}
               onSettings={() => setView({ kind: "settings" })}
               onOpenAlbum={(key) => setView({ kind: "album", key })}
@@ -1026,6 +1033,7 @@ export function App() {
         onReview={(key) => {
           // 機器パネル（同期中なら同期の画面）を開く。同じ内容がパネルに出るので通知は閉じる。
           openDevice(key);
+          setPreviewKey(key);
           dismissPop(key);
         }}
         onChangeItems={(key) => {

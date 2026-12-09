@@ -749,3 +749,5 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .cdp .cds { margin-top: 10px; }
 .cdp .cds .c-input { width: 320px; max-width: 100%; }
 .cvb { display: flex; gap: 8px; }
+.sum { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+.sum .t-sub { font-size: 13px; }

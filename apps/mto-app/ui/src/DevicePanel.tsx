@@ -63,6 +63,9 @@ export interface DevicePanelProps {
   onAddAuto: (e: React.MouseEvent) => void;
   onAutoMenu: (e: React.MouseEvent, p: PlaylistSummary) => void;
   onOpenAuto: (p: PlaylistSummary) => void;
+  /** 同期の内容を確認しているとき（同期の前に出す）。 */
+  preview?: boolean;
+  onCancelPreview?: () => void;
 }
 
 export function DevicePanel(props: DevicePanelProps) {
@@ -88,11 +91,90 @@ export function DevicePanel(props: DevicePanelProps) {
   const mto = status?.mto_bytes ?? 0;
   const other = status?.other_bytes ?? Math.max(0, total - free - mto);
   const next = status?.next_bytes ?? 0;
-  const freeAfter = free - next;
+  const removeN = status?.remove_tracks ?? 0;
+  const freeAfter = free - next + (status?.remove_bytes ?? 0);
   const overflow = device.connected && freeAfter < 0 ? -freeAfter : 0;
   const [freeN, freeU] = bytesParts(free);
   const noFfmpeg = !!status?.ffmpeg_missing && status.to_encode > 0;
-  const canSync = device.connected && !props.busy && !!status && status.next_tracks > 0 && overflow === 0 && !noFfmpeg;
+  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0) && overflow === 0 && !noFfmpeg;
+
+  if (props.preview && status && device.connected) {
+    const adding = status.adding ?? [];
+    const removing = status.removing ?? [];
+    const album = (k: string) => props.albums.find((a) => a.key === k);
+    const sub = [removeN > 0 && t.removeN(count(removeN)), status.to_encode > 0 && t.convertN(count(status.to_encode)), next > 0 && bytesText(next)].filter(Boolean) as string[];
+    return (
+      <div className="dv" style={{ gap: 20 }}>
+        <DeviceHead device={device} state={t.syncPreview} disabled={props.busy} onEdit={props.onEdit} />
+        <div className="sum">
+          <span><span className="n-hero tnum">+{count(status.next_tracks)}</span><span className="t-sub">{t.songsUnit}</span></span>
+          {sub.length > 0 && <span className="t-sub tnum">{t.previewSub(sub)}</span>}
+        </div>
+        {total > 0 && (
+          <div className="cap">
+            <span className="l">
+              <span>
+                <RollNum className="n-hero" style={{ "--em": freeN.length * 0.6 } as React.CSSProperties}>{freeN}</RollNum>
+                <span className="t-sub"> {t.free(freeU)}</span>
+              </span>
+              <span className="t-sub">
+                {t.afterSyncL}{" "}
+                {overflow > 0 ? <span className="tnum err">−{bytesText(overflow)}</span> : <span className="tnum hi">{bytesText(freeAfter)}</span>}
+              </span>
+            </span>
+            <div className="c-bar" role="img" aria-label={t.barLabel(bytesText(other), bytesText(mto), bytesText(next), bytesText(Math.max(0, freeAfter)), bytesText(total))} style={barVars(total, other, mto, next)} />
+          </div>
+        )}
+        <div className="dvb">
+          {adding.length > 0 && (
+            <>
+              <p className="stl tnum">{t.addingAlbums(count(adding.length))}</p>
+              <div className="syl">
+                {adding.map((x) => {
+                  const a = album(x.album_key);
+                  const c = props.covers[x.album_key];
+                  return (
+                    <div key={x.album_key}>
+                      <i style={c ? { backgroundImage: `url(${c})` } : undefined} />
+                      <span style={{ minWidth: 0 }}>
+                        <span className="t">{a?.title ?? x.album_key}</span>
+                        <span className="a tnum">{[a?.artist, t.songsN(count(x.songs))].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      <span className="s">{x.convert && t.convertTo(x.convert)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          {removing.length > 0 && (
+            <>
+              <p className="stl tnum" style={adding.length > 0 ? { marginTop: 16 } : undefined}>{t.removingSongs(count(removeN))}</p>
+              <div className="syl">
+                {removing.map((x, i) => {
+                  const c = props.covers[x.album_key];
+                  return (
+                    <div key={i}>
+                      <i style={c ? { backgroundImage: `url(${c})` } : undefined} />
+                      <span style={{ minWidth: 0 }}>
+                        <span className="t">{x.title}</span>
+                        <span className="a">{x.artist}</span>
+                      </span>
+                      <span className="s" />
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="dfoot">
+          <Button kind="text" onClick={props.onCancelPreview}>{t.cancel}</Button>
+          <Button kind="primary" large icon="sync" className="w1" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="dv">
@@ -141,7 +223,7 @@ export function DevicePanel(props: DevicePanelProps) {
       <div className="dfoot">
         <span className="t-sub tnum">
           {device.connected && status && status.next_tracks > 0 && t.footAdd(count(status.next_tracks), bytesText(next))}
-          {device.connected && status && status.orphans > 0 && `${status.next_tracks > 0 ? " · " : ""}${t.footRemove(count(status.orphans))}`}
+          {device.connected && status && removeN > 0 && `${status.next_tracks > 0 ? " · " : ""}${t.footRemove(count(removeN))}`}
         </span>
         {overflow > 0 ? (
           <Button kind="primary" large className="w1" onClick={props.onEdit}>{t.changeSyncItems}</Button>

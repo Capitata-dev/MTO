@@ -941,9 +941,30 @@ struct DeviceStatus {
     to_encode: usize,
     conflicts: Vec<String>,
     orphans: usize,
+    /// 次の同期で消す曲（対象から外した曲）。`removing` は最大 200 曲。
+    remove_tracks: usize,
+    remove_bytes: u64,
+    removing: Vec<RemovingView>,
+    /// 次の同期で送るアルバム（同期の内容の「追加」）。
+    adding: Vec<AddingView>,
     /// アルバムの鍵 → `in`（入っている）/ `add`（次の同期で入れる）/ `kept`（範囲外だが入っている）/ `out`
     album_states: BTreeMap<String, &'static str>,
     ffmpeg_missing: Option<String>,
+}
+
+#[derive(Serialize)]
+struct RemovingView {
+    title: String,
+    artist: String,
+    album_key: String,
+}
+
+#[derive(Serialize)]
+struct AddingView {
+    album_key: String,
+    songs: usize,
+    /// 変換するときの形式（短い名前）。
+    convert: Option<String>,
 }
 
 struct Prepared {
@@ -1043,7 +1064,10 @@ fn prepare(
         };
         (m, p.unwrap_or_default())
     };
-    let plan = plan_for(&lib, storage.as_ref(), &manifest, dev)?;
+    let mut plan = plan_for(&lib, storage.as_ref(), &manifest, dev)?;
+    // 対象から外した曲（元の曲はライブラリにある）は、同期のときに消す。
+    let sources: HashSet<String> = full.tracks.iter().map(rel_key).collect();
+    plan.mark_removals(|src| sources.contains(src));
     Ok(Prepared {
         lib,
         storage,
@@ -1128,6 +1152,30 @@ async fn device_status(
             album_states.insert(a.key.clone(), s);
         }
 
+        // 送るアルバム（並びは計画の順）と、変換するときの形式。
+        let mut adding: Vec<AddingView> = Vec::new();
+        for i in p
+            .plan
+            .items
+            .iter()
+            .filter(|i| matches!(i.action, Action::Copy | Action::Update))
+        {
+            let key = library::album_key(&p.lib.tracks[i.track]);
+            match adding.iter_mut().find(|a| a.album_key == key) {
+                Some(a) => {
+                    a.songs += 1;
+                    if a.convert.is_none() {
+                        a.convert = convert_short(&i.decision);
+                    }
+                }
+                None => adding.push(AddingView {
+                    album_key: key,
+                    songs: 1,
+                    convert: convert_short(&i.decision),
+                }),
+            }
+        }
+
         let to_encode = p.plan.to_encode();
         Ok(DeviceStatus {
             total_bytes: total,
@@ -1147,6 +1195,27 @@ async fn device_status(
                 .map(|i| i.dest.join("/"))
                 .collect(),
             orphans: p.plan.orphans.len(),
+            remove_tracks: p.plan.remove.len(),
+            remove_bytes: p.plan.bytes_to_remove(),
+            removing: p
+                .plan
+                .remove
+                .iter()
+                .take(200)
+                .map(|e| {
+                    let t = full.tracks.iter().find(|t| rel_key(t) == e.source);
+                    RemovingView {
+                        title: t
+                            .and_then(|t| t.tags.title.clone())
+                            .unwrap_or_else(|| e.path.rsplit('/').next().unwrap_or("").to_string()),
+                        artist: t
+                            .and_then(|t| t.tags.artist.clone().or(t.tags.album_artist.clone()))
+                            .unwrap_or_default(),
+                        album_key: t.map(library::album_key).unwrap_or_default(),
+                    }
+                })
+                .collect(),
+            adding,
             album_states,
             ffmpeg_missing: if to_encode > 0 {
                 find_ffmpeg(&settings).err()
@@ -1262,6 +1331,8 @@ struct OutcomeView {
     adopted: usize,
     encoded: usize,
     replaced: usize,
+    /// 対象から外して消した曲。
+    removed: usize,
     bytes: u64,
     failed: Vec<FailedView>,
     cancelled: bool,
@@ -1636,6 +1707,7 @@ async fn start_sync(
                 adopted: 0,
                 encoded: 0,
                 replaced: 0,
+                removed: 0,
                 bytes: 0,
                 failed: Vec::new(),
                 cancelled: false,
@@ -1676,6 +1748,7 @@ async fn start_sync(
         adopted: out.adopted,
         encoded: out.encoded,
         replaced: out.replaced,
+        removed: out.removed,
         bytes: out.bytes,
         failed,
         cancelled: out.cancelled,

@@ -114,9 +114,26 @@ pub struct Plan {
     pub items: Vec<PlannedTrack>,
     /// MTO が入れたが、今のライブラリには無い曲（消さない）。
     pub orphans: Vec<ManifestEntry>,
+    /// MTO が入れたが、同期の対象から外した曲（同期のときに消す）。`mark_removals` で分ける。
+    pub remove: Vec<ManifestEntry>,
 }
 
 impl Plan {
+    /// 対象に入っていない曲のうち、元の曲がまだライブラリにあるもの（＝対象から外した曲）を、
+    /// 消すものに移す。ライブラリから無くなった曲は消さずに残す。
+    pub fn mark_removals(&mut self, in_library: impl Fn(&str) -> bool) {
+        let (remove, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.orphans)
+            .into_iter()
+            .partition(|e| in_library(&e.source));
+        self.orphans = keep;
+        self.remove = remove;
+    }
+
+    /// 消す曲の大きさ（機器の上の）。
+    pub fn bytes_to_remove(&self) -> u64 {
+        self.remove.iter().map(|e| e.size).sum()
+    }
+
     pub fn count(&self, a: &Action) -> usize {
         self.items.iter().filter(|i| &i.action == a).count()
     }
@@ -328,6 +345,8 @@ pub struct Outcome {
     pub encoded: usize,
     /// 形式や並べ方が変わって、古いファイルを消した数。
     pub replaced: usize,
+    /// 同期の対象から外して消した曲の数。
+    pub removed: usize,
     /// 途中で中断したか。
     pub cancelled: bool,
 }
@@ -508,6 +527,26 @@ pub fn execute_with(
             }
         }
     }
+    // 対象から外した曲を消す（MTO が入れたものだけ）。中断したときは消さない。
+    if !out.cancelled {
+        for e in &plan.remove {
+            if cancel() {
+                out.cancelled = true;
+                break;
+            }
+            let p = crate::storage::split_path(&e.path);
+            match storage.remove(&p) {
+                Ok(()) => out.removed += 1,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    out.failed
+                        .push((p.clone(), format!("消せませんでした: {err}")));
+                    continue;
+                }
+            }
+            manifest.files.remove(&e.path.to_lowercase());
+        }
+    }
     save(manifest)?;
     Ok(out)
 }
@@ -630,6 +669,49 @@ mod tests {
         })
         .unwrap();
         assert_eq!(p2.count(&Action::Skip), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn songs_taken_out_of_sync_are_removed_but_missing_ones_kept() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"aaaa"),
+            ("b.mp3", "B", "Y", 1, b"bb"),
+            ("c.mp3", "C", "Z", 1, b"c"),
+        ]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+
+        // b を対象から外し、c はライブラリから無くなったとする。
+        let sub = Library {
+            root: lib.root.clone(),
+            tracks: vec![lib.tracks[0].clone()],
+            errors: vec![],
+        };
+        let mut p2 = plan(&sub, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        assert_eq!(p2.orphans.len(), 2);
+        p2.mark_removals(|src| src == "a.mp3" || src == "b.mp3");
+        assert_eq!(p2.remove.len(), 1);
+        assert_eq!(p2.orphans.len(), 1);
+        assert_eq!(p2.bytes_to_remove(), 2);
+        let out = execute(&sub, &s, &mut m, &p2, None, |_| {}).unwrap();
+        assert_eq!(out.removed, 1);
+        assert!(s.read_file(&split_path("Music/B/Y/01 b.mp3")).is_err());
+        assert!(
+            s.read_file(&split_path("Music/C/Z/01 c.mp3")).is_ok(),
+            "無くなった曲は残す"
+        );
+        assert!(s.read_file(&split_path("Music/A/X/01 a.mp3")).is_ok());
+        assert_eq!(m.files.len(), 2);
         let _ = std::fs::remove_dir_all(root);
     }
 

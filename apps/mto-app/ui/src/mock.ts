@@ -107,7 +107,10 @@ function status(): DeviceStatus {
   for (const a of albums) album_states[a.key] = inScope.has(a.key) ? (a.key === "album-8" ? "add" : "in") : "out";
   return {
     total_bytes: 255.9e9, free_bytes: 76.1e9, mto_bytes: 31.2e9, mto_tracks: 162, other_bytes: 148.6e9,
-    next_tracks: 6, next_bytes: 312e6, to_encode: 2, conflicts: [], orphans: 0, album_states, ffmpeg_missing: flag("ffmpeg", "1") === "0" ? "not found" : null,
+    next_tracks: 6, next_bytes: 312e6, to_encode: 2, conflicts: [], orphans: 0, album_states,
+    remove_tracks: 2, remove_bytes: 18e6,
+    removing: [{ title: "Harbor Lights", artist: "North Pier", album_key: albums[5]?.key ?? "" }, { title: "Gray Morning", artist: "Mio", album_key: albums[9]?.key ?? "" }],
+    adding: Object.entries(album_states).filter(([, v]) => v === "add").map(([k], i) => ({ album_key: k, songs: 3, convert: i === 0 ? "FLAC" : null })), ffmpeg_missing: flag("ffmpeg", "1") === "0" ? "not found" : null,
   };
 }
 

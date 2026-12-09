@@ -95,6 +95,12 @@ export interface DeviceStatus {
   to_encode: number;
   conflicts: string[];
   orphans: number;
+  /** 次の同期で消す曲（同期の対象から外した曲）。 */
+  remove_tracks?: number;
+  remove_bytes?: number;
+  removing?: { title: string; artist: string; album_key: string }[];
+  /** 次の同期で送るアルバム。 */
+  adding?: { album_key: string; songs: number; convert: string | null }[];
   album_states: Record<string, AlbumState>;
   ffmpeg_missing: string | null;
 }
