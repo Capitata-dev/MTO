@@ -1,39 +1,55 @@
-// CD の取り込み。盤の様子を数秒ごとに見に行き、入れ替えに気づく。
-// 上に盤の情報と MusicBrainz の候補、真ん中に進み具合、下に曲の表。
-// 読めない所があれば無音で埋めずにその曲で止め、その曲だけ再試行できる。
+// CD の取り込み。左に大きなジャケットと盤の情報・進み具合・操作、右に曲の一覧。
+// 連続取り込みをオンにすると、取り込みが終わるたびにトレーを開き、閉じると次の盤を取り込む。
+// 見つからない盤も止めずに取り込み（要確認）、取り込み済みの盤は飛ばして取り出す。
+// 読めない曲は、連続取り込みのときは 3 回読んで飛ばし、そうでなければ「もう一度読む / 飛ばす」を出す。
+// デザイン案の NewCdImport / NewCdBatch / NewCdStates / NewCdReadError の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, type CdReleaseView, type DiscView, type RipEvent, type RipOutcome } from "./api";
-import { count, duration } from "./format";
-import { Button, Check, Icon, IconButton, Select, StateIcon } from "./ui";
+import { api, type DiscView, type RipEvent } from "./api";
+import { count, duration, lengthText } from "./format";
+import { Button, Check, Icon, Message, Select, Switch } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
 
 interface Run {
-  /** 今回取り込む曲（チェックした曲のうち、まだライブラリにないもの）。 */
   order: number[];
   rows: Record<number, RowState>;
   ratio: number;
   current: number | null;
+  /** 曲ごとの読み取りエラーの回数。 */
+  tries: Record<number, number>;
   /** 読み終えた曲の長さ（秒）。残り時間の見積もりに使う。 */
   doneSecs: number;
-  /** 速さを測る目印。読み始めは回転が上がるまで遅いので、始めからの平均ではなく直近の速さを使う。 */
   marks: Mark[];
   canceling: boolean;
-  outcome: RipOutcome | null;
+  ended: boolean;
+  /** 読めずに止まった曲と、残りの曲（連続取り込みでないとき）。 */
+  paused: { track: number; rest: number[] } | null;
   error: string | null;
 }
 
+/** 今日取り込んだ CD。 */
+interface TodayItem {
+  id: string;
+  release: string | null;
+  title: string | null;
+  artist: string | null;
+  tracks: number;
+  secs: number;
+  state: "done" | "review" | "skipped";
+}
+
 const POLL_MS = 3000;
-/** 速さを測る区間。 */
 const MARK_MS = 10_000;
+const MAX_TRIES = 3;
+const TODAY_KEY = "mto.cdToday";
+const CONT_KEY = "mto.cdContinuous";
 
 interface Mark {
   t: number;
   done: number;
 }
 
-/** 目印を足す。直近の2つだけを残す。 */
 function addMark(marks: Mark[], done: number): Mark[] {
   const now = Date.now();
   const last = marks[marks.length - 1];
@@ -41,19 +57,52 @@ function addMark(marks: Mark[], done: number): Mark[] {
   return [...marks, { t: now, done }].slice(-2);
 }
 
-export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; lookup: boolean; onImported: () => void }) {
+const dayKey = () => new Date().toDateString();
+function loadToday(): TodayItem[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(TODAY_KEY) ?? "null") as { day: string; items: TodayItem[] } | null;
+    return v && v.day === dayKey() ? v.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export function CdImport(props: { drive: string; product: string; hasLibrary: boolean; lookup: boolean; onImported: () => void; onClose: () => void }) {
   const [disc, setDisc] = useState<DiscView | null>(null);
   const [release, setRelease] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [covers, setCovers] = useState<Record<string, string | null>>({});
   const [run, setRun] = useState<Run | null>(null);
-  /** トレーが開いているか（分からなければ null）。 */
   const [trayOpen, setTrayOpen] = useState<boolean | null>(null);
-  const [trayBusy, setTrayBusy] = useState(false);
+  const [continuous, setContinuousState] = useState(() => localStorage.getItem(CONT_KEY) === "1");
+  const [today, setToday] = useState<TodayItem[]>(loadToday);
+  /** 連続取り込みを始めたときの「今日」の数。終えたときの集計はここから。 */
+  const [batchFrom, setBatchFrom] = useState(() => loadToday().length);
+  const [finished, setFinished] = useState(false);
+  /** 取り込み済みで飛ばした直後の盤。次の盤が入るまで左に出す。 */
+  const [lastSkip, setLastSkip] = useState<TodayItem | null>(null);
+  const handled = useRef(new Set<string>());
   const discId = disc?.state === "ready" ? disc.disc_id : null;
-  const running = !!run && !run.outcome && !run.error;
+  const running = !!run && !run.ended;
   const runningRef = useRef(false);
   runningRef.current = running;
+  const contRef = useRef(continuous);
+  contRef.current = continuous;
+
+  const setContinuous = (v: boolean) => {
+    localStorage.setItem(CONT_KEY, v ? "1" : "0");
+    setContinuousState(v);
+    if (v) {
+      setBatchFrom(today.length);
+      setFinished(false);
+    }
+  };
+  const addToday = (item: TodayItem) =>
+    setToday((list) => {
+      const next = [...list.filter((x) => x.id !== item.id), item];
+      localStorage.setItem(TODAY_KEY, JSON.stringify({ day: dayKey(), items: next }));
+      return next;
+    });
 
   // 盤の様子。取り込み中は読みに行かない。
   useEffect(() => {
@@ -77,94 +126,42 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     };
   }, [props.drive]);
 
-  // 盤が替わったら、候補の先頭（Disc ID が一致したもの）を選び、全曲にチェックを入れる。
-  useEffect(() => {
-    if (!disc || disc.state !== "ready") {
-      setRun(null);
-      return;
-    }
-    setRelease(disc.releases[0]?.release_id ?? null);
-    setPicked(new Set(disc.tracks.map((x) => x.number)));
-    setRun(null);
-  }, [discId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const covered = (id: string | null) => {
+    if (!id || id in covers) return;
+    setCovers((c) => ({ ...c, [id]: null }));
+    api.cdCover(id).then((url) => setCovers((c) => ({ ...c, [id]: url })), () => undefined);
+  };
+  useEffect(() => covered(release), [release]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => today.forEach((x) => covered(x.release)), [today]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!release || release in covers) return;
-    setCovers((c) => ({ ...c, [release]: null }));
-    api.cdCover(release).then((url) => setCovers((c) => ({ ...c, [release]: url })), () => undefined);
-  }, [release, covers]);
-
-  const title = <h1 className="t-title">{t.cdTitle}</h1>;
-  const toggleTray = async () => {
-    setTrayBusy(true);
+  const eject = async () => {
     try {
       setTrayOpen(await api.cdToggleTray(props.drive));
+      setDisc({ state: "no-disc" });
     } catch (e) {
       console.error(e);
-    } finally {
-      setTrayBusy(false);
     }
   };
-  // トレーの開閉。1つのボタンで開く・閉じるを切り替える。取り込み中は押せない。
-  const head = (
-    <div style={{ height: 32, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-      <div className="h8" style={{ alignItems: "baseline", gap: 12 }}>
-        {title}
-        <span className="t-sub" title={props.product}>{props.drive}</span>
-      </div>
-      <IconButton icon="eject" label={trayOpen ? t.closeTray : t.openTray} disabled={running || trayBusy} onClick={() => void toggleTray()} />
-    </div>
-  );
 
-  if (!disc)
-    return (
-      <main className="main" style={{ position: "relative" }}>
-        {head}
-        <div className="c-state c-center">
-          <Icon name="album" size={48} />
-          <span className="t-head">{t.readingCd}</span>
-        </div>
-      </main>
-    );
-  if (disc.state !== "ready") {
-    return (
-      <main className="main" style={{ position: "relative" }}>
-        {head}
-        <div className="c-state c-center">
-          <Icon name={disc.state === "no-audio" ? "error" : "album"} size={48} className={disc.state === "no-audio" ? "err" : undefined} />
-          <span className="t-head">{disc.state === "no-audio" ? t.noAudio : t.insertCd}</span>
-        </div>
-      </main>
-    );
-  }
+  const secsOf = (n: number) => (disc?.state === "ready" ? disc.tracks.find((x) => x.number === n)?.seconds ?? 0 : 0);
 
-  const rel = disc.releases.find((r) => r.release_id === release) ?? null;
-  const existing = new Set(rel ? rel.existing : disc.unknown_existing);
-  const folder = rel ? rel.folder : disc.unknown_folder;
-  const albumTitle = rel?.title ?? "Audio CD";
-  const exact = disc.releases.some((r) => r.exact);
-  const relName = (r: CdReleaseView) => (r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title);
-  const year = rel?.date?.slice(0, 4);
-  const summary = [year, t.songsN(count(disc.tracks.length)), duration(disc.total_seconds), rel?.country].filter(Boolean).join(" · ");
-  const secsOf = (n: number) => disc.tracks.find((x) => x.number === n)?.seconds ?? 0;
-  const trackInfo = (n: number) => {
-    const tr = rel?.tracks.find((x) => x.number === n);
-    return { title: tr?.title ?? `Track ${String(n).padStart(2, "0")}`, artist: tr?.artist ?? "" };
-  };
-
-  const start = async (order: number[]) => {
+  /** 曲を順に取り込む。読めない曲は、auto のときは 3 回まで読み直して飛ばす。 */
+  const ripLoop = async (order: number[], relId: string | null, auto: boolean, tries0: Record<number, number> = {}) => {
     if (order.length === 0) return;
     const rows: Record<number, RowState> = {};
     for (const n of order) rows[n] = "waiting";
+    // 読めずに止まったところから続けるときは、進み具合を最初の曲の並びで数え続ける。
     setRun((prev) => ({
-      order,
+      order: prev && (!prev.ended || prev.paused) ? prev.order : order,
       rows: { ...(prev?.rows ?? {}), ...rows },
       ratio: 0,
       current: null,
-      doneSecs: 0,
-      marks: [{ t: Date.now(), done: 0 }],
+      tries: { ...tries0 },
+      doneSecs: prev?.paused ? prev.doneSecs : 0,
+      marks: [{ t: Date.now(), done: prev?.paused ? prev.doneSecs : 0 }],
       canceling: false,
-      outcome: null,
+      ended: false,
+      paused: null,
       error: null,
     }));
     const un = await api.onRip((e: RipEvent) => {
@@ -184,35 +181,229 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
         }
       });
     });
+    const tries = { ...tries0 };
+    const skipped: number[] = [];
+    let queue = [...order];
+    let cancelled = false;
     try {
-      const outcome = await api.cdRip(props.drive, rel?.release_id ?? null, order);
-      setRun((r) => {
-        if (!r) return r;
-        const rows = { ...r.rows };
-        for (const n of r.order) if (rows[n] !== "done") rows[n] = "waiting";
-        if (outcome.unreadable) rows[outcome.unreadable.track] = "error";
-        return { ...r, rows, current: null, outcome };
-      });
-      if (outcome.done.length > 0) props.onImported();
+      while (queue.length > 0) {
+        const o = await api.cdRip(props.drive, relId, queue);
+        if (o.done.length > 0) props.onImported();
+        queue = queue.filter((n) => !o.done.includes(n));
+        if (o.cancelled) {
+          cancelled = true;
+          break;
+        }
+        if (!o.unreadable) break;
+        const n = o.unreadable.track;
+        tries[n] = (tries[n] ?? 0) + 1;
+        setRun((r) => (r ? { ...r, current: null, tries: { ...tries }, rows: { ...r.rows, [n]: "error" } } : r));
+        if (!auto) {
+          setRun((r) => (r ? { ...r, ended: true, paused: { track: n, rest: queue } } : r));
+          return;
+        }
+        if (tries[n] >= MAX_TRIES) {
+          skipped.push(n);
+          queue = queue.filter((x) => x !== n);
+        }
+      }
+      setRun((r) => (r ? { ...r, current: null, ended: true } : r));
     } catch (e) {
-      setRun((r) => (r ? { ...r, current: null, error: String(e) } : r));
+      setRun((r) => (r ? { ...r, current: null, ended: true, error: String(e) } : r));
+      return;
     } finally {
       un();
     }
+    if (cancelled) {
+      if (contRef.current) void eject();
+      return;
+    }
+    // 1枚を取り込み終えた。今日の一覧に足し、連続取り込みならトレーを開く。
+    if (disc?.state === "ready") {
+      const rel = disc.releases.find((r) => r.release_id === relId) ?? null;
+      addToday({
+        id: disc.disc_id,
+        release: relId,
+        title: rel?.title ?? null,
+        artist: rel?.artist ?? null,
+        tracks: order.length - skipped.length,
+        secs: order.filter((n) => !skipped.includes(n)).reduce((s, n) => s + secsOf(n), 0),
+        state: !rel || skipped.length > 0 ? "review" : "done",
+      });
+    }
+    if (contRef.current) void eject();
   };
 
-  // チェックした曲のうち、まだ取り込んでいないもの。
-  const todo = disc.tracks.map((x) => x.number).filter((n) => picked.has(n) && !existing.has(n) && run?.rows[n] !== "done");
-  const failed = run?.outcome?.unreadable ?? null;
+  // 盤が替わったら、候補の先頭（Disc ID が一致したもの）を選び、全曲にチェックを入れる。
+  // 連続取り込みなら、そのまま取り込む（取り込み済みなら飛ばして取り出す）。
+  useEffect(() => {
+    if (!disc || disc.state !== "ready") {
+      if (!runningRef.current) setRun(null);
+      return;
+    }
+    const rel = disc.releases[0] ?? null;
+    setRelease(rel?.release_id ?? null);
+    setPicked(new Set(disc.tracks.map((x) => x.number)));
+    setRun(null);
+    setLastSkip(null);
+    setFinished(false);
+    if (continuous) autoStart(disc, rel?.release_id ?? null);
+  }, [discId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 進み具合は曲の長さで数える（読む速さは長さにほぼ比例する）。
+  const autoStart = (d: DiscView, relId: string | null) => {
+    if (d.state !== "ready" || handled.current.has(d.disc_id)) return;
+    handled.current.add(d.disc_id);
+    const rel = d.releases.find((r) => r.release_id === relId) ?? null;
+    const existing = new Set(rel ? rel.existing : d.unknown_existing);
+    const order = d.tracks.map((x) => x.number).filter((n) => !existing.has(n));
+    if (order.length === 0) {
+      const item: TodayItem = { id: d.disc_id, release: relId, title: rel?.title ?? null, artist: rel?.artist ?? null, tracks: d.tracks.length, secs: d.total_seconds, state: "skipped" };
+      addToday(item);
+      setLastSkip(item);
+      void eject();
+      return;
+    }
+    void ripLoop(order, relId, true);
+  };
+
+  // 連続取り込みをオンにしたとき：入っている盤を取り込む。盤がなければトレーを開く。
+  useEffect(() => {
+    if (!continuous || running || !disc) return;
+    if (disc.state === "ready") autoStart(disc, release);
+    else if (trayOpen === false) void eject();
+  }, [continuous]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- 表示 ----
+  const sw = <span className="sw3">{t.continuousImport}<Switch checked={continuous} label={t.continuousImport} stateText={[t.on, t.off]} onChange={setContinuous} /></span>;
+  const cap = <span className="t-cap">{t.cdCap(props.drive)}</span>;
+  const batch = today.slice(batchFrom);
+  const todayStrip = (cur: boolean) => (
+    <div className="tday" aria-label={t.todayCds}>
+      <span className="lb tnum">{t.todayN(count(today.length + (cur ? 1 : 0)))}</span>
+      {today.map((x) => {
+        const c = x.release ? covers[x.release] : null;
+        return (
+          <i key={x.id} className={[x.state === "skipped" ? "skip" : "", !c ? "unk ph" : ""].join(" ")} title={x.title ?? t.unknownAlbum} style={c ? { backgroundImage: `url(${c})` } : undefined}>
+            {x.state === "review" && <b />}
+          </i>
+        );
+      })}
+      {cur && <i className={release && covers[release] ? "cur" : "cur unk ph"} style={release && covers[release] ? { backgroundImage: `url(${covers[release]})` } : undefined} />}
+      <span className="pend" />
+      <span className="pend" />
+    </div>
+  );
+  const todayList = today.length > 0 && (
+    <section className="tc" aria-label={t.todayCds}>
+      <div className="tch">
+        <h2>{t.today}</h2>
+        <span className="t-sub tnum">{t.albumsN2(count(today.length))}</span>
+      </div>
+      <div className="dl2">
+        {[...today].reverse().map((x) => {
+          const c = x.release ? covers[x.release] : null;
+          return (
+            <div key={x.id} className={x.state === "skipped" ? "skip" : ""}>
+              <i className={c ? "" : "ph"} style={c ? { backgroundImage: `url(${c})` } : undefined} />
+              <span style={{ minWidth: 0 }}>
+                <span className="t">{x.title ?? t.unknownAlbum}</span>
+                <span className="a tnum">{x.state === "skipped" ? x.artist ?? "" : [x.artist, t.cdSongs(x.tracks)].filter(Boolean).join(" · ")}</span>
+              </span>
+              <span className="s">
+                {x.state === "done" ? <Icon name="check" size={18} label={t.done} /> : x.state === "review" ? <><span className="mk" />{t.needsReview}</> : t.alreadyImported}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+  const page = (hero: React.ReactNode, right: React.ReactNode) => (
+    <div className="pg cdp">
+      <div className="hero">{hero}</div>
+      <div className="rcol">{right}</div>
+    </div>
+  );
+
+  // 連続取り込みを終えたとき
+  if (finished) {
+    const done = batch.filter((x) => x.state !== "skipped");
+    const review = batch.filter((x) => x.state === "review").length;
+    const four = done.slice(-4).map((x) => (x.release ? covers[x.release] : null));
+    return page(
+      <>
+        <div className="big mx4">{[0, 1, 2, 3].map((i) => <i key={i} style={four[i] ? { backgroundImage: `url(${four[i]})` } : undefined} />)}</div>
+        <div>
+          {cap}
+          <div className="ttl">{t.batchDone(count(done.length))}</div>
+          <span className="t-sub tnum sub1">{t.batchSummary(count(done.reduce((s, x) => s + x.tracks, 0)), lengthText(done.reduce((s, x) => s + x.secs, 0) * 1000), review)}</span>
+          <div className="row2">
+            <Button kind="primary" className="w1" onClick={props.onClose}>{t.close}</Button>
+            {sw}
+          </div>
+        </div>
+      </>,
+      todayList,
+    );
+  }
+
+  // 盤がない・トレーが開いている
+  if (!disc || disc.state !== "ready") {
+    const skip = lastSkip;
+    const c = skip?.release ? covers[skip.release] : null;
+    const head = !disc ? t.readingCd : disc.state === "no-audio" ? t.noAudio : continuous ? t.insertNextCd : t.insertCd;
+    return page(
+      skip ? (
+        <>
+          <div className={c ? "big" : "big ph dsk"} style={c ? { backgroundImage: `url(${c})`, opacity: 0.5 } : { opacity: 0.5 }} />
+          <div>
+            {cap}
+            <div className="ttl">{skip.title ?? t.unknownAlbum}</div>
+            {skip.artist && <div className="art">{skip.artist}</div>}
+            <span className="t-sub sub1">{t.importedEjected}</span>
+            <div className="row2">{sw}</div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="big ph dsk">
+            <Icon name={trayOpen ? "eject" : disc?.state === "no-audio" ? "error" : "album"} size={56} />
+          </div>
+          <div>
+            {cap}
+            <div className="ttl">{head}</div>
+            <div className="row2">
+              {continuous && (
+                <Button className="w1" onClick={() => { setContinuous(false); if (batch.length > 0) setFinished(true); }}>{t.finishBatch}</Button>
+              )}
+              {sw}
+            </div>
+          </div>
+        </>
+      ),
+      todayList,
+    );
+  }
+
+  // 盤が入っている
+  const rel = disc.releases.find((r) => r.release_id === release) ?? null;
+  const existing = new Set(rel ? rel.existing : disc.unknown_existing);
+  const exact = disc.releases.some((r) => r.exact);
+  const year = rel?.date?.slice(0, 4);
+  const meta = [year, t.cdSongs(disc.tracks.length), t.cdMinutes(Math.round(disc.total_seconds / 60))].filter(Boolean) as string[];
+  const allDone = disc.tracks.every((x) => existing.has(x.number) || run?.rows[x.number] === "done");
+  const todo = disc.tracks.map((x) => x.number).filter((n) => picked.has(n) && !existing.has(n) && run?.rows[n] !== "done");
+  const paused = run?.paused ?? null;
+  const cover = release ? covers[release] : null;
+
+  let doneN = 0;
   let pct = 0;
   let minLeft: number | null = null;
   if (run) {
+    doneN = run.order.filter((n) => run.rows[n] === "done").length;
     const total = run.order.reduce((a, n) => a + secsOf(n), 0);
     const done = run.doneSecs + (run.current ? secsOf(run.current) * run.ratio : 0);
-    pct = total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
-    // 最初の区間（回転が上がるまで）は見積もらない。
+    pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
     const from = run.marks.length === 2 ? run.marks[0] : null;
     if (running && from && from.done > 0 && done > from.done) {
       const rate = (done - from.done) / ((Date.now() - from.t) / 1000);
@@ -220,146 +411,128 @@ export function CdImport(props: { drive: string; product: string; hasLibrary: bo
     }
   }
 
-  const statusOf = (n: number) => {
-    if (!picked.has(n)) return <span className="t-sub mute">{t.skipped}</span>;
-    const s = run?.rows[n] ?? (existing.has(n) ? "done" : null);
-    if (s === "done") return <span role="img" aria-label={t.done} title={t.done}><StateIcon state="done" /></span>;
-    if (s === "reading") return <span className="t-sub tnum" style={{ color: "var(--silver-hi)" }}>{t.readingPct(Math.floor((run?.ratio ?? 0) * 100))}</span>;
-    if (s === "error") return <span className="t-sub err">{t.readErrors}</span>;
-    if (s === "waiting" && running) return <span className="t-sub mute">{t.waiting}</span>;
-    return null;
-  };
+  const titleOf = (n: number) => rel?.tracks.find((x) => x.number === n)?.title ?? t.trackN(n);
+  const stateOf = (n: number): RowState | null => run?.rows[n] ?? (existing.has(n) ? "done" : null);
 
-  return (
-    <main className="main">
-      {head}
-
-      <section aria-label={albumTitle} style={{ display: "grid", gridTemplateColumns: "160px minmax(0, 1fr)", gap: 24, alignItems: "start" }}>
-        {release && covers[release] ? (
-          <img src={covers[release]!} alt="" width={160} height={160} style={{ objectFit: "cover" }} />
-        ) : (
-          <div style={{ width: 160, height: 160, background: "var(--f1)", display: "grid", placeItems: "center" }} className="mute">
-            <Icon name="album" size={48} />
+  return page(
+    <>
+      <div className={cover ? "big" : "big ph dsk"} style={cover ? { backgroundImage: `url(${cover})` } : undefined}>
+        {!cover && <Icon name="album" size={56} />}
+      </div>
+      <div>
+        {cap}
+        <div className="ttl">{rel?.title ?? t.unknownAlbum}</div>
+        {rel && <div className="art">{rel.artist}</div>}
+        <span className="t-sub tnum sub1">
+          {!rel && <><span className="mk" />{t.needsReview} · </>}
+          {t.cdMeta(meta)}
+        </span>
+        {disc.releases.length > 1 && !running && (
+          <div style={{ marginTop: 10 }}>
+            <Select<string>
+              width="w2"
+              menuWidth="w3"
+              value={release ?? ""}
+              label={t.whichRelease}
+              title={t.whichRelease}
+              options={disc.releases.map((r) => [r.release_id, r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title])}
+              subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, r.exact ? t.exactMatch : t.similarLength]))}
+              onChange={setRelease}
+            />
           </div>
         )}
-        <div className="v16" style={{ gap: 4, minWidth: 0 }}>
-          <h2 className="t-head">{albumTitle}</h2>
-          {rel && <span className="t-body dim">{rel.artist}</span>}
-          <span className="t-sub mute tnum">{summary}</span>
-          {folder && <span className="t-sub mute" style={{ marginTop: 8, wordBreak: "break-all" }}>{t.savingTo(folder, "FLAC")}</span>}
-          {disc.releases.length > 0 ? (
+        {disc.releases.length > 0 && !exact && <span className="t-sub sub1">{t.noExactMatch}</span>}
+        {disc.lookup_error && <span className="t-sub sub1 err">{t.mbOffline}</span>}
+
+        {run && !paused && !run.error && (
+          <div style={{ marginTop: 18 }}>
+            <span className="t-sub tnum">
+              <span className="hi">{t.cdProgress(count(doneN), count(run.order.length))}</span>
+              {minLeft !== null && ` · ${t.minsLeft(String(minLeft))}`}
+            </span>
+            <div className="pgbar" role="progressbar" aria-label={t.cdTitle} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} style={{ "--p": `${pct.toFixed(1)}%`, marginTop: 10 } as React.CSSProperties} />
+          </div>
+        )}
+        {paused && (
+          <div style={{ marginTop: 18 }}>
+            <Message error sub={t.scratched}>{t.cantReadTrack(String(paused.track))}</Message>
+          </div>
+        )}
+        {run?.error && (
+          <div style={{ marginTop: 18 }}>
+            <Message error>{run.error}</Message>
+          </div>
+        )}
+
+        <div className="row2">
+          {running ? (
+            <Button className="w1" disabled={run.canceling} onClick={() => { setRun((r) => (r ? { ...r, canceling: true } : r)); void api.cdCancel(); }}>
+              {run.canceling ? t.cancelingSync : t.abort}
+            </Button>
+          ) : paused ? (
             <>
-              {/* 盤の候補はふだん確かめるだけ（ケ）なので、見出しなしのプルダウンにしまう */}
-              <div style={{ marginTop: 12 }}>
-                <Select<string>
-                  width="w2"
-                  menuWidth="w3"
-                  value={release ?? ""}
-                  label={t.whichRelease}
-                  title={t.whichRelease}
-                  disabled={running}
-                  options={disc.releases.map((r) => [r.release_id, relName(r)])}
-                  subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, r.exact ? t.exactMatch : t.similarLength]))}
-                  onChange={setRelease}
-                />
-              </div>
-              {/* 長さが近い盤しかないときは、間違っているかもしれないので一言だけ上げる */}
-              {!exact && <span className="t-sub" style={{ marginTop: 4, color: "var(--silver-hi)" }}>{t.noExactMatch}</span>}
+              <Button kind="primary" className="w1" onClick={() => void ripLoop([paused.track, ...paused.rest.filter((n) => n !== paused.track)], release, false, run!.tries)}>{t.readAgain}</Button>
+              <Button kind="text" onClick={() => {
+                const rest = paused.rest.filter((n) => n !== paused.track);
+                if (rest.length > 0) void ripLoop(rest, release, false, run!.tries);
+                else setRun((r) => (r ? { ...r, paused: null } : r));
+              }}>{t.skipTrack}</Button>
             </>
           ) : (
-            // 設定で調べないことにしているときは、見つからないとは言わない。
-            props.lookup && !disc.lookup_error && <span className="t-sub" style={{ marginTop: 8 }}>{t.noMatches}</span>
+            !allDone && todo.length > 0 && <Button kind="primary" className="w1" disabled={!props.hasLibrary} onClick={() => void ripLoop(todo, release, false)}>{t.importStart}</Button>
           )}
+          {sw}
         </div>
-      </section>
-
-      {disc.lookup_error && (
-        <div className="h8" style={{ alignItems: "flex-start" }}>
-          <Icon name="error" className="err" />
-          <span className="t-body" style={{ paddingTop: 0.5 }}>{t.mbOffline}</span>
-        </div>
-      )}
-
-      {run && (
-        <div className="v16" style={{ gap: 10 }}>
-          <span className="h8" style={{ alignItems: "baseline", justifyContent: "space-between" }}>
-            <span>
-              <span className="n-hero">{pct}</span>
-              <span className="t-sub"> %</span>
-            </span>
-            {minLeft !== null && <span className="t-sub tnum">{t.minLeft(String(minLeft))}</span>}
-          </span>
-          <div className="c-prog" role="progressbar" aria-label={t.cdTitle} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-            <div className="mto-holo" style={{ width: `${pct}%` }} />
-          </div>
-        </div>
-      )}
-
-      <section aria-label={t.songsTable} style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <div className="trow cd hd">
-          <span />
-          <span className="r">{t.colNo}</span>
-          <span>{t.colTitle}</span>
-          <span>{t.colArtist}</span>
-          <span className="r">{t.colTime}</span>
-          <span className="r">{t.colStatus}</span>
-        </div>
+      </div>
+    </>,
+    <>
+      <section className="tc" aria-label={t.songsTable}>
         {disc.tracks.map((x) => {
-          const info = trackInfo(x.number);
-          const on = picked.has(x.number);
+          const n = x.number;
+          const s = stateOf(n);
+          const on = picked.has(n);
+          const cur = run?.current === n;
           return (
-            <div key={x.number} className={on ? "trow cd" : "trow cd mute"} style={run?.current === x.number ? { background: "var(--f1)" } : undefined}>
-              <Check
-                checked={on}
-                disabled={running}
-                onChange={(v) =>
-                  setPicked((p) => {
-                    const next = new Set(p);
-                    if (v) next.add(x.number);
-                    else next.delete(x.number);
-                    return next;
-                  })
-                }
-              />
-              <span className="tnum r mute">{x.number}</span>
-              <span className="ellipsis" title={info.title}>{info.title}</span>
-              <span className="ellipsis dim" title={info.artist}>{info.artist}</span>
-              <span className="tnum r dim">{duration(x.seconds)}</span>
-              <span className="r">{statusOf(x.number)}</span>
+            <div key={n} className={cur || s === "error" ? "tr on" : s === "waiting" && running ? "tr wait" : !on ? "tr wait" : "tr"}>
+              <span className="n tnum">{n}</span>
+              <span className="ellipsis" title={titleOf(n)}>{titleOf(n)}</span>
+              <span className="s">
+                {cur ? (
+                  <span className="hi">
+                    <span className="tnum">{Math.floor((run?.ratio ?? 0) * 100)}</span> %
+                    <span className="pgbar" style={{ "--p": `${((run?.ratio ?? 0) * 100).toFixed(1)}%` } as React.CSSProperties} />
+                  </span>
+                ) : s === "error" ? (
+                  <span className="warn">{t.readErrorTry(run?.tries[n] ?? 1)}</span>
+                ) : !on && s !== "done" ? (
+                  t.skipped
+                ) : null}
+              </span>
+              <span className="d tnum">{duration(x.seconds)}</span>
+              <span className="ck">
+                {s === "done" ? (
+                  <Icon name="check" size={18} label={t.done} />
+                ) : (
+                  !running && !continuous && (
+                    <Check
+                      checked={on}
+                      onChange={(v) =>
+                        setPicked((p) => {
+                          const next = new Set(p);
+                          if (v) next.add(n);
+                          else next.delete(n);
+                          return next;
+                        })
+                      }
+                    />
+                  )
+                )}
+              </span>
             </div>
           );
         })}
       </section>
-
-      {failed && (
-        <div className="h8" style={{ alignItems: "flex-start" }}>
-          <Icon name="error" className="err" />
-          <span className="t-sub tnum" style={{ paddingTop: 0.5 }}>{t.cantReadAt(String(failed.track), duration(failed.seconds))}</span>
-        </div>
-      )}
-      {run?.error && (
-        <div className="h8" style={{ alignItems: "flex-start" }}>
-          <Icon name="error" className="err" />
-          <span className="t-sub" style={{ paddingTop: 0.5 }}>{run.error}</span>
-        </div>
-      )}
-
-      <div className="h8" style={{ marginTop: "auto", justifyContent: "flex-end" }}>
-        {running ? (
-          <Button className="w1" disabled={run.canceling} onClick={() => { setRun((r) => (r ? { ...r, canceling: true } : r)); void api.cdCancel(); }}>
-            {run.canceling ? t.cancelingSync : t.abort}
-          </Button>
-        ) : failed ? (
-          <>
-            <Button className="w1" onClick={() => setRun((r) => (r ? { ...r, outcome: { ...r.outcome!, unreadable: null } } : r))}>{t.abort}</Button>
-            <Button kind="primary" className="w1" onClick={() => void start([failed.track, ...todo.filter((n) => n !== failed.track)])}>{t.retryTrack(String(failed.track))}</Button>
-          </>
-        ) : (
-          todo.length > 0 && (
-            <Button kind="primary" className="w1" disabled={!props.hasLibrary} onClick={() => void start(todo)}>{t.importStart}</Button>
-          )
-        )}
-      </div>
-    </main>
+      {continuous && todayStrip(running)}
+    </>,
   );
 }

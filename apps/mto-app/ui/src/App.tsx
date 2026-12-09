@@ -673,7 +673,7 @@ export function App() {
             onTour={home}
           />)
         ) : view.kind === "cd" && cdDrive ? (
-          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} />)
+          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} onImported={() => void loadLibrary(true)} onClose={home} />)
         ) : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}

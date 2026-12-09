@@ -152,17 +152,28 @@ playlists.push({
   tracks: 30, duration_ms: 30 * 240_000, album_keys: ["album-0", "album-2", "album-4", "album-6"], created: now - 5 * DAY, updated: now - DAY,
 });
 
-const disc: DiscView = flag("cd", "0") === "1" ? {
-  state: "ready", drive: "E:", product: "HL-DT-ST DVDRAM", disc_id: "mock-disc",
-  tracks: Array.from({ length: 11 }, (_, i) => ({ number: i + 1, seconds: 200 + i * 13 })),
-  total_seconds: 2820,
-  releases: [{
-    release_id: "rel-coral", title: "Coral", artist: "Hikari", date: "2025", country: "JP", exact: true, disc_number: 1, disc_total: 1,
-    tracks: Array.from({ length: 11 }, (_, i) => ({ number: i + 1, title: SONGS[i % SONGS.length], artist: "Hikari" })),
-    folder: "D:\\Music\\Hikari\\Coral", existing: [],
-  }],
-  unknown_folder: "D:\\Music\\Unknown Artist\\Unknown Album", unknown_existing: [], lookup_error: null,
-} : { state: "no-disc" };
+// 見本の CD。トレーを閉じるたびに次の盤になる：見つかる盤 / MusicBrainz にない盤 / 取り込み済みの盤 / 3曲目が読めない盤。
+const DISCS: [string, string | null, string, number][] = [["Coral", "Hikari", "ok", 8], ["", null, "unknown", 6], ["Petals", "Sora", "existing", 7], ["Field Notes", "Kanna", "scratch", 6]];
+function makeDisc(i: number): DiscView {
+  const [title, artist, kind, n] = DISCS[i % DISCS.length];
+  const nums = Array.from({ length: n }, (_, k) => k + 1);
+  return {
+    state: "ready", drive: "E:", product: "HL-DT-ST DVDRAM", disc_id: `mock-disc-${i}`,
+    tracks: nums.map((k) => ({ number: k, seconds: 200 + k * 13 })),
+    total_seconds: nums.reduce((s, k) => s + 200 + k * 13, 0),
+    releases: artist ? [{
+      release_id: `rel-${i}`, title, artist, date: "2025", country: "JP", exact: true, disc_number: 1, disc_total: 1,
+      tracks: nums.map((k) => ({ number: k, title: SONGS[(k + i) % SONGS.length], artist })),
+      folder: `D:\Music\${artist}\${title}`, existing: kind === "existing" ? nums : [],
+    }] : [],
+    unknown_folder: "D:\Music\Unknown Artist\Unknown Album", unknown_existing: [], lookup_error: null,
+  };
+}
+// ?cd=1 で 1 枚目、?cd=4 で読めない曲のある盤から始める。
+let discNo = Math.max(0, Number(flag("cd", "0")) - 1);
+let trayOpen = false;
+let disc: DiscView = flag("cd", "0") !== "0" ? makeDisc(discNo) : { state: "no-disc" };
+let scratchTries = 0;
 
 // ---- イベント ----
 type Handler = (e: { payload: unknown }) => void;
@@ -203,12 +214,17 @@ let ripCancel = false;
 async function runRip(tracks: number[]) {
   ripCancel = false;
   const done: number[] = [];
+  const scratched = disc.state === "ready" && DISCS[Number(disc.disc_id.split("-").pop()) % DISCS.length][2] === "scratch";
   for (const n of tracks) {
     if (ripCancel) break;
     emit("rip", { kind: "track", number: n } satisfies RipEvent);
     for (let k = 1; k <= 8; k++) {
       await wait(120);
       emit("rip", { kind: "progress", number: n, ratio: k / 8 } satisfies RipEvent);
+      if (scratched && n === 3 && k === 4 && scratchTries < 9) {
+        scratchTries++;
+        return { done, cancelled: false, unreadable: { track: 3, seconds: 92 } };
+      }
     }
     emit("rip", { kind: "done", number: n, existed: false } satisfies RipEvent);
     done.push(n);
@@ -280,8 +296,15 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "cd_info": return disc;
       case "cd_rip": return runRip(a.tracks as number[]);
       case "cd_cancel": ripCancel = true; return undefined;
-      case "cd_tray": return false;
-      case "cd_toggle_tray": return true;
+      case "cd_tray": return trayOpen;
+      case "cd_toggle_tray":
+        trayOpen = !trayOpen;
+        if (trayOpen) {
+          disc = { state: "no-disc" };
+          // 見本では、開いて 4 秒後に次の盤を入れて閉じたことにする。
+          setTimeout(() => { trayOpen = false; disc = makeDisc(++discNo); }, 4000);
+        } else disc = makeDisc(++discNo);
+        return trayOpen;
       case "props_read": return props(a.album as string | null);
       case "playlists_list": return playlists;
       case "library_songs": return { total: songRows.length, duration_ms: songRows.reduce((s, x) => s + x.duration_ms, 0), songs: songRows } satisfies SongPage;
