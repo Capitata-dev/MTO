@@ -7,6 +7,7 @@ import { count, duration } from "./format";
 import { useTint } from "./NowPlaying";
 import { Icon, IconButton, Message, ttlClass, useFade } from "./ui";
 import { t } from "./text";
+import { startDrag } from "./drag";
 
 export function AlbumDetail(props: {
   album: AlbumView;
@@ -90,11 +91,7 @@ export function AlbumDetail(props: {
                 key={tr.id}
                 className={now ? "tr on" : "tr"}
                 tabIndex={0}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("text/x-mto-song", tr.id);
-                  e.dataTransfer.effectAllowed = "copy";
-                }}
+                onPointerDown={(e) => startDrag(e, { kind: "song", id: tr.id, label: tr.title, cover: props.cover })}
                 aria-current={now ? "true" : undefined}
                 onDoubleClick={() => props.onPlay(i)}
                 onContextMenu={(e) => {

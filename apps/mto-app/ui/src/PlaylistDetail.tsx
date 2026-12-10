@@ -6,6 +6,7 @@ import { api, type AlbumView, type PlaylistSummary, type SongRow } from "./api";
 import { count, duration, lengthText } from "./format";
 import { Button, ConfirmPop, Dialog, Field, Icon, Message } from "./ui";
 import { t } from "./text";
+import { startDrag } from "./drag";
 
 export function PlaylistDetail(props: {
   playlist: PlaylistSummary;
@@ -64,11 +65,7 @@ export function PlaylistDetail(props: {
             key={`${i}-${s.id}`}
             className="trow pl"
             tabIndex={0}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData("text/x-mto-song", s.id);
-                e.dataTransfer.effectAllowed = "copy";
-              }}
+            onPointerDown={(e) => startDrag(e, { kind: "song", id: s.id, label: s.title })}
             aria-current={s.id === props.playingId ? "true" : undefined}
             onDoubleClick={() => props.onPlay(i)}
             onContextMenu={(e) => {

@@ -1,12 +1,13 @@
 // 再生中の画面（新しい構成）。左に大きなジャケットと曲名、その下に再生位置と操作。右に再生待ち。
 // 下の再生のバーの曲名を押すと開き、左上の閉じる・Esc・ジャケットを押すと閉じる。
 // デザイン案の NewNowPlaying の板と同じ。
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type AlbumView, type PlayerView, type QueueItem, type QueueView, type Repeat } from "./api";
 import { VolumeButton } from "./PlayBar";
 import { count, duration } from "./format";
 import { Icon, IconButton } from "./ui";
 import { t } from "./text";
+import { startDrag, useDropTarget } from "./drag";
 
 const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
 
@@ -165,19 +166,23 @@ function Queue({ q, covers, source, onChange }: { q: QueueView; covers: Record<s
   const from = rest.filter(({ it }) => !it.next);
   const left = q.items.slice(cur);
   const minutes = Math.round(left.reduce((s, x) => s + x.len_ms, 0) / 60_000);
-  const drag = useRef<number | null>(null);
+  // 行の並べ替え：押したまま動かし、離した行の場所へ移す。
+  const [listRef] = useDropTarget<HTMLDivElement>(
+    (d) => d.kind === "queue",
+    (d, at) => {
+      const to = Number(at.closest<HTMLElement>("[data-qi]")?.dataset.qi ?? NaN);
+      if (d.kind === "queue" && Number.isFinite(to) && to > cur && to !== d.index) void api.playerQueueMove(d.index, to).then(onChange, console.error);
+    },
+  );
 
   const row = (it: QueueItem, i: number, now = false) => (
     <div
       key={`${i}:${it.id}`}
       className={now ? "qr2 now" : "qr2"}
-      draggable={!now}
-      onDragStart={() => (drag.current = i)}
-      onDragOver={(e) => !now && e.preventDefault()}
-      onDrop={() => {
-        const f = drag.current;
-        drag.current = null;
-        if (f !== null && f !== i) void api.playerQueueMove(f, i).then(onChange, console.error);
+      data-qi={i}
+      onPointerDown={now ? undefined : (e) => {
+        if ((e.target as Element).closest("button")) return;
+        startDrag(e, { kind: "queue", index: i, label: it.title, cover: covers[it.album_key] });
       }}
     >
       <i style={covers[it.album_key] ? { backgroundImage: `url(${covers[it.album_key]})` } : undefined}>{now && <Icon name="graphic_eq" />}</i>
@@ -203,7 +208,7 @@ function Queue({ q, covers, source, onChange }: { q: QueueView; covers: Record<s
         <h2>{t.upNext}</h2>
         <span className="t-sub tnum">{t.queueSummary(count(left.length), count(minutes))}</span>
       </div>
-      <div className="ql2">
+      <div ref={listRef} className="ql2">
         {q.items[cur] && row(q.items[cur], cur, true)}
         {next.length > 0 && <div className="qs2">{t.playingNext}</div>}
         {next.map(({ it, i }) => row(it, i))}

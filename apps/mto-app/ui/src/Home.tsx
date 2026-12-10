@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type AlbumView, type DiscView, type LibraryView, type NewSongs, type PlaylistSummary, type ScanProgress, type SongRow } from "./api";
 import { sortAlbums, type Sort } from "./Library";
 import { tiltPress } from "./motion";
+import { startDrag } from "./drag";
 import { count } from "./format";
 import { Button, Icon, Select } from "./ui";
 import type { CdStatus } from "./CdImport";
@@ -398,11 +399,7 @@ export function AlbumCard({ a, cover, onOpen, onMenu, sub }: { a: AlbumView; cov
     <div
       className="alb"
       data-album={a.key}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData("text/x-mto-album", a.key);
-        e.dataTransfer.effectAllowed = "copy";
-      }}
+      onPointerDown={(e) => startDrag(e, { kind: "album", key: a.key, label: a.title, cover })}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e, a.key);

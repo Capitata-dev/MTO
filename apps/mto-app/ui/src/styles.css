@@ -811,3 +811,10 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .fade-y.fb { mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
 .fade-y.ft { mask-image: linear-gradient(transparent, #000 56px); }
 .fade-y.ft.fb { mask-image: linear-gradient(transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+
+/* アプリの中のドラッグ：指に付いてくる小さな札。受け手の上では明るくなる */
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+.dghost { position: fixed; left: 0; top: 0; z-index: 100; pointer-events: none; display: flex; align-items: center; gap: 10px; max-width: 280px; padding: 6px 14px 6px 6px; background: rgba(31, 33, 38, 0.92); color: var(--text); font-size: 13px; line-height: 20px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); opacity: 0.75; transition: opacity 80ms; }
+.dghost.ok { opacity: 1; }
+.dghost > i { width: 36px; height: 36px; flex-shrink: 0; background: var(--f1) center / cover no-repeat; }
+.dghost > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

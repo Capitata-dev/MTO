@@ -5,6 +5,7 @@ import { api, type AlbumView, type DeviceStatus, type DeviceView, type PlaylistS
 import { bytesParts, bytesText, count, when } from "./format";
 import { Button, Icon, Message, RollNum, Seg } from "./ui";
 import { kindIcon, kindLabel, t } from "./text";
+import { useDropTarget } from "./drag";
 
 /** 容量の帯の CSS 変数。ほかのファイル · MTO の曲 · 次回の同期で追加 · 空き。 */
 export function barVars(total: number, other: number, mto: number, adding: number): React.CSSProperties {
@@ -346,37 +347,18 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
 
 function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void }) {
   const s = p.device.settings!;
-  const [over, setOver] = useState(false);
   const { autos, albums, songs } = deviceItems(p);
   const canDrop = s.scope.kind === "albums";
-  const isAlbum = (e: React.DragEvent) => (canDrop && e.dataTransfer.types.includes("text/x-mto-album")) || e.dataTransfer.types.includes("text/x-mto-song");
+  const [dropRef, over] = useDropTarget<HTMLDivElement>(
+    (d) => (d.kind === "album" && canDrop) || d.kind === "song",
+    (d) => {
+      if (d.kind === "album") p.onAddAlbum(d.key);
+      else if (d.kind === "song") p.onAddSong(d.id);
+    },
+  );
 
   return (
-    <div
-      className={over ? "dvb over" : "dvb"}
-      onDragOver={(e) => {
-        if (!isAlbum(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "copy";
-        setOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
-      }}
-      onDrop={(e) => {
-        setOver(false);
-        const key = e.dataTransfer.getData("text/x-mto-album");
-        if (key && canDrop) {
-          e.preventDefault();
-          p.onAddAlbum(key);
-        }
-        const song = e.dataTransfer.getData("text/x-mto-song");
-        if (song) {
-          e.preventDefault();
-          p.onAddSong(song);
-        }
-      }}
-    >
+    <div ref={dropRef} className={over ? "dvb over" : "dvb"}>
       <div className="dvr">
         <div className="lh">
           <h3>{t.autoAlbums}</h3>
