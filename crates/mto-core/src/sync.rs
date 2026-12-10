@@ -310,6 +310,7 @@ pub enum Progress<'a> {
         /// `Library::tracks` の番号（どのアルバムの曲かを画面で引くため）。
         track: usize,
         dest: &'a [String],
+        /// 送る量の見込み（Plan::bytes_to_send と同じ数え方。機器にもうある曲は 0）。
         bytes: u64,
     },
     /// 変換を始める（キャッシュになかったとき）。
