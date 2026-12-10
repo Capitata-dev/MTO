@@ -8,6 +8,17 @@ export default async function (t) {
   await step("アルバムのカードは名前を押しても開く", async () => {
     await t.evaluate(`mto.click('[data-album="Hikari/夜明けの手前"] .a1')`);
     await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`);
+  });
+
+  await step("アルバムの再生ボタンで全画面の再生へ移り、閉じるとアルバムに戻る", async () => {
+    await t.waitFor(`document.querySelector(".pg.alp .row2 .c-btn.primary")?.disabled === false`, 5000);
+    await t.evaluate(`mto.click(".pg.alp .row2 .c-btn.primary")`);
+    await t.waitFor(`!!document.querySelector(".ql2")`, 5000);
+    const p = await playerState(t);
+    check(p.playing, "流れている", p);
+    await t.evaluate(`mto.invoke("player_toggle")`);
+    await t.press("Escape");
+    await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`, 5000);
     await t.evaluate(`mto.click("戻る")`);
     await t.waitFor(`mto.has("おすすめ")`);
   });

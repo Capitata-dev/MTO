@@ -45,7 +45,8 @@ type View =
   | { kind: "playlist"; id: string }
   | { kind: "list"; title: string; keys: string[] }
   | { kind: "mix"; title: string; ids: string[]; shuffle: boolean }
-  | { kind: "now" }
+  /** from：閉じたときに戻る画面（アルバムの再生ボタンから開いたとき）。 */
+  | { kind: "now"; from?: View }
   | { kind: "artist"; name: string; from: View };
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
@@ -829,7 +830,7 @@ export function App() {
             covers={covers}
             source={playFrom ?? library?.albums.find((a) => a.key === player.album_key)?.title ?? null}
             onChange={setPlayer}
-            onClose={home}
+            onClose={() => (view.from ? setView(view.from) : home())}
             onOpenAlbum={(key) => setView({ kind: "album", key })}
             onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
             onTrackMenu={trackMenu}
@@ -935,9 +936,16 @@ export function App() {
             onAddToPlaylist={(e) => playlistMenuFor(e, openAlbum.key)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
-            onPlay={(i) => {
+            onPlay={(i, full) => {
               setPlayFrom(openAlbum.title);
-              void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error);
+              const from = view;
+              void api
+                .playerPlay(openAlbum.key, [], i)
+                .then((p) => {
+                  setPlayer(p);
+                  if (full) setView({ kind: "now", from });
+                })
+                .catch(console.error);
             }}
             playingId={player?.id ?? null}
           />
