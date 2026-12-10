@@ -13,7 +13,7 @@ type RowState = "done" | "reading" | "waiting" | "error";
 
 /** 画面を離れているあいだ、右下のポップに出す様子。 */
 export type CdStatus =
-  | { kind: "running"; title: string | null; done: number; total: number; pct: number; minLeft: number | null; canceling: boolean }
+  | { kind: "running"; drive: string; release: string | null; title: string | null; done: number; total: number; pct: number; minLeft: number | null; canceling: boolean }
   /** 読めない曲で止まった（連続取り込みでないとき）。 */
   | { kind: "paused"; track: number }
   /** 連続取り込みで、次の盤を待っている。 */
@@ -369,7 +369,7 @@ export function CdImport(props: {
   if (running && run) {
     const p = progressOf(run);
     const relNow = disc?.state === "ready" ? disc.releases.find((r) => r.release_id === release) : undefined;
-    status = { kind: "running", title: relNow?.title ?? null, done: p.doneN, total: run.order.length, pct: Math.floor(p.pct), minLeft: p.minLeft, canceling: run.canceling };
+    status = { kind: "running", drive: props.drive, release: relNow?.release_id ?? null, title: relNow?.title ?? null, done: p.doneN, total: run.order.length, pct: Math.floor(p.pct), minLeft: p.minLeft, canceling: run.canceling };
   } else if (run?.paused) {
     status = { kind: "paused", track: run.paused.track };
   } else if (continuous && !finished) {

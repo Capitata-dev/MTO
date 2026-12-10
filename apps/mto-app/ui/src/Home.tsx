@@ -6,7 +6,8 @@ import { api, type AlbumView, type DiscView, type LibraryView, type NewSongs, ty
 import { sortAlbums, type Sort } from "./Library";
 import { tiltPress } from "./motion";
 import { count } from "./format";
-import { Icon, Select } from "./ui";
+import { Button, Icon, Select } from "./ui";
+import type { CdStatus } from "./CdImport";
 import { t } from "./text";
 
 const DAY = 86_400_000;
@@ -39,6 +40,10 @@ export interface HomeProps {
   onAlbumMenu: (e: React.MouseEvent, key: string) => void;
   onPlayIds: (ids: string[], shuffle: boolean, from: string) => void;
   onImportCd: () => void;
+  /** CD の取り込み画面を離れているあいだの様子。あればカードに進み具合を出す。 */
+  cd: CdStatus | null;
+  onCancelCd: () => void;
+  onFinishCd: () => void;
   onOpenPlaylist: (p: PlaylistSummary) => void;
   onNewPlaylist: () => void;
   onSeeAll: (title: string, keys: string[]) => void;
@@ -137,8 +142,12 @@ export function Home(p: HomeProps) {
 
   return (
     <main className="main home">
-      {disc && <CdCard disc={disc} cover={null} onImport={p.onImportCd} />}
-      {!disc && p.newSongs && <NewSongsCard v={p.newSongs} covers={p.covers} onReview={p.onReviewNew} onClose={p.onCloseNew} />}
+      {p.cd ? (
+        <CdWorkCard s={p.cd} drive={p.cdDrive ?? ""} onOpen={p.onImportCd} onCancel={p.onCancelCd} onFinish={p.onFinishCd} />
+      ) : (
+        disc && <CdCard disc={disc} cover={null} onImport={p.onImportCd} />
+      )}
+      {!disc && !p.cd && p.newSongs && <NewSongsCard v={p.newSongs} covers={p.covers} onReview={p.onReviewNew} onClose={p.onCloseNew} />}
 
       <section className="row">
         <div className="rh"><h2 className="rt">{t.forYou}</h2></div>
@@ -298,6 +307,44 @@ function CdCard({ disc, onImport }: { disc: Ready; cover: string | null; onImpor
       <div className="acts">
         <button type="button" className="c-btn primary large" onClick={onImport}>{t.cdOpen}</button>
         <button type="button" className="c-btn text" onClick={() => void api.cdToggleTray(disc.drive)}>{t.cdEject}</button>
+      </div>
+    </section>
+  );
+}
+
+/** 取り込みの画面を離れているあいだの CD のカード。取り込み中は進み具合、連続取り込みなら次の盤を待つ。 */
+function CdWorkCard({ s, drive, onOpen, onCancel, onFinish }: { s: CdStatus; drive: string; onOpen: () => void; onCancel: () => void; onFinish: () => void }) {
+  const release = s.kind === "running" ? s.release : null;
+  const [cover, setCover] = useState<string | null>(null);
+  useEffect(() => {
+    setCover(null);
+    if (!release) return;
+    let alive = true;
+    api.cdCover(release).then((u) => alive && setCover(u), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [release]);
+  const head = s.kind === "running" ? s.title ?? t.unknownAlbum : s.kind === "waiting" ? t.insertNextCd : t.cantReadTrack(String(s.track));
+  return (
+    <section className="now" aria-label="CD">
+      <div className="cv" style={cover ? { backgroundImage: `url(${cover})` } : undefined}>{!cover && <Icon name={s.kind === "paused" ? "error" : "album"} size={48} />}</div>
+      <div style={{ minWidth: 0 }}>
+        <span className="t-cap">{t.cdCap(drive)}</span>
+        <div className={s.kind === "paused" ? "tt err" : "tt"}>{head}</div>
+        {s.kind === "running" && (
+          <>
+            <span className="t-sub tnum">
+              {[t.cdProgress(count(s.done), count(s.total)), s.minLeft !== null ? t.minsLeft(String(s.minLeft)) : null].filter(Boolean).join(" · ")}
+            </span>
+            <div className="pgbar" role="progressbar" aria-label={t.cdTitle} aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.pct} style={{ "--p": `${s.pct}%` } as React.CSSProperties} />
+          </>
+        )}
+      </div>
+      <div className="acts">
+        <button type="button" className="c-btn primary large" onClick={onOpen}>{t.cdOpen}</button>
+        {s.kind === "running" && <Button kind="text" disabled={s.canceling} onClick={onCancel}>{s.canceling ? t.cancelingSync : t.abort}</Button>}
+        {s.kind === "waiting" && <Button kind="text" onClick={onFinish}>{t.finishBatch}</Button>}
       </div>
     </section>
   );

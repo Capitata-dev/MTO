@@ -924,6 +924,9 @@ export function App() {
             onAlbumMenu={albumMenu}
             onPlayIds={playIds}
             onImportCd={() => setView({ kind: "cd" })}
+            cd={cdStatus}
+            onCancelCd={() => cdCtl.current?.cancel()}
+            onFinishCd={() => cdCtl.current?.finishBatch()}
             onOpenPlaylist={(p) => (p.rule ? setAutoDialog({ edit: p }) : setView({ kind: "playlist", id: p.id }))}
             onNewPlaylist={() => setNameDialog({})}
             onSeeAll={(title, keys) => setView({ kind: "list", title, keys })}
@@ -1088,7 +1091,7 @@ export function App() {
       {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
 
       <Pops
-        pops={cdStatus && view.kind !== "cd" && !cdPopHidden ? [...pops, { kind: "cd", key: "cd" }] : pops}
+        pops={cdStatus && view.kind !== "cd" && view.kind !== "albums" && !cdPopHidden ? [...pops, { kind: "cd", key: "cd" }] : pops}
         cd={cdStatus}
         onOpenCd={() => setView({ kind: "cd" })}
         onCancelCd={() => cdCtl.current?.cancel()}
