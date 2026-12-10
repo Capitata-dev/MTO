@@ -143,9 +143,8 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
         return Ok(Box::new(crate::aoa::AoaStorage::connect(serial)?));
     }
     if let Some(letter) = target.strip_prefix("drive:") {
-        let vol = msc::list_volumes()
-            .into_iter()
-            .find(|v| v.root.trim_end_matches('\\').eq_ignore_ascii_case(letter))
+        let vol = msc::volume(letter)
+            .filter(|_| letter.len() == 2 && letter.ends_with(':'))
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,

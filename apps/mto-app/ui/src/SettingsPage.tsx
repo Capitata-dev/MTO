@@ -1,5 +1,4 @@
 // 設定の画面。左に大きな「設定」と項目の一覧、右に項目ごとの面。デザイン案の NewSettings / NewAbout の板と同じ。
-// 再生（アップサンプリング・排他モード）は、再生の出力を作り直す段階で足す。
 import { useEffect, useRef, useState } from "react";
 import { openDialog } from "./host";
 import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";

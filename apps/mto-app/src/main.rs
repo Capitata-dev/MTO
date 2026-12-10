@@ -1423,6 +1423,11 @@ fn still_connected(target: &str) -> bool {
     if target.starts_with("phonelink:") || target.starts_with("aoa:") {
         return targets::list_routes().iter().any(|r| r.target == target);
     }
+    // ドライブはそのドライブだけを時間切れなしで調べる。書き込み中は応えが遅く、
+    // 一覧の時間切れにかかると、つながっているのに外れたと見なして同期を止めてしまう。
+    if let Some(letter) = target.strip_prefix("drive:") {
+        return mto_device::msc::volume(letter).is_some();
+    }
     targets::list_targets().iter().any(|t| t.target == target)
 }
 
