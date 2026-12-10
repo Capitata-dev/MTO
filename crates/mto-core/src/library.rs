@@ -423,6 +423,28 @@ pub fn album_key(t: &Track) -> String {
     format!("{}/{}", p[0], p[1])
 }
 
+/// 複数枚組の別の盤がもうライブラリにあれば、その盤のアルバムアーティストを返す。
+/// 盤ごとに別の日に取り込んで名前の付け方が食い違っても、1枚のアルバムにまとまるようにする。
+pub fn sibling_album_artist(
+    tracks: &[Track],
+    album: &str,
+    disc: u32,
+    disc_total: u32,
+) -> Option<String> {
+    if disc_total < 2 {
+        return None;
+    }
+    tracks
+        .iter()
+        .find(|t| {
+            t.tags.album.as_deref() == Some(album)
+                && t.tags.disc.is_some_and(|d| d != disc)
+                && t.extra.disc_total == Some(disc_total)
+                && t.tags.album_artist.is_some()
+        })
+        .and_then(|t| t.tags.album_artist.clone())
+}
+
 /// アルバム1枚分のまとめ。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AlbumInfo {
@@ -567,6 +589,53 @@ mod tests {
         b.extend_from_slice(&data_len.to_le_bytes());
         b.resize(b.len() + data_len as usize, 0);
         std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn second_disc_follows_the_first() {
+        let t = |aa: &str, album: &str, disc: u32, total: u32| Track {
+            path: PathBuf::new(),
+            rel_path: PathBuf::new(),
+            format: AudioFormat::Flac,
+            size: 0,
+            modified: None,
+            tags: LayoutTags {
+                album_artist: Some(aa.into()),
+                album: Some(album.into()),
+                disc: Some(disc),
+                ..Default::default()
+            },
+            duration_ms: 0,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            tag_error: None,
+            extra: ExtraTags {
+                disc_total: Some(total),
+                ..Default::default()
+            },
+            tags_repaired: false,
+        };
+        let lib = vec![t("A / B", "OST", 2, 2), t("C", "Other", 1, 2)];
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 2).as_deref(),
+            Some("A / B")
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 2, 2),
+            None,
+            "同じ盤は手本にしない"
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 1),
+            None,
+            "1枚ものは関係ない"
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 3),
+            None,
+            "枚数が違えば別の組"
+        );
     }
 
     fn tag_wav(path: &Path, aa: &str, album: &str, title: &str, track: u32, disc: u32) {

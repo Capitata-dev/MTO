@@ -4,6 +4,7 @@
 
 use crate::{AppState, Res, base64, blocking, err};
 use mto_core::discid::Toc;
+use mto_core::library::{self, Library};
 use mto_core::musicbrainz::{self, CdRelease};
 use mto_core::rip::{self, RipFormat, RipMeta, Unreadable};
 use mto_device::cdrom::{self, CdReader};
@@ -119,9 +120,37 @@ pub enum DiscView {
     },
 }
 
-fn meta_for(r: Option<&CdRelease>, disc_id: &str, number: u8, count: usize) -> RipMeta {
+/// 読み込み済みのライブラリ（まだなら `None`）。
+fn loaded_library(state: &AppState) -> Option<Arc<Library>> {
+    state
+        .library
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|l| l.lib.clone())
+}
+
+/// 曲の情報。複数枚組の別の盤がもうライブラリにあれば、アルバムアーティストをその盤に合わせる。
+fn meta_for(
+    r: Option<&CdRelease>,
+    disc_id: &str,
+    number: u8,
+    count: usize,
+    known: Option<&Library>,
+) -> RipMeta {
     match r {
-        Some(r) => RipMeta::from_release(r, number as u32),
+        Some(r) => {
+            let mut m = RipMeta::from_release(r, number as u32);
+            if let Some(aa) = known.and_then(|l| {
+                library::sibling_album_artist(&l.tracks, &m.album, m.disc, m.disc_total)
+            }) {
+                if aa != m.album_artist {
+                    m.album_artist = aa;
+                    m.album_artist_sort = None;
+                }
+            }
+            m
+        }
         None => RipMeta::unknown(disc_id, number as u32, count as u32),
     }
 }
@@ -132,20 +161,21 @@ fn folder_and_existing(
     disc_id: &str,
     library: Option<&Path>,
     format: RipFormat,
+    known: Option<&Library>,
 ) -> (String, Vec<u8>) {
     let Some(lib) = library else {
         return (String::new(), Vec::new());
     };
     let count = toc.track_count();
     let numbers = toc.first_track..=toc.last_track;
-    let folder = meta_for(r, disc_id, toc.first_track, count)
+    let folder = meta_for(r, disc_id, toc.first_track, count, known)
         .library_path_as(lib, format)
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let existing = numbers
         .filter(|&n| {
-            meta_for(r, disc_id, n, count)
+            meta_for(r, disc_id, n, count, known)
                 .library_path_as(lib, format)
                 .exists()
         })
@@ -167,6 +197,7 @@ pub async fn cd_info(
     let library = settings.cd.dir.clone().or(settings.library.clone());
     let lookup = settings.cd.lookup;
     let format = settings.cd.format;
+    let known = loaded_library(&state);
     let last = cd.last.clone();
     let looking = cd.looking.clone();
     let view = blocking(move || {
@@ -227,7 +258,8 @@ pub async fn cd_info(
             .releases
             .iter()
             .map(|r| {
-                let (folder, existing) = folder_and_existing(Some(r), &toc, &disc_id, lib, format);
+                let (folder, existing) =
+                    folder_and_existing(Some(r), &toc, &disc_id, lib, format, known.as_deref());
                 ReleaseView {
                     release_id: r.release_id.clone(),
                     title: r.title.clone(),
@@ -252,7 +284,7 @@ pub async fn cd_info(
             })
             .collect();
         let (unknown_folder, unknown_existing) =
-            folder_and_existing(None, &toc, &disc_id, lib, format);
+            folder_and_existing(None, &toc, &disc_id, lib, format, None);
         let view = DiscView::Ready {
             product: reader.product_name(),
             drive,
@@ -412,6 +444,7 @@ pub async fn cd_rip(
         .ok_or("ライブラリのフォルダを選んでください")?;
     let format = settings.cd.format;
     let covers = settings.cd.covers;
+    let known = loaded_library(&state);
     if cd.ripping.swap(true, Ordering::SeqCst) {
         return Err("取り込み中です".into());
     }
@@ -447,7 +480,13 @@ pub async fn cd_rip(
                 out.cancelled = true;
                 break;
             }
-            let meta = meta_for(release.as_ref(), &disc_id, n, toc.track_count());
+            let meta = meta_for(
+                release.as_ref(),
+                &disc_id,
+                n,
+                toc.track_count(),
+                known.as_deref(),
+            );
             let target = meta.library_path_as(lib, format);
             if !again && target.exists() {
                 let _ = app.emit(
