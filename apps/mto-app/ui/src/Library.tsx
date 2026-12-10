@@ -29,6 +29,9 @@ export const coverChanged = new EventTarget();
 
 export function useCovers(library: LibraryView | null): Record<string, string | null> {
   const [covers, setCovers] = useState<Record<string, string | null>>({});
+  // 読んだときのアルバムの中身（曲数と大きさ）。中身が変わったアルバムは読み直す
+  // （CD の取り込み中は、ジャケットの入った曲がまだないことがある）。
+  const seen = useRef<Record<string, string>>({});
   useEffect(() => {
     const on = (e: Event) => {
       const key = (e as CustomEvent<string>).detail;
@@ -40,7 +43,9 @@ export function useCovers(library: LibraryView | null): Record<string, string | 
   useEffect(() => {
     if (!library) return;
     let stop = false;
-    const queue = library.albums.map((a) => a.key).filter((k) => !(k in covers));
+    const sig = (a: AlbumView) => `${a.tracks}:${a.bytes}`;
+    const queue = library.albums.filter((a) => !(a.key in covers) || seen.current[a.key] !== sig(a)).map((a) => a.key);
+    for (const a of library.albums) seen.current[a.key] = sig(a);
     const worker = async () => {
       while (!stop && queue.length) {
         const key = queue.shift()!;

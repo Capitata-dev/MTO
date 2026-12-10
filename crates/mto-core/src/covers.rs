@@ -114,7 +114,16 @@ impl CoverCache {
             .unwrap_or_default();
         format!(
             "{:016x}",
-            fnv1a(format!("{path}|{mtime}|{}|{}", album.key, self.size).as_bytes())
+            // 曲数も入れる。取り込みの途中で「なし」と覚えても、曲が増えたら探し直す。
+            fnv1a(
+                format!(
+                    "{path}|{mtime}|{}|{}|{}",
+                    album.key,
+                    album.track_indexes.len(),
+                    self.size
+                )
+                .as_bytes()
+            )
         )
     }
 
