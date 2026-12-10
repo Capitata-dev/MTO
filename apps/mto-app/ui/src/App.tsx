@@ -1,6 +1,6 @@
 // 画面の骨組み（新しい構成）。上のバー（ロゴ・検索・設定）、真ん中にホーム（ほかの画面もここに出す）、
 // 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
 import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
@@ -18,6 +18,7 @@ import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } fr
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
 import { AlbumDetail } from "./AlbumDetail";
+import { MixDetail } from "./MixDetail";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
 import { NewSongsReview } from "./NewSongsReview";
@@ -43,9 +44,10 @@ type View =
   | { kind: "playlists" }
   | { kind: "playlist"; id: string }
   | { kind: "list"; title: string; keys: string[] }
+  | { kind: "mix"; title: string; ids: string[]; shuffle: boolean }
   | { kind: "now" }
   | { kind: "artist"; name: string; from: View };
-const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind);
+const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
 const deviceName = (d: DeviceView) => d.settings?.name ?? d.info?.device_name ?? "";
@@ -717,6 +719,12 @@ export function App() {
   const tabs = (devices ?? []).filter((d) => d.connected);
   const openAlbum = view.kind === "album" ? library?.albums.find((a) => a.key === view.key) : undefined;
   const openPlaylist = view.kind === "playlist" ? playlists?.find((p) => p.id === view.id) : undefined;
+  // おすすめのまとめの曲（開いたときの並びのまま）。
+  const mixSongs = useMemo(() => {
+    if (view.kind !== "mix") return [];
+    const byId = new Map((allSongs ?? []).map((s) => [s.id, s]));
+    return view.ids.map((id) => byId.get(id)).filter((s): s is SongRow => !!s);
+  }, [view, allSongs]);
   // CD の取り込みと設定では機器パネルを使わないので閉じる（ほかの画面に戻ると開く）。
   const panelWanted = !!current && view.kind !== "cd" && view.kind !== "settings" && view.kind !== "now";
   // 狭いときは重ねて出す。閉じると上のバーに機器の札が残る。
@@ -860,6 +868,22 @@ export function App() {
               </section>
             </main>,
           )
+        ) : view.kind === "mix" ? (
+          <MixDetail
+            title={view.title}
+            songs={mixSongs}
+            covers={covers}
+            shuffle={view.shuffle}
+            playingId={player?.id ?? null}
+            onBack={home}
+            onPlay={(i) => {
+              setPlayFrom(view.title);
+              void api.playerPlay(null, mixSongs.map((s) => s.id), i).then(setPlayer).catch(console.error);
+            }}
+            onShuffle={() => playIds(mixSongs.map((s) => s.id), true, view.title)}
+            onMenu={trackMenu}
+            onProps={(id, title) => setPropsOf({ album: null, ids: [id], title })}
+          />
         ) : view.kind === "playlist" && openPlaylist ? (
           <PlaylistDetail
             playlist={openPlaylist}
@@ -936,6 +960,7 @@ export function App() {
             onOpenAlbum={(key) => setView({ kind: "album", key })}
             onAlbumMenu={albumMenu}
             onPlayIds={playIds}
+            onOpenMix={(title, ids, shuffle) => setView({ kind: "mix", title, ids, shuffle })}
             onImportCd={() => setView({ kind: "cd" })}
             cd={cdStatus}
             onCancelCd={() => cdCtl.current?.cancel()}

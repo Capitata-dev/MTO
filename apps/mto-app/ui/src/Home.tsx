@@ -40,6 +40,8 @@ export interface HomeProps {
   onOpenAlbum: (key: string) => void;
   onAlbumMenu: (e: React.MouseEvent, key: string) => void;
   onPlayIds: (ids: string[], shuffle: boolean, from: string) => void;
+  /** おすすめのまとめを開く（すぐには流さない）。 */
+  onOpenMix: (title: string, ids: string[], shuffle: boolean) => void;
   onImportCd: () => void;
   /** CD の取り込み画面を離れているあいだの様子。あればカードに進み具合を出す。 */
   cd: CdStatus | null;
@@ -158,7 +160,7 @@ export function Home(p: HomeProps) {
               title={t.shuffleAll}
               sub={t.songsN(count(p.songs.length))}
               covers={albumKeysOf(p.songs).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(p.songs!.map((s) => s.id), true, t.shuffleAll)}
+              onClick={() => p.onOpenMix(t.shuffleAll, p.songs!.map((s) => s.id), true)}
             />
           )}
           {recentSongs.length > 0 && (
@@ -166,7 +168,7 @@ export function Home(p: HomeProps) {
               title={t.recentSongs}
               sub={t.thisMonthSongs(count(recentSongs.length))}
               covers={albumKeysOf(recentSongs).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(recentSongs.map((s) => s.id), false, t.recentSongs)}
+              onClick={() => p.onOpenMix(t.recentSongs, recentSongs.map((s) => s.id), false)}
             />
           )}
           {forgotten && forgotten.length > 0 && (
@@ -174,7 +176,7 @@ export function Home(p: HomeProps) {
               title={t.forgottenSongs}
               sub={t.forgottenSongsSub(count(forgotten.length))}
               covers={albumKeysOf(forgotten).slice(0, 4).map(cv)}
-              onClick={() => p.onPlayIds(forgotten.map((s) => s.id), true, t.forgottenSongs)}
+              onClick={() => p.onOpenMix(t.forgottenSongs, forgotten.map((s) => s.id), true)}
             />
           )}
           {picks.map((a) => <AlbumCard key={a.key} a={a} cover={cv(a.key)} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}
