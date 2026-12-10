@@ -32,6 +32,12 @@ pub struct OutCtl {
 
 type Cons = Arc<Mutex<HeapCons<f32>>>;
 
+/// テスト（tools/e2e）のときは音を出さない。再生は同じように進める（位置や次の曲への移り変わりを試せるように）。
+fn silent() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| mto_device::targets::test_root().is_some())
+}
+
 /// 2ch の f32 を `out` の長さだけ取り出す。一時停止中と足りない分は無音。音量を掛ける。
 fn render(shared: &Shared, cons: &mut HeapCons<f32>, out: &mut [f32]) {
     let req = shared.flush_req.load(Ordering::Acquire);
@@ -48,7 +54,7 @@ fn render(shared: &Shared, cons: &mut HeapCons<f32>, out: &mut [f32]) {
     shared.consumed.fetch_add(got as u64, Ordering::AcqRel);
     // つまみの位置の 2 乗を掛ける（耳に自然な変わり方に近い）。
     let v = shared.volume();
-    let gain = v * v;
+    let gain = if silent() { 0.0 } else { v * v };
     for s in &mut out[..got] {
         *s *= gain;
     }
@@ -85,7 +91,8 @@ pub fn spawn(shared: Arc<Shared>, cons: HeapCons<f32>) -> Res<()> {
                     (o.want, o.turn)
                 };
                 #[cfg(windows)]
-                if want.exclusive {
+                // テストのときは、使っている人の機器を占有しないよう共有モードで開く。
+                if want.exclusive && !silent() {
                     match exclusive::Exclusive::open(want.rate) {
                         Ok(mut ex) => {
                             opened(&shared, ex.rate, true, turn);

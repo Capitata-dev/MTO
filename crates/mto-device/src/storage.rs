@@ -33,11 +33,26 @@ fn copy_in_chunks(src: &mut impl Read, dst: &mut impl Write) -> io::Result<u64> 
     }
 }
 
+/// フォルダーの中のファイルの大きさの合計。
+pub fn dir_size(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+        })
+        .sum()
+}
+
 /// ドライブ文字で見える保存領域（`F:\` など）。
 pub struct DriveStorage {
     /// `\\?\F:\` の形。長いパスでも扱えるようにする。
     root: PathBuf,
     label: String,
+    /// テスト用の機器（フォルダー）の容量。あれば空きは「容量 − 中のファイルの合計」で数える。
+    capacity: Option<u64>,
 }
 
 impl DriveStorage {
@@ -47,6 +62,16 @@ impl DriveStorage {
         Self {
             root: PathBuf::from(format!(r"\\?\{letter}:\")),
             label: label.into(),
+            capacity: None,
+        }
+    }
+
+    /// テスト用の機器：ふつうのフォルダーを、取り外せるドライブのように扱う（`targets` の `test:`）。
+    pub fn at_folder(root: &Path, label: impl Into<String>, capacity: Option<u64>) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            label: label.into(),
+            capacity,
         }
     }
 
@@ -72,6 +97,9 @@ impl DeviceStorage for DriveStorage {
     }
 
     fn free_bytes(&self) -> Option<u64> {
+        if let Some(c) = self.capacity {
+            return Some(c.saturating_sub(dir_size(&self.root)));
+        }
         crate::msc::free_bytes(&self.root.to_string_lossy())
     }
 

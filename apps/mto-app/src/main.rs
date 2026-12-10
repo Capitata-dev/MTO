@@ -13,17 +13,18 @@ mod resample;
 mod toast;
 
 use mto_core::covers::{self, CoverCache};
-use mto_core::overrides::Overrides;
 use mto_core::format::{self, Decision};
 use mto_core::layout::LayoutOptions;
 use mto_core::library::{self, AlbumInfo, Library};
 use mto_core::library_cache;
 use mto_core::marker;
+use mto_core::overrides::Overrides;
 use mto_core::pc_manifest::PcManifest;
 use mto_core::playlist::{self, Playlist, PlaylistStore};
 use mto_core::register::{self, MusicDirCandidate};
 use mto_core::settings::{
-    CacheSettings, CdSettings, DeviceKind, DeviceSettings, NotifySettings, LastSync, PresetName, Scope, SeenInfo, Settings,
+    CacheSettings, CdSettings, DeviceKind, DeviceSettings, LastSync, NotifySettings, PresetName,
+    Scope, SeenInfo, Settings,
 };
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
@@ -172,7 +173,8 @@ async fn ensure_library_with(
         // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。外したフォルダーの曲は除く。
         if !force && let Some(p) = &prev {
             let mut l = (**p).clone();
-            l.tracks.retain(|t| roots.iter().any(|x| t.path.starts_with(x)));
+            l.tracks
+                .retain(|t| roots.iter().any(|x| t.path.starts_with(x)));
             ov.apply(&mut l);
             let albums = l.albums();
             return Ok((Arc::new(l), Arc::new(albums), Vec::new()));
@@ -768,6 +770,19 @@ fn update_device(
             let keep_seen = d.last_seen.clone();
             let keep_playlists = std::mem::take(&mut d.playlists);
             let keep_upsample = d.upsample;
+            // 「すべてのアルバム」から「ドラッグして入れたアルバム」に戻すときは、機器に入っているアルバムを残す
+            // （空のままだと、次の同期で機器の曲が全部消える）。画面の情報は古いことがあるので、ここで最新の記録を足す。
+            let mut settings = settings;
+            if matches!(d.scope, Scope::All)
+                && let Scope::Albums { albums } = &mut settings.scope
+                && let Some(seen) = &d.last_seen
+            {
+                for k in &seen.synced_albums {
+                    if !albums.contains(k) {
+                        albums.push(k.clone());
+                    }
+                }
+            }
             *d = DeviceSettings {
                 last_sync: keep_sync,
                 last_seen: keep_seen,
@@ -847,6 +862,10 @@ struct ChargingPhone {
 #[tauri::command]
 async fn charging_phones(state: State<'_, AppState>) -> Res<Vec<ChargingPhone>> {
     let ignored = state.snapshot().ignored;
+    // テストのときは本物の USB 機器を見ない。
+    if targets::test_root().is_some() {
+        return Ok(Vec::new());
+    }
     let phones = blocking(|| Ok(mto_device::aoa::list_charging_phones())).await?;
     Ok(phones
         .into_iter()
@@ -1927,20 +1946,31 @@ fn main() {
     let covers = CoverCache::new(covers::default_dir(), 360)
         .ok()
         .map(Arc::new);
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // テスト（`MTO_TEST_DEVICES` があるとき。tools/e2e が起動する）は、ふだんのアプリと並べて動かす。
+    // 設定などは、起動する側が LOCALAPPDATA をテスト用のフォルダーに向けて分ける。
+    if targets::test_root().is_none() {
         // 2つ目を開こうとしたら、開いている窓を前に出す（同じ設定ファイルを2つで書き合わないように）。
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             toast::register();
             if let Some(window) = app.get_webview_window("main") {
                 fit_to_screen(&window);
+                // テストのときは、使っている人の画面のじゃまにならないよう画面の外に置く（描画は止めない）。
+                // MTO_TEST_SHOW=1 なら、ふつうに出す。
+                if targets::test_root().is_some() && std::env::var_os("MTO_TEST_SHOW").is_none() {
+                    let _ = window.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+                    let _ = window.set_skip_taskbar(true);
+                }
                 let _ = window.show();
             }
             Ok(())

@@ -5,6 +5,7 @@
 //! - `mtp:<PnP ID>|<保存領域のオブジェクト ID>` … MTP 機器の保存領域
 //! - `phonelink:<フォルダ>` … モバイル連携のスマホ（`C:\Users\<名前>\CrossDevice\Pixel 7a`）
 //! - `aoa:<シリアル番号>` … AOA でつなぐスマホ（開くとアクセサリーモードに切り替える）
+//! - `test:<フォルダ>` … テスト用の偽の機器（下の「テスト用の機器」）
 //!
 //! `list_targets` は有線のドライブと MTP だけを返す。モバイル連携と AOA は、開くだけで
 //! スマホの状態を変えたり（AOA）、目印が読めなかったり（モバイル連携）するので、`list_routes` で別に返す。
@@ -37,6 +38,9 @@ fn win(e: windows::core::Error) -> io::Error {
 
 /// 今つながっている送り先を全部返す。開けない MTP 機器（画面ロック中など）は保存領域が 0 個になる。
 pub fn list_targets() -> Vec<TargetInfo> {
+    if let Some(root) = test_root() {
+        return test_targets(&root);
+    }
     let mut out = Vec::new();
     for v in msc::list_volumes()
         .into_iter()
@@ -101,6 +105,9 @@ pub struct RouteInfo {
 
 /// モバイル連携と AOA の送り先の一覧。スマホには触れない（AOA に切り替えない）。
 pub fn list_routes() -> Vec<RouteInfo> {
+    if test_root().is_some() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for r in crate::phonelink::list_roots() {
         out.push(RouteInfo {
@@ -127,6 +134,15 @@ pub fn list_routes() -> Vec<RouteInfo> {
 
 /// 送り先を開く。
 pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
+    if let Some(folder) = target.strip_prefix("test:") {
+        return open_test(folder);
+    }
+    if test_root().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "テストのときは本物の機器を開きません",
+        ));
+    }
     if let Some(folder) = target.strip_prefix("phonelink:") {
         let root = crate::phonelink::list_roots()
             .into_iter()
@@ -193,4 +209,85 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
         io::ErrorKind::InvalidInput,
         format!("送り先の形が違います: {target}"),
     ))
+}
+
+// ---- テスト用の機器 ----
+//
+// 環境変数 `MTO_TEST_DEVICES` にフォルダーを指すと、その中の各フォルダーを取り外せるドライブとして見せる。
+// このときは本物の機器（ドライブ・MTP・モバイル連携・AOA）は一つも出さない（テストで本物に書かないため）。
+// - 名前が `_` で始まるフォルダーは「外れている」。名前を変えれば、つないだり外したりできる。
+// - `<名前>.capacity` というファイル（フォルダーの隣）に容量をバイト数で書くと、空きは「容量 − 中身」になる。
+//   なければ 32 GB。
+
+const TEST_CAPACITY: u64 = 32 * 1024 * 1024 * 1024;
+
+/// テスト用の機器を使うか（`MTO_TEST_DEVICES` のフォルダー）。
+pub fn test_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("MTO_TEST_DEVICES")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+fn test_capacity(dir: &std::path::Path) -> u64 {
+    let mut f = dir.as_os_str().to_owned();
+    f.push(".capacity");
+    std::fs::read_to_string(f)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(TEST_CAPACITY)
+}
+
+fn test_targets(root: &std::path::Path) -> Vec<TargetInfo> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return out;
+    };
+    let mut dirs: Vec<_> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    for d in dirs {
+        let name = d
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if name.starts_with('_') {
+            continue;
+        }
+        let total = test_capacity(&d);
+        let used = crate::storage::dir_size(&d);
+        out.push(TargetInfo {
+            target: format!("test:{}", d.to_string_lossy()),
+            stable_id: format!("test:{name}"),
+            transport: "drive",
+            device_name: name.clone(),
+            storage_name: "TEST".into(),
+            total_bytes: total,
+            free_bytes: total.saturating_sub(used),
+        });
+    }
+    out
+}
+
+fn open_test(folder: &str) -> io::Result<Box<dyn DeviceStorage>> {
+    let d = std::path::Path::new(folder);
+    let name = d
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    if !d.is_dir() || name.starts_with('_') {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("ドライブ {name} が見つかりません"),
+        ));
+    }
+    Ok(Box::new(DriveStorage::at_folder(
+        d,
+        name,
+        Some(test_capacity(d)),
+    )))
 }

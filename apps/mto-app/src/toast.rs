@@ -69,6 +69,19 @@ pub fn show(
     body: &str,
     buttons: &[ToastButton],
 ) -> windows::core::Result<()> {
+    // テストのときは画面に出さず、設定の隣のファイルに 1 行ずつ書く（tools/e2e が読んで確かめる）。
+    if mto_device::targets::test_root().is_some() {
+        let log =
+            mto_core::settings::Settings::default_path().with_file_name("test-notifications.log");
+        let line = format!("{tag}\t{title}\t{body}\n");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+        let _ = (app, buttons);
+        return Ok(());
+    }
     let mut xml = format!(
         r#"<toast launch="open"><visual><binding template="ToastGeneric"><text>{}</text>"#,
         esc(title)
