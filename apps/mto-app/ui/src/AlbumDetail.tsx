@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type AlbumDetail as Detail, type AlbumView } from "./api";
 import { count, duration } from "./format";
 import { useTint } from "./NowPlaying";
-import { Icon, IconButton, Message } from "./ui";
+import { Icon, IconButton, Message, ttlClass } from "./ui";
 import { t } from "./text";
 
 export function AlbumDetail(props: {
@@ -64,7 +64,7 @@ export function AlbumDetail(props: {
           </div>
           <div className="meta">
             <span className="t-cap">{album.year ? t.albumCap(album.year) : t.albumCapNoYear}</span>
-            <h1 className="ttl">{album.title}</h1>
+            <h1 className={ttlClass(album.title)}>{album.title}</h1>
             <button type="button" className="art lnk" onClick={() => props.onOpenArtist?.(album.artist)}>{album.artist}</button>
             <span className="t-sub sub1 tnum">{meta}</span>
             <div className="row2">

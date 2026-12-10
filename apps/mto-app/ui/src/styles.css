@@ -596,6 +596,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 .pg .hero .big.mx4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; place-items: stretch; }
 .pg .hero .big.mx4 > i { display: block; min-height: 0; background: var(--f1) center / cover no-repeat; }
 .pg .ttl { font-size: 52px; font-weight: 200; line-height: 1.08; letter-spacing: 0.005em; margin-top: 10px; overflow-wrap: anywhere; }
+/* 長い題名は小さく（ttlClass）。それでも高すぎるときは、左の列だけをスクロールしてボタンを隠さない */
+.pg .ttl.m { font-size: 40px; }
+.pg .ttl.s { font-size: 32px; line-height: 1.15; }
+.pg .ttl.xs { font-size: 26px; line-height: 1.2; }
+.pg { grid-template-rows: minmax(0, 1fr); }
+.pg .hero { max-height: 100%; overflow-y: auto; scrollbar-width: none; }
 .pg .art { font-size: 22px; font-weight: 200; color: var(--silver); }
 .pg .sub1 { display: block; margin-top: 8px; }
 .pg .row2 { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
@@ -791,4 +797,7 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .body.with-panel .pg.alp .hero { flex-direction: row; align-items: flex-end; gap: 24px; padding: 0; }
 .body.with-panel .pg.alp .hero .big { width: 200px; height: 200px; flex-shrink: 0; }
 .body.with-panel .pg.alp .ttl { font-size: 40px; margin-top: 4px; }
+.body.with-panel .pg.alp .ttl.m { font-size: 32px; }
+.body.with-panel .pg.alp .ttl.s { font-size: 28px; }
+.body.with-panel .pg.alp .ttl.xs { font-size: 24px; }
 .body.with-panel .pg.alp .art { font-size: 18px; }

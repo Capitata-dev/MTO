@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, osNotify, type DiscView, type RipEvent } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, Check, Icon, Message, Select, Switch } from "./ui";
+import { Button, Check, Icon, Message, Select, Switch, ttlClass } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
@@ -462,7 +462,7 @@ export function CdImport(props: {
           <div className={c ? "big" : "big ph dsk"} style={c ? { backgroundImage: `url(${c})`, opacity: 0.5 } : { opacity: 0.5 }} />
           <div>
             {cap}
-            <div className="ttl">{skip.title ?? t.unknownAlbum}</div>
+            <div className={ttlClass(skip.title ?? t.unknownAlbum)}>{skip.title ?? t.unknownAlbum}</div>
             {skip.artist && <div className="art">{skip.artist}</div>}
             <span className="t-sub sub1">{t.importedEjected}</span>
             <div className="row2">
@@ -526,7 +526,7 @@ export function CdImport(props: {
       </div>
       <div>
         {cap}
-        <div className="ttl">{rel?.title ?? t.unknownAlbum}</div>
+        <div className={ttlClass(rel?.title ?? t.unknownAlbum)}>{rel?.title ?? t.unknownAlbum}</div>
         {rel && <div className="art">{rel.artist}</div>}
         <span className="t-sub tnum sub1">
           {!rel && <><span className="mk" />{t.needsReview} · </>}

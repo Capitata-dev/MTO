@@ -376,3 +376,13 @@ export function ConfirmPop(props: { icon: IconName; title: string; sub: string; 
     </div>
   );
 }
+
+/**
+ * 大きな題名（アルバム・CD の画面）のクラス。長い題名は文字を小さくして、2 行ほどに収める。
+ * 幅は半角を 1、全角を 2 と数える。
+ */
+export function ttlClass(title: string): string {
+  let w = 0;
+  for (const ch of title) w += /[ -ɏ -⁯]/.test(ch) ? 1 : 2;
+  return w <= 28 ? "ttl" : w <= 40 ? "ttl m" : w <= 52 ? "ttl s" : "ttl xs";
+}
