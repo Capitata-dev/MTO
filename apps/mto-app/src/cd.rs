@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 /// 調べた盤。
@@ -20,11 +21,25 @@ struct Looked {
     lookup_error: Option<String>,
     /// MusicBrainz で調べたか（設定で調べないときは false）。
     looked_up: bool,
+    at: Instant,
+}
+
+/// つながらなかったときは、この間をおいて調べ直す。
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+impl Looked {
+    fn reusable(&self, disc_id: &str, lookup: bool) -> bool {
+        self.disc_id == disc_id
+            && self.looked_up == lookup
+            && (self.lookup_error.is_none() || self.at.elapsed() < RETRY_AFTER)
+    }
 }
 
 #[derive(Default)]
 pub struct CdState {
-    last: Mutex<Option<Arc<Looked>>>,
+    last: Arc<Mutex<Option<Arc<Looked>>>>,
+    /// 調べるのは一度に1つ。ホームと CD の画面が同時に聞きに来ても、MusicBrainz には1回だけ問い合わせる。
+    looking: Arc<Mutex<()>>,
     /// 取り込み中は true。同時に2つ走らせない。
     ripping: AtomicBool,
     cancel: Arc<AtomicBool>,
@@ -152,42 +167,59 @@ pub async fn cd_info(
     let library = settings.cd.dir.clone().or(settings.library.clone());
     let lookup = settings.cd.lookup;
     let format = settings.cd.format;
-    let cached = cd.last.lock().unwrap().clone();
-    let (view, looked) = blocking(move || {
+    let last = cd.last.clone();
+    let looking = cd.looking.clone();
+    let view = blocking(move || {
         let reader = CdReader::open(&drive).map_err(err)?;
         let toc = match reader.read_toc() {
             Ok(t) => t,
             Err(e) if e.to_string().contains("音楽の入っていない") => {
-                return Ok((DiscView::NoAudio, None));
+                return Ok(DiscView::NoAudio);
             }
-            Err(_) => return Ok((DiscView::NoDisc, None)),
+            Err(_) => return Ok(DiscView::NoDisc),
         };
         let disc_id = toc.musicbrainz_id();
-        let looked = match cached.filter(|l| l.disc_id == disc_id && l.looked_up == lookup) {
+        let cached = || {
+            last.lock()
+                .unwrap()
+                .clone()
+                .filter(|l| l.reusable(&disc_id, lookup))
+        };
+        let looked = match cached() {
             Some(l) => l,
             None if !lookup => Arc::new(Looked {
                 disc_id: disc_id.clone(),
                 releases: Vec::new(),
                 lookup_error: None,
                 looked_up: false,
+                at: Instant::now(),
             }),
             None => {
-                let (mut releases, lookup_error) = match musicbrainz::lookup(&toc) {
-                    Ok(r) => (r, None),
-                    Err(e) => (Vec::new(), Some(e.to_string())),
-                };
-                // 作曲者などは候補ごとにもう1回問い合わせる。MusicBrainz は1秒に1回までなので間を空ける。
-                // 取れなくても取り込みはできるので、失敗は無視する。
-                for r in releases.iter_mut().take(4) {
-                    std::thread::sleep(std::time::Duration::from_millis(1100));
-                    let _ = musicbrainz::add_details(r);
+                // ほかの呼び出しが調べている間は待ち、その結果を使う。
+                let _turn = looking.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(l) = cached() {
+                    l
+                } else {
+                    let (mut releases, lookup_error) = match musicbrainz::lookup(&toc) {
+                        Ok(r) => (r, None),
+                        Err(e) => (Vec::new(), Some(e.to_string())),
+                    };
+                    // 作曲者などは候補ごとにもう1回問い合わせる。MusicBrainz は1秒に1回までなので間を空ける。
+                    // 取れなくても取り込みはできるので、失敗は無視する。
+                    for r in releases.iter_mut().take(4) {
+                        std::thread::sleep(std::time::Duration::from_millis(1100));
+                        let _ = musicbrainz::add_details(r);
+                    }
+                    let l = Arc::new(Looked {
+                        disc_id: disc_id.clone(),
+                        releases,
+                        lookup_error,
+                        looked_up: true,
+                        at: Instant::now(),
+                    });
+                    *last.lock().unwrap() = Some(l.clone());
+                    l
                 }
-                Arc::new(Looked {
-                    disc_id: disc_id.clone(),
-                    releases,
-                    lookup_error,
-                    looked_up: true,
-                })
             }
         };
         let lib = library.as_deref().map(Path::new);
@@ -219,7 +251,8 @@ pub async fn cd_info(
                 }
             })
             .collect();
-        let (unknown_folder, unknown_existing) = folder_and_existing(None, &toc, &disc_id, lib, format);
+        let (unknown_folder, unknown_existing) =
+            folder_and_existing(None, &toc, &disc_id, lib, format);
         let view = DiscView::Ready {
             product: reader.product_name(),
             drive,
@@ -236,12 +269,9 @@ pub async fn cd_info(
             unknown_existing,
             lookup_error: looked.lookup_error.clone(),
         };
-        Ok((view, Some(looked)))
+        Ok(view)
     })
     .await?;
-    if let Some(l) = looked {
-        *cd.last.lock().unwrap() = Some(l);
-    }
     Ok(view)
 }
 
@@ -283,6 +313,7 @@ pub async fn cd_search(cd: State<'_, CdState>, drive: String, query: String) -> 
         releases: all,
         lookup_error: None,
         looked_up: true,
+        at: Instant::now(),
     }));
     Ok(ids)
 }

@@ -500,8 +500,9 @@ export function CdImport(props: {
             {query === null ? (
               <button type="button" className="c-btn text" onClick={() => setQuery("")}>{t.searchMore}</button>
             ) : (
+              <label className="c-field">
+              <Icon name="search" size={20} />
               <input
-                className="c-input"
                 autoFocus
                 value={query}
                 disabled={searching}
@@ -510,7 +511,7 @@ export function CdImport(props: {
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={async (e) => {
                   if (e.key === "Escape") setQuery(null);
-                  if (e.key !== "Enter" || !query.trim()) return;
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing || !query.trim()) return;
                   setSearching(true);
                   try {
                     const ids = await api.cdSearch(props.drive, query.trim());
@@ -526,6 +527,7 @@ export function CdImport(props: {
                   }
                 }}
               />
+              </label>
             )}
           </div>
         )}

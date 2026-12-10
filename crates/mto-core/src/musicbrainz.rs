@@ -93,17 +93,28 @@ fn agent() -> ureq::Agent {
 pub fn lookup(toc: &Toc) -> Result<Vec<CdRelease>, LookupError> {
     let id = toc.musicbrainz_id();
     let url = format!("https://musicbrainz.org/ws/2/discid/{id}");
-    let result = agent()
-        .get(&url)
-        .query("toc", toc.musicbrainz_toc())
-        .query("inc", "artist-credits recordings release-groups")
-        .query("cdstubs", "no")
-        .query("fmt", "json")
-        .call();
-    let mut resp = match result {
-        Ok(r) => r,
-        Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
-        Err(e) => return Err(LookupError::Network(e.to_string())),
+    let toc_text = toc.musicbrainz_toc();
+    // 混んでいる（503）ときは少し待って3回まで試す。
+    let mut wait = Duration::from_millis(1200);
+    let mut attempt = 0;
+    let mut resp = loop {
+        let result = agent()
+            .get(&url)
+            .query("toc", &toc_text)
+            .query("inc", "artist-credits recordings release-groups")
+            .query("cdstubs", "no")
+            .query("fmt", "json")
+            .call();
+        match result {
+            Ok(r) => break r,
+            Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
+            Err(ureq::Error::StatusCode(503)) if attempt < 2 => {
+                attempt += 1;
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            Err(e) => return Err(LookupError::Network(e.to_string())),
+        }
     };
     let body: Value = serde_json::from_reader(resp.body_mut().as_reader())
         .map_err(|e| LookupError::Format(e.to_string()))?;

@@ -747,7 +747,7 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .map .d { color: var(--text-3); text-align: right; }
 .map > div.x .t, .map > div.x .d { color: #e8b44b; }
 .cdp .cds { margin-top: 10px; }
-.cdp .cds .c-input { width: 320px; max-width: 100%; }
+.cdp .cds .c-field { width: 320px; max-width: 100%; }
 .cvb { display: flex; gap: 8px; }
 .sum { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
 .sum .t-sub { font-size: 13px; }
