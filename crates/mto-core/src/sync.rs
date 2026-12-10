@@ -424,7 +424,13 @@ pub fn execute_with(
             total,
             track: item.track,
             dest: &item.dest,
-            bytes: track.size,
+            // 全体の量（`bytes_to_send`）と同じ数え方にする。元の大きさで足すと、変換して小さくなる曲や
+            // 機器にもうある曲（Adopt）の分だけ全体を超え、曲が残っているのに 100% になる。
+            bytes: if item.action == Action::Adopt {
+                0
+            } else {
+                format::estimate_size(track, &item.decision)
+            },
         });
         let result: io::Result<u64> = if item.action == Action::Adopt {
             Ok(track.size)
