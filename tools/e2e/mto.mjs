@@ -305,6 +305,24 @@ export async function mouse(type, x, y, buttons = 0) {
   await c.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
 }
 
+/** 本物の右クリック。 */
+export async function rightClick(q) {
+  const p = await evaluate(`mto.center(${JSON.stringify(q)})`);
+  const c = await cdp();
+  await mouse("mouseMoved", p.x, p.y);
+  for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+}
+
+/** 本物のキー（Tab・Escape・Enter・矢印など）。shift で Shift を押しながら。 */
+export async function press(key, { shift = false } = {}) {
+  const codes = { Tab: 9, Enter: 13, Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+  const c = await cdp();
+  const base = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: codes[key] ?? 0, modifiers: shift ? 8 : 0 };
+  await c.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+  if (key === "Enter" || key === " ") await c.send("Input.dispatchKeyEvent", { type: "char", text: key === "Enter" ? "\r" : " ", ...base });
+  await c.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+
 /** 要素 a から要素 b へドラッグする（どちらも mto.find に渡す文字か CSS セレクター）。 */
 export async function drag(a, b) {
   const p = await evaluate(`mto.center(${JSON.stringify(a)})`);
@@ -434,7 +452,7 @@ const commands = {
 };
 
 /** シナリオ（scenarios/*.mjs）に渡すもの。 */
-export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, drag, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
+export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, drag, rightClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...args] = process.argv.slice(2);
