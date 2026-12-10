@@ -184,7 +184,20 @@ export function App() {
       // 最初の一度だけ、つながっている登録済みの機器を選んでおく。
       const first = autoSelected.current ? undefined : ds.find((d) => d.connected && d.settings);
       if (first) autoSelected.current = true;
-      setSelected((cur) => (cur && ds.some((d) => deviceKey(d) === cur) ? cur : first ? deviceKey(first) : null));
+      // 外した機器の欄は閉じ、ほかにつながっている機器があればそちらを出す（同期中に外れたときは結果を見せるため残す）。
+      const gone = new Set([...(before ?? [])].filter((k) => !now.has(k)));
+      const s = syncRef.current;
+      const busyKey = s && !s.outcome && !s.error ? s.deviceKey : null;
+      const other = ds.find((d) => d.connected && d.settings);
+      setSelected((cur) => {
+        if (cur && gone.has(cur) && cur !== busyKey) return other ? deviceKey(other) : null;
+        return cur && ds.some((d) => deviceKey(d) === cur) ? cur : first ? deviceKey(first) : null;
+      });
+      // 登録の画面を出したまま機器を外したら、その画面も閉じる。
+      setRegistering((r) => {
+        const sid = r?.mode === "new" ? r.device.info?.stable_id : undefined;
+        return sid && !ds.some((d) => d.connected && d.info?.stable_id === sid) ? null : r;
+      });
       // 登録していない機器が新しくつながったら、一度だけ登録の画面を出す。
       const fresh = ds.find((d) => d.connected && !d.settings && d.info && !prompted.current.has(d.info.stable_id));
       if (fresh?.info) {
