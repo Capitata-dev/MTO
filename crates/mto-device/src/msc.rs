@@ -44,8 +44,10 @@ pub fn free_bytes(root: &str) -> Option<u64> {
 /// 問い合わせに何十秒も応えないことがあるため、これを過ぎたら飛ばす。
 const QUERY_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// 問い合わせ中のドライブ文字。応えないドライブに、続けて問い合わせを重ねないために使う。
-static PENDING: Mutex<u32> = Mutex::new(0);
+/// 問い合わせ中のドライブ文字と、問い合わせを始めた時刻。応えないドライブに、続けて問い合わせを重ねないために使う。
+/// 飛ばすのは時間切れを過ぎても応えないドライブだけ。たまたま別の問い合わせと重なっただけのドライブは、
+/// 飛ばすと「見つかりません」になる（登録の途中で 5 秒ごとの見回りと重なったときなど）ので、もう一度問い合わせる。
+static PENDING: Mutex<[Option<Instant>; 26]> = Mutex::new([None; 26]);
 
 /// 今見えているドライブを全部返す。読めないドライブ（空の CD など）と、
 /// 時間内に応えないドライブは飛ばす。
@@ -56,19 +58,26 @@ pub fn list_volumes() -> Vec<Volume> {
         if mask & (1 << i) == 0 {
             continue;
         }
-        let bit = 1u32 << i;
+        let slot = i as usize;
+        let started = Instant::now();
         {
             let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-            if *p & bit != 0 {
-                continue; // 前の問い合わせがまだ返っていない。
+            if p[slot].is_some_and(|t| t.elapsed() >= QUERY_TIMEOUT) {
+                continue; // 前の問い合わせが時間切れを過ぎても返っていない。
             }
-            *p |= bit;
+            if p[slot].is_none() {
+                p[slot] = Some(started);
+            }
         }
         let root = format!("{}:\\", (b'A' + i as u8) as char);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let _ = tx.send(query(&root));
-            *PENDING.lock().unwrap_or_else(|e| e.into_inner()) &= !bit;
+            let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            // 自分が始めた印だけを消す（重なった問い合わせが先に終わっても、遅いほうの印は残す）。
+            if p[slot] == Some(started) {
+                p[slot] = None;
+            }
         });
         waits.push(rx);
     }
