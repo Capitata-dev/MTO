@@ -93,3 +93,16 @@ node tools/e2e/mto.mjs run tools/e2e/audit-all.mjs
 - `summary.md`：まとめ。
 
 決まりはデザイン案の「操作の決まり（新しい構成）」の板。
+
+## 表記の点検
+
+```
+node tools/e2e/wording.mjs
+```
+
+`design/ui-text.md` の「書き方」と言葉の決まりに合っているかを見る。結果は `target/e2e/audit/wording.md`。
+
+- text.ts の日本語の文言と、`audit-all.mjs` が残した画面の文字（`<画面>-text.json`）の決まり違い（「〜してください」、数字と単位の間、「·」の前後、「デバイス」「キュー」など）。
+- 同じ意味の言葉の揺れ、「…」ありとなしの揺れ。
+- どこからも使われていない text.ts のキー。
+- ui-text.md（と ui-text-v4.md）にない文言。

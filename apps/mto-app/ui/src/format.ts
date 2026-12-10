@@ -45,8 +45,13 @@ export function duration(secs: number): string {
 }
 
 /** プレイリストの長さ。「2時間04分」「35分」「2 hr 4 min」。 */
+/** 分の数。1分に満たなくても曲があれば「1分」にする（「0分」と出さない）。 */
+export function minutesOf(ms: number): number {
+  return ms > 0 ? Math.max(1, Math.round(ms / 60_000)) : 0;
+}
+
 export function lengthText(ms: number): string {
-  const m = Math.round(ms / 60_000);
+  const m = minutesOf(ms);
   const h = Math.floor(m / 60);
   const mm = m % 60;
   if (isJa) return h > 0 ? `${h}時間${String(mm).padStart(2, "0")}分` : `${mm}分`;

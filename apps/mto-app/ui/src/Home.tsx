@@ -210,8 +210,9 @@ export function Home(p: HomeProps) {
       <section className="row">
         <div className="rh">
           <h2 className="rt">{t.playlists}</h2>
-          {p.playlists && <span className="t-sub tnum">{t.playlistsN(count(p.playlists.length))}</span>}
-          <button type="button" className="c-btn text" onClick={p.onSeePlaylists}>{t.seeAll}</button>
+          {/* まだ 1 つもないときは「0つ」も「すべて見る」も出さない（機器の欄のアルバムと同じ）。 */}
+          {!!p.playlists?.length && <span className="t-sub tnum">{t.playlistsN(count(p.playlists.length))}</span>}
+          {!!p.playlists?.length && <button type="button" className="c-btn text" onClick={p.onSeePlaylists}>{t.seeAll}</button>}
         </div>
         <div className="strip">
           <button type="button" className="alb" onClick={p.onNewPlaylist}>

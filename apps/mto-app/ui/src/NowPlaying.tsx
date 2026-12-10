@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, type AlbumView, type PlayerView, type QueueItem, type QueueView, type Repeat } from "./api";
 import { seekKeys, VolumeButton } from "./PlayBar";
-import { count, duration } from "./format";
+import { count, duration, minutesOf } from "./format";
 import { Icon, IconButton } from "./ui";
 import { t } from "./text";
 import { startDrag, useDropTarget } from "./drag";
@@ -168,7 +168,7 @@ function Queue({ q, covers, source, onChange, onJump }: { q: QueueView; covers: 
   const next = rest.filter(({ it }) => it.next);
   const from = rest.filter(({ it }) => !it.next);
   const left = q.items.slice(cur);
-  const minutes = Math.round(left.reduce((s, x) => s + x.len_ms, 0) / 60_000);
+  const minutes = minutesOf(left.reduce((s, x) => s + x.len_ms, 0));
   // 行の並べ替え：押したまま動かし、離した行の場所へ移す。
   const [listRef] = useDropTarget<HTMLDivElement>(
     (d) => d.kind === "queue",

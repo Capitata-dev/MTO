@@ -76,7 +76,7 @@ export function Playlists(props: {
           {props.lists && <span className="t-sub tnum">{t.playlistsCount(count(lists.length))}</span>}
         </div>
         <div className="h8">
-          <Button icon="autorenew" iconSize={16} onClick={props.onNewAuto}>{t.newAutoPlaylist}</Button>
+          <Button icon="autorenew" iconSize={16} onClick={props.onNewAuto}>{t.newAutoAlbum}</Button>
           <Button icon="add" iconSize={16} onClick={props.onNew}>{t.newPlaylist}</Button>
         </div>
       </div>

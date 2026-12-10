@@ -465,7 +465,7 @@ struct TrackView {
 
 #[derive(Serialize)]
 struct AlbumDetail {
-    /// 形式の一覧（`FLAC · 24 bit / 96 kHz` など。混ざっていれば複数）。
+    /// 形式の一覧（`FLAC · 96 kHz / 24 bit` など。再生中の画面と同じ順。混ざっていれば複数）。
     formats: Vec<String>,
     location: String,
     tracks: Vec<TrackView>,
@@ -474,7 +474,7 @@ struct AlbumDetail {
 fn format_text(t: &library::Track) -> String {
     let name = format!("{:?}", t.format).to_uppercase();
     match (t.bit_depth, t.sample_rate) {
-        (Some(b), Some(r)) => format!("{name} · {b} bit / {} kHz", khz(r)),
+        (Some(b), Some(r)) => format!("{name} · {} kHz / {b} bit", khz(r)),
         (None, Some(r)) => format!("{name} · {} kHz", khz(r)),
         _ => name,
     }

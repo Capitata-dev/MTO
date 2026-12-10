@@ -3,7 +3,7 @@
 // 形式・場所などの細かい情報は「アルバムの情報」（ほかの操作 › プロパティ）に寄せる。
 import { useEffect, useState } from "react";
 import { api, type AlbumDetail as Detail, type AlbumView } from "./api";
-import { count, duration } from "./format";
+import { count, duration, minutesOf } from "./format";
 import { useTint } from "./NowPlaying";
 import { Icon, IconButton, Message, ttlClass, useFade } from "./ui";
 import { t } from "./text";
@@ -37,7 +37,7 @@ export function AlbumDetail(props: {
     api.albumDetail(album.key).then(setDetail, (e) => setError(String(e)));
   }, [album.key]);
 
-  const meta = [t.songsN(count(album.tracks)), t.minutes(count(Math.round(album.duration_ms / 60000))), ...(detail?.formats ?? [])].join(" · ");
+  const meta = [t.songsN(count(album.tracks)), t.minutes(count(minutesOf(album.duration_ms))), ...(detail?.formats ?? [])].join(" · ");
   const coverMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     props.onMenu(e, null, album.title);

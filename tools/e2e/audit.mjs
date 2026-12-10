@@ -139,11 +139,28 @@ export const PROBE = String.raw`(() => {
 export async function audit(t, screen) {
   const dir = OUT(t.ROOT);
   fs.mkdirSync(dir, { recursive: true });
+  // 枠を描く前の、そのままの画面（見た目の確認用）。
+  await t.screenshot(path.join(dir, `${screen}-clean.png`));
   const r = await t.evaluate(PROBE);
   await t.sleep(50);
   await t.screenshot(path.join(dir, `${screen}.png`));
   await t.evaluate("window.__auditClear?.(), true");
   fs.writeFileSync(path.join(dir, `${screen}.json`), JSON.stringify(r, null, 1));
+  // 画面に出ている文字（表記の点検 wording.mjs が使う）。見えている文字のかたまりと、読み上げ・ツールチップ・入力欄の説明。
+  const texts = await t.evaluate(String.raw`(() => {
+    const out = new Set();
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const el = n.parentElement;
+      if (!el || !n.data.trim()) continue;
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (!r.width || !r.height || cs.visibility === "hidden" || cs.display === "none") continue;
+      out.add(el.innerText?.trim() && el.children.length === 0 ? el.innerText.trim() : n.data.trim());
+    }
+    for (const el of document.querySelectorAll("[aria-label], [title], [placeholder]")) for (const a of ["aria-label", "title", "placeholder"]) { const v = el.getAttribute(a); if (v) out.add(v.trim()); }
+    return [...out].filter((s) => /[ぁ-んァ-ン一-龠]/.test(s));
+  })()`);
+  fs.writeFileSync(path.join(dir, `${screen}-text.json`), JSON.stringify(texts, null, 1));
   const bad = r.items.filter((a) => a.problems.length).length + r.fake.length;
   console.log(`  ${screen}: 押せるもの ${r.items.length}（ドラッグ元 ${r.items.filter((a) => a.kind === "drag").length}）、問題 ${bad}`);
   return r;
@@ -153,7 +170,7 @@ export async function audit(t, screen) {
 export function summarize(root) {
   const dir = OUT(root);
   const rows = [];
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !/-(tab|hover)\.json$/.test(f))) {
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !/-(tab|hover|text)\.json$/.test(f))) {
     const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
     const screen = f.replace(/\.json$/, "");
     for (const a of [...r.items, ...r.fake]) for (const p of a.problems ?? []) rows.push({ screen, p: p.split(":")[0].replace(/\(.*\)/, ""), detail: p, name: a.name, path: a.path, size: `${a.w}×${a.h}` });

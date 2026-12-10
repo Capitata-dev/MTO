@@ -619,7 +619,7 @@ export function App() {
         "gap",
         ...(checks.length > 0 ? ([{ icon: "sync", label: t.syncTo, checks }, "gap"] as MenuItem[]) : []),
         { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(key, []) },
-        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: key, ids: [], title: album.title }) },
+        { icon: "info", label: t.albumInfoMenu, kb: "Alt+Enter", onClick: () => setPropsOf({ album: key, ids: [], title: album.title }) },
       ],
     });
   };
@@ -640,7 +640,7 @@ export function App() {
         ...playItems(null, [id]),
         "gap",
         { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(null, [id]) },
-        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [id], title }) },
+        { icon: "info", label: t.songInfoMenu, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [id], title }) },
       ],
     });
   // プレイリストの中身の行。曲のメニューに「このプレイリストから外す」を足す。
@@ -665,7 +665,7 @@ export function App() {
         { icon: "playlist_remove", label: t.removeFromPlaylist, kb: "Delete", onClick: () => void removeAt(p, index) },
         "gap",
         { icon: "folder_open", label: t.showInExplorer, onClick: () => void api.reveal(null, [song.id]) },
-        { icon: "info", label: t.properties, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [song.id], title: song.title }) },
+        { icon: "info", label: t.songInfoMenu, kb: "Alt+Enter", onClick: () => setPropsOf({ album: null, ids: [song.id], title: song.title }) },
       ],
     });
   };

@@ -138,7 +138,7 @@ export function Library(props: {
         <div className="c-state c-center">
           <Icon name={missing ? "folder_off" : "library_music"} size={40} className={missing ? "err" : undefined} />
           <h1 className="t-head">{missing ? t.folderNotFound : t.chooseLibrary}</h1>
-          <p className="t-sub">{missing ? t.folderNotFoundSub(props.libraryPath ?? "") : t.chooseLibrarySub}</p>
+          {missing && <p className="t-sub">{t.folderNotFoundSub(props.libraryPath ?? "")}</p>}
           <div className="h8" style={{ marginTop: 8 }}>
             {missing && <Button onClick={props.onReload}>{t.reloadShort}</Button>}
             <Button kind={missing ? undefined : "primary"} onClick={chooseFolder}>{missing ? t.changeFolder : t.chooseFolder}</Button>

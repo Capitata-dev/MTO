@@ -1,6 +1,6 @@
 // おすすめのまとめ（すべての曲・最近追加した曲・しばらく聴いていない曲）。押してもすぐには流さず、
 // プレイリストと同じように曲の一覧を開く。並びはアルバムの画面と同じ：左にジャケット（2×2）と再生の操作、右に曲の一覧。
-import { count, duration } from "./format";
+import { count, duration, minutesOf } from "./format";
 import type { SongRow } from "./api";
 import { Icon, IconButton, ttlClass, useFade } from "./ui";
 import { t } from "./text";
@@ -23,7 +23,7 @@ export function MixDetail(props: {
   const heroFade = useFade<HTMLElement>();
   const listFade = useFade<HTMLElement>();
   const keys = [...new Set(props.songs.map((s) => s.album_key))].slice(0, 4);
-  const minutes = Math.round(props.songs.reduce((n, s) => n + s.duration_ms, 0) / 60000);
+  const minutes = minutesOf(props.songs.reduce((n, s) => n + s.duration_ms, 0));
   const has = props.songs.length > 0;
 
   return (

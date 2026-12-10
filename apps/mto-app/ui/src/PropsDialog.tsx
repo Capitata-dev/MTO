@@ -130,7 +130,7 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
 
   return (
     <Dialog
-      title={t.propsTitle}
+      title={props.album ? t.albumInfoTitle : t.songInfoTitle}
       sub={sub}
       width={600}
       busy={busy}
