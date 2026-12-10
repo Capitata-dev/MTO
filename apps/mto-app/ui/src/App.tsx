@@ -25,7 +25,7 @@ import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, t
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
-import { CdImport } from "./CdImport";
+import { CdImport, type CdCtl, type CdStatus } from "./CdImport";
 import { bytesText, count } from "./format";
 import { kindIcon, t } from "./text";
 
@@ -114,6 +114,11 @@ export function App() {
   const autoSelected = useRef(false);
   const statusSeq = useRef(0);
   const [pops, setPops] = useState<Pop[]>([]);
+  // CD の取り込み：画面を離れても続ける。そのあいだは右下のポップに様子を出す。
+  const [cdStatus, setCdStatus] = useState<CdStatus | null>(null);
+  const [cdPopHidden, setCdPopHidden] = useState(false);
+  const cdCtl = useRef<CdCtl | null>(null);
+  useEffect(() => setCdPopHidden(false), [cdStatus?.kind]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [player, setPlayer] = usePlayer();
   // 今流しているアルバムやプレイリストの名前（再生中の画面の「{name} から」）。
@@ -876,9 +881,7 @@ export function App() {
             }}
             onEditDevice={(d) => setRegistering({ device: d, mode: "edit" })}
           />)
-        ) : view.kind === "cd" && cdDrive ? (
-          withBack(<CdImport drive={cdDrive.drive} product={cdDrive.name} hasLibrary={!!settings?.library} lookup={settings?.cd.lookup !== false} reimport={!!settings?.cd.reimport} onImported={() => void loadLibrary(true, true)} onReview={() => { home(); setReviewAt(0); }} onClose={home} />)
-        ) : view.kind === "album" && openAlbum ? (
+        ) : view.kind === "cd" && cdDrive ? null : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}
             onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
@@ -952,6 +955,30 @@ export function App() {
               if (a) setPropsOf({ album: key, ids: [], title: a.title });
             }}
           />
+        )}
+
+        {cdDrive && (view.kind === "cd" || cdStatus) && (
+          <div style={{ display: view.kind === "cd" ? "contents" : "none" }}>
+            {withBack(
+              <CdImport
+                drive={cdDrive.drive}
+                product={cdDrive.name}
+                hasLibrary={!!settings?.library}
+                lookup={settings?.cd.lookup !== false}
+                reimport={!!settings?.cd.reimport}
+                onImported={() => void loadLibrary(true, true)}
+                onReview={() => { home(); setReviewAt(0); }}
+                onClose={home}
+                onStatus={setCdStatus}
+                onFinished={(f) => {
+                  if (viewRef.current.kind === "cd") return;
+                  const key = `cd-done-${Date.now()}`;
+                  setPops((ps) => [...ps, { kind: "cd-done", key, ...f }]);
+                }}
+                ctl={cdCtl}
+              />,
+            )}
+          </div>
         )}
 
         {reviewOpen && newSongs && (
@@ -1061,7 +1088,12 @@ export function App() {
       {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
 
       <Pops
-        pops={pops}
+        pops={cdStatus && view.kind !== "cd" && !cdPopHidden ? [...pops, { kind: "cd", key: "cd" }] : pops}
+        cd={cdStatus}
+        onOpenCd={() => setView({ kind: "cd" })}
+        onCancelCd={() => cdCtl.current?.cancel()}
+        onFinishCd={() => cdCtl.current?.finishBatch()}
+        onReviewCd={() => setReviewAt(0)}
         busy={false /* ほかの機器の同期中に押すと同期待ちに並ぶ */}
         progress={(key) =>
           sync && sync.deviceKey === key && !sync.outcome && !sync.error
@@ -1090,7 +1122,7 @@ export function App() {
           setSync((s) => (s ? { ...s, canceling: true } : s));
           void api.cancelSync();
         }}
-        onDismiss={dismissPop}
+        onDismiss={(key) => (key === "cd" ? setCdPopHidden(true) : dismissPop(key))}
       />
 
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}

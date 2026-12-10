@@ -11,6 +11,27 @@ import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
 
+/** 画面を離れているあいだ、右下のポップに出す様子。 */
+export type CdStatus =
+  | { kind: "running"; title: string | null; done: number; total: number; pct: number; minLeft: number | null; canceling: boolean }
+  /** 読めない曲で止まった（連続取り込みでないとき）。 */
+  | { kind: "paused"; track: number }
+  /** 連続取り込みで、次の盤を待っている。 */
+  | { kind: "waiting" };
+
+/** ポップから画面の操作を呼ぶ。 */
+export interface CdCtl {
+  cancel: () => void;
+  finishBatch: () => void;
+}
+
+/** 1枚を取り込み終えたとき。 */
+export interface CdFinished {
+  title: string | null;
+  tracks: number;
+  review: boolean;
+}
+
 interface Run {
   order: number[];
   rows: Record<number, RowState>;
@@ -78,6 +99,9 @@ export function CdImport(props: {
   /** 要確認の CD を確かめる（増えた曲の確認を開く）。 */
   onReview: () => void;
   onClose: () => void;
+  onStatus: (s: CdStatus | null) => void;
+  onFinished: (f: CdFinished) => void;
+  ctl: React.MutableRefObject<CdCtl | null>;
 }) {
   const [disc, setDisc] = useState<DiscView | null>(null);
   const [release, setRelease] = useState<string | null>(null);
@@ -250,6 +274,8 @@ export function CdImport(props: {
     // 1枚を取り込み終えた。今日の一覧に足し、連続取り込みならトレーを開く。
     if (disc?.state === "ready") {
       const rel = disc.releases.find((r) => r.release_id === relId) ?? null;
+      const tracks = order.length - skipped.length;
+      props.onFinished({ title: rel?.title ?? null, tracks, review: !rel || skipped.length > 0 });
       addToday({
         id: disc.disc_id,
         release: relId,
@@ -309,6 +335,46 @@ export function CdImport(props: {
     if (disc.state === "ready") autoStart(disc, release);
     else if (trayOpen === false) void eject();
   }, [continuous]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 進み具合：済んだ曲の数・割合・残りの分。 */
+  const progressOf = (r: Run) => {
+    const doneN = r.order.filter((n) => r.rows[n] === "done").length;
+    const total = r.order.reduce((a, n) => a + secsOf(n), 0);
+    const done = r.doneSecs + (r.current ? secsOf(r.current) * r.ratio : 0);
+    const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+    let minLeft: number | null = null;
+    const from = r.marks.length === 2 ? r.marks[0] : null;
+    if (!r.ended && from && from.done > 0 && done > from.done) {
+      const rate = (done - from.done) / ((Date.now() - from.t) / 1000);
+      minLeft = Math.max(1, Math.ceil((total - done) / rate / 60));
+    }
+    return { doneN, pct, minLeft };
+  };
+
+  const cancel = () => {
+    setRun((r) => (r ? { ...r, canceling: true } : r));
+    void api.cdCancel();
+  };
+  const finishBatch = () => {
+    setContinuous(false);
+    if (today.length - batchFrom > 0) setFinished(true);
+  };
+  props.ctl.current = { cancel, finishBatch };
+
+  // 画面を離れても取り込みは続く。そのあいだの様子を知らせる。
+  let status: CdStatus | null = null;
+  if (running && run) {
+    const p = progressOf(run);
+    const relNow = disc?.state === "ready" ? disc.releases.find((r) => r.release_id === release) : undefined;
+    status = { kind: "running", title: relNow?.title ?? null, done: p.doneN, total: run.order.length, pct: Math.floor(p.pct), minLeft: p.minLeft, canceling: run.canceling };
+  } else if (run?.paused) {
+    status = { kind: "paused", track: run.paused.track };
+  } else if (continuous && !finished) {
+    status = { kind: "waiting" };
+  }
+  const statusKey = JSON.stringify(status);
+  useEffect(() => props.onStatus(status), [statusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => props.onStatus(null), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- 表示 ----
   const sw = <span className="sw3">{t.continuousImport}<Switch checked={continuous} label={t.continuousImport} stateText={[t.on, t.off]} onChange={setContinuous} /></span>;
@@ -426,7 +492,7 @@ export function CdImport(props: {
             <div className="ttl">{head}</div>
             <div className="row2">
               {continuous && (
-                <Button className="w1" onClick={() => { setContinuous(false); if (batch.length > 0) setFinished(true); }}>{t.finishBatch}</Button>
+                <Button className="w1" onClick={finishBatch}>{t.finishBatch}</Button>
               )}
               {sw}
             </div>
@@ -448,20 +514,7 @@ export function CdImport(props: {
   const paused = run?.paused ?? null;
   const cover = release ? covers[release] : null;
 
-  let doneN = 0;
-  let pct = 0;
-  let minLeft: number | null = null;
-  if (run) {
-    doneN = run.order.filter((n) => run.rows[n] === "done").length;
-    const total = run.order.reduce((a, n) => a + secsOf(n), 0);
-    const done = run.doneSecs + (run.current ? secsOf(run.current) * run.ratio : 0);
-    pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
-    const from = run.marks.length === 2 ? run.marks[0] : null;
-    if (running && from && from.done > 0 && done > from.done) {
-      const rate = (done - from.done) / ((Date.now() - from.t) / 1000);
-      minLeft = Math.max(1, Math.ceil((total - done) / rate / 60));
-    }
-  }
+  const { doneN, pct, minLeft } = run ? progressOf(run) : { doneN: 0, pct: 0, minLeft: null };
 
   const titleOf = (n: number) => rel?.tracks.find((x) => x.number === n)?.title ?? t.trackN(n);
   const stateOf = (n: number): RowState | null => run?.rows[n] ?? (existing.has(n) ? "done" : null);
@@ -554,7 +607,7 @@ export function CdImport(props: {
 
         <div className="row2">
           {running ? (
-            <Button className="w1" disabled={run.canceling} onClick={() => { setRun((r) => (r ? { ...r, canceling: true } : r)); void api.cdCancel(); }}>
+            <Button className="w1" disabled={run.canceling} onClick={cancel}>
               {run.canceling ? t.cancelingSync : t.abort}
             </Button>
           ) : paused ? (
