@@ -1,16 +1,26 @@
 // 機器の登録（新しい機器）と、機器の設定（登録済みの機器）。同じ画面で、下のボタンだけが変わる。
-// 同期の対象はここでは選ばない（機器パネルの「同期の対象」で選ぶ）。新しい機器は「まだありません」から始まる。
+// 同期の対象は「ドラッグして入れたアルバム」か「すべてのアルバム」。新しい機器はドラッグしたアルバムだけで、空から始まる。
 import { useEffect, useState } from "react";
-import { api, type DeviceKind, type DeviceSettings, type DeviceView, type FolderLayout, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName } from "./api";
+import { api, type DeviceKind, type DeviceSettings, type DeviceView, type FolderLayout, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName, type Scope } from "./api";
 import { bytesText, count } from "./format";
 import { Button, Dialog, Disclosure, Field, Message, Radio, Select } from "./ui";
-import { folderLayoutExample, folderLayoutLabel, infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, t } from "./text";
+import { folderLayoutExample, folderLayoutLabel, infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, scopeLabel, t } from "./text";
 
 const KINDS: DeviceKind[] = ["android", "dap", "dap-dsd", "mp3-player"];
 const PRESETS: PresetName[] = ["original", "flac", "mp3", "opus"];
 const ENCODINGS: InfoEncoding[] = ["utf8", "shift-jis", "source", "none"];
 const ON_CONNECT: OnConnect[] = ["nothing", "show", "auto"];
 const LAYOUTS: FolderLayout[] = ["artist-album", "album", "flat", "same-as-library"];
+const SCOPES: Scope["kind"][] = ["albums", "all"];
+
+/**
+ * 保存する同期の対象。種類が変わらなければ今のまま。
+ * 「すべて」から「ドラッグしたアルバム」に戻すときは、機器にもう入っているアルバムを残す（空にすると次の同期で全部消える）。
+ */
+function nextScope(cur: Scope | undefined, kind: Scope["kind"], onDevice: string[]): Scope {
+  if (cur && cur.kind === kind) return cur;
+  return kind === "all" ? { kind: "all" } : { kind: "albums", albums: onDevice };
+}
 
 export function RegisterDialog(props: {
   device: DeviceView;
@@ -27,6 +37,8 @@ export function RegisterDialog(props: {
   const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
   const [layout, setLayout] = useState<FolderLayout>(existing?.layout ?? "artist-album");
   const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
+  // ふだんはドラッグしたアルバムだけを送る。すべてを送るのはここで選んだときだけ。
+  const [scopeKind, setScopeKind] = useState<Scope["kind"]>(existing?.scope.kind ?? "albums");
   const [candidates, setCandidates] = useState<MusicDirCandidate[]>([]);
   const [folder, setFolder] = useState(existing?.music_dir ?? "");
   const [busy, setBusy] = useState(false);
@@ -59,7 +71,7 @@ export function RegisterDialog(props: {
       music_dir: musicDir,
       info_encoding: infoEncoding,
       layout,
-      scope: existing?.scope ?? { kind: "albums", albums: [] },
+      scope: nextScope(existing?.scope, scopeKind, existing?.last_seen?.synced_albums ?? []),
       on_connect: onConnect,
       last_sync: existing?.last_sync ?? null,
       last_seen: existing?.last_seen ?? null,
@@ -127,6 +139,10 @@ export function RegisterDialog(props: {
             </span>
           </div>
           <div className="f brk">
+            <span className="k">{t.syncWhat}</span>
+            <Select<Scope["kind"]> width="w2" value={scopeKind} label={t.syncWhat} onChange={setScopeKind} options={SCOPES.map((s) => [s, scopeLabel[s]])} />
+          </div>
+          <div className="f">
             <span className="k">{t.whenConnected}</span>
             <Select<OnConnect> width="w2" value={onConnect} label={t.whenConnected} onChange={setOnConnect} options={ON_CONNECT.map((o) => [o, onConnectLabel[o]])} />
           </div>

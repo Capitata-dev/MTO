@@ -283,6 +283,7 @@ const ja = {
   notNow: "あとで",
   setUpDone: "登録",
   whenConnected: "接続したとき",
+  syncWhat: "同期するアルバム",
   folderLayout: "フォルダー構成",
   layoutExample: (path: string) => `例：${path}`,
   // 接続時と自動同期の通知
@@ -814,6 +815,7 @@ const en: Text = {
   notNow: "Not now",
   setUpDone: "Set up",
   whenConnected: "When connected",
+  syncWhat: "Albums to sync",
   folderLayout: "Folder layout",
   layoutExample: (path: string) => `Example: ${path}`,
   connectedPop: (device) => `${device} connected`,
@@ -1120,6 +1122,11 @@ export const presetLabel: Record<PresetName, [string, string]> = isJa
 export const onConnectLabel: Record<OnConnect, string> = isJa
   ? { nothing: "何もしない", show: "同期の内容を表示", auto: "自動で同期" }
   : { nothing: "Do nothing", show: "Show sync summary", auto: "Sync automatically" };
+
+/** 同期するアルバム（Scope の種類）。 */
+export const scopeLabel: Record<"albums" | "all", string> = isJa
+  ? { albums: "ドラッグして入れたアルバム", all: "すべてのアルバム" }
+  : { albums: "Albums you drag in", all: "All albums" };
 
 export const folderLayoutLabel: Record<FolderLayout, string> = isJa
   ? { "artist-album": "アーティスト › アルバム › 曲", album: "アルバム › 曲", flat: "フォルダーを分けない", "same-as-library": "ライブラリと同じ構成" }
