@@ -1,15 +1,11 @@
-// 中央：アルバムの一覧。機器を選んでいるときは、その機器との同期状態をジャケット右下の印で見せる。
-// ジャケットを押すとアルバムの詳細を開く。印を押すと同期の対象に入れたり外したりする。
-import { useEffect, useMemo, useRef, useState } from "react";
-import { tiltPress, useReorder } from "./motion";
+// ライブラリのフォルダーをまだ選んでいないとき・見つからないとき・読み込みを始める前の画面。
+// アルバムの一覧はホーム（Home.tsx）と「すべて見る」（ListView）が受け持つ。
+import { useEffect, useRef, useState } from "react";
 import { openDialog } from "./host";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
-import { bytesText, count } from "./format";
-import { albumRatio, GlideBar, type SyncState } from "./SyncView";
-import { Button, Icon, Seg, Select } from "./ui";
+import { Button, Icon } from "./ui";
 import { t } from "./text";
 
-export type Filter = "all" | "synced" | "adding" | "out";
 export type Sort = "artist" | "album" | "added" | "year";
 
 /** 機器ごとのアルバムの状態。つながっていれば機器を調べた結果、つながっていなければ最後に見たときの記録と同期の対象から。 */
@@ -83,55 +79,18 @@ export function Cover({ url, title, out, size }: { url: string | null | undefine
 }
 
 export function Library(props: {
-  library: LibraryView | null;
   libState: "idle" | "loading" | "error";
-  libError: string | null;
-  query: string;
-  device: DeviceView | null;
-  status: DeviceStatus | null;
-  sync: SyncState | null;
-  covers: Record<string, string | null>;
-  filter: Filter;
-  sort: Sort;
   hasLibraryFolder: boolean;
   libraryPath: string | null;
-  onFilter: (f: Filter) => void;
-  onSort: (s: Sort) => void;
-  onOpen: (key: string) => void;
-  /** 右クリック（メニューキー）とAlt+Enter（プロパティ）。 */
-  onAlbumMenu: (e: React.MouseEvent, key: string) => void;
-  onAlbumProps: (key: string) => void;
   onChooseLibrary: (path: string) => void;
   onReload: () => void;
-  onToggle: (key: string, include: boolean) => void;
 }) {
-  const { library, device, status, sync, covers, filter } = props;
-  const registered = !!device?.settings;
-  const stateOf = (a: AlbumView) => albumState(a.key, device, status);
-
-  const grid = useRef<HTMLDivElement>(null);
-  const albums = useMemo(() => {
-    const q = props.query.trim().toLowerCase();
-    const list = (library?.albums ?? []).filter((a) => {
-      if (q && !`${a.title} ${a.artist}`.toLowerCase().includes(q)) return false;
-      if (!registered) return true;
-      const s = stateOf(a);
-      if (filter === "synced") return s === "in" || s === "kept";
-      if (filter === "adding") return s === "add";
-      if (filter === "out") return s === "out";
-      return true;
-    });
-    return sortAlbums(list, props.sort);
-  }, [library, props.query, filter, props.sort, status, device]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 絞り込みと並べ替えで、ジャケットが新しい場所へすべる。
-  useReorder(grid, `${props.filter}|${props.sort}`);
-
   const chooseFolder = async () => {
     const dir = await openDialog({ directory: true, multiple: false });
     if (typeof dir === "string") props.onChooseLibrary(dir);
   };
 
-  if (!props.hasLibraryFolder || (props.libState === "error" && !library)) {
+  if (!props.hasLibraryFolder || props.libState === "error") {
     const missing = props.hasLibraryFolder;
     return (
       <main className="main" style={{ position: "relative" }}>
@@ -148,106 +107,9 @@ export function Library(props: {
     );
   }
 
-  const totalBytes = library?.albums.reduce((n, a) => n + a.bytes, 0) ?? 0;
-  const name = device?.settings?.name ?? "";
-  const busyAlbum = sync && !sync.outcome && !sync.error ? sync.currentAlbum : null;
-
   return (
     <main className="main">
-      <div className="h8" style={{ justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-        <div className="h8" style={{ alignItems: "baseline", gap: 12 }}>
-          <h1 className="t-title">{t.albums}</h1>
-          {library && <span className="t-sub tnum">{t.librarySummary(count(library.albums.length), count(library.songs), bytesText(totalBytes))}</span>}
-        </div>
-        <div className="h8">
-          {registered && (
-            <span title={t.filterCompared(name)}>
-              <Seg<Filter>
-                value={filter}
-                label={t.filterLabel(name)}
-                onChange={props.onFilter}
-                options={[
-                  ["all", t.filterAll],
-                  ["synced", t.filterSynced],
-                  ["adding", t.filterAdding],
-                  ["out", t.filterNotSynced],
-                ]}
-              />
-            </span>
-          )}
-          <Select<Sort>
-            width="w1"
-            value={props.sort}
-            label={t.sortLabel}
-            onChange={props.onSort}
-            options={[
-              ["artist", t.sortArtist],
-              ["album", t.sortAlbum],
-              ["added", t.sortAdded],
-              ["year", t.sortYear],
-            ]}
-          />
-        </div>
-      </div>
-
-      {!library && <span className="t-sub">{props.libState === "error" ? props.libError : t.readingLibrary}</span>}
-      {library && props.libState === "loading" && <span className="t-sub">{t.readingLibrary}</span>}
-
-      <div className="albums" ref={grid}>
-        {albums.map((a) => {
-          const s = stateOf(a);
-          const included = s === "in" || s === "add";
-          const busy = busyAlbum === a.key;
-          const ratio = sync && busy ? albumRatio(sync, a.key, a.tracks) : 0;
-          const badgeLabel = s === "in" || s === "kept" ? t.badgeSynced : s === "add" ? t.badgeAdding : t.badgeAdd;
-          const badgeTitle = s === "in" || s === "kept" ? t.filterSynced : s === "add" ? t.filterAdding : t.badgeAdd;
-          return (
-            <div key={a.key} className="album" data-key={a.key}>
-              <div className="art">
-                <button
-                  type="button"
-                  className="cover-btn"
-                  aria-label={t.albumDetails(a.title)}
-                  onClick={() => props.onOpen(a.key)}
-                  onPointerDown={(e) => tiltPress(e.currentTarget, e)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    props.onAlbumMenu(e, a.key);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && e.altKey) {
-                      e.preventDefault();
-                      props.onAlbumProps(a.key);
-                    }
-                  }}
-                >
-                  <Cover url={covers[a.key]} title={a.title} out={s === "out"} />
-                </button>
-                {s !== null && !busy && (
-                  <button
-                    type="button"
-                    className={s === "out" ? "badge add-hover" : "badge"}
-                    aria-pressed={included || s === "kept"}
-                    aria-label={`${a.title}：${badgeLabel}`}
-                    title={badgeTitle}
-                    disabled={!!busyAlbum}
-                    onClick={() => props.onToggle(a.key, !included)}
-                  >
-                    <Icon name={s === "in" || s === "kept" ? "check" : "add"} size={18} />
-                  </button>
-                )}
-                {busy && (
-                  <GlideBar ratio={ratio} className="cover-prog" role="progressbar" aria-label={`${t.transferring} ${Math.floor(ratio * 100)}%`} />
-                )}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                <span className="ellipsis" title={a.title}>{a.title}</span>
-                <span className="t-sub ellipsis" title={a.artist}>{a.artist}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <span className="t-sub">{t.readingLibrary}</span>
     </main>
   );
 }

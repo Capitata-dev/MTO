@@ -101,7 +101,7 @@ function PopView({ pop, progress, busy, onSync, onReview, onChangeItems, onCance
           </span>
           <div className="acts">
             <Button onClick={() => onReview(pop.key)}>{t.details}</Button>
-            <Button disabled={pr?.canceling} onClick={onCancelSync}>{pr?.canceling ? t.cancelingSync : t.cancelSync}</Button>
+            <Button disabled={pr?.canceling} onClick={onCancelSync}>{pr?.canceling ? t.cancelingSync : t.abortSync}</Button>
           </div>
           <Close label={t.hideKeepSyncing} onClick={dismiss} />
         </section>

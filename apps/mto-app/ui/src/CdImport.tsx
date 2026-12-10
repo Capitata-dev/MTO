@@ -497,6 +497,9 @@ export function CdImport(props: {
               {continuous && (
                 <Button className="w1" onClick={finishBatch}>{t.finishBatch}</Button>
               )}
+              {!continuous && disc?.state === "no-audio" && !trayOpen && (
+                <Button className="w1" onClick={() => void api.cdToggleTray(props.drive).then(setTrayOpen, console.error)}>{t.cdEject}</Button>
+              )}
               {sw}
             </div>
           </div>

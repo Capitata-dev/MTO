@@ -140,6 +140,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-field.err { background: linear-gradient(var(--error), var(--error)) 0 100% / 100% 2px no-repeat, var(--f1); }
 .c-field.bare { padding: 0; background: linear-gradient(rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.28)) 0 100% / 100% 1px no-repeat; }
 .c-field.bare:focus-within { background: linear-gradient(var(--silver-hi), var(--silver-hi)) 0 100% / 100% 2px no-repeat; }
+/* プレイリストの名前：押すとその場で直す欄になる。 */
+.name-btn { all: unset; cursor: text; font: inherit; } .name-btn:hover { background: linear-gradient(rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.28)) 0 100% / 100% 1px no-repeat; } .name-btn:focus-visible { outline: 2px solid var(--silver-hi); outline-offset: 2px; }
+.c-field.name-edit { height: 36px; width: 480px; max-width: 100%; padding: 0 6px; font-size: 20px; } .c-field.name-edit input { font-size: 20px; }
 .c-field input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; color: var(--text); font-size: 13px; }
 .c-field input::placeholder { color: var(--text-3); }
 .c-field .ms { color: var(--text-3); }
@@ -408,7 +411,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .c-menu.ctx.subm { position: absolute; left: 256px; top: -4px; width: 240px; }
 
 /* プロパティ */
-.props-body { min-height: 560px; }
+.props-body { display: flex; flex-direction: column; gap: 20px; max-height: min(640px, 62vh); overflow-y: auto; padding-right: 8px; }
 .props-body .f { align-items: center; padding: 6px 0; }
 .props-body .f { grid-template-columns: 144px minmax(0, 1fr); }
 .props-body .f > .k { padding-top: 0; white-space: nowrap; }
@@ -416,7 +419,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .props-body .nn { display: flex; align-items: center; gap: 8px; }
 .props-body .nn .c-field { width: 64px; }
 .props-body .nn .sl { color: var(--text-3); font-size: 13px; }
-.props-body .kvd { grid-template-columns: 128px 1fr; gap: 12px 16px; font-size: 13px; padding-top: 8px; }
+.props-body .kvd { grid-template-columns: 144px 1fr; gap: 12px 16px; font-size: 13px; padding-top: 8px; }
 .props-body .kvd dt { color: var(--text-2); }
 .c-menu.ctx .c-check.on .box { background: var(--silver); border-color: var(--silver); color: var(--bg); }
 .c-menu.ctx .c-check.on .box .ms { color: var(--bg); }

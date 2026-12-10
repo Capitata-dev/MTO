@@ -152,6 +152,7 @@ export function RegisterDialog(props: {
               <div className="v16" style={{ gap: 6 }}>
                 <span className="t-sub">{t.wavEncoding}</span>
                 <Select<InfoEncoding> width="w2" value={infoEncoding} label={t.wavEncoding} onChange={setInfoEncoding} options={ENCODINGS.map((e) => [e, infoEncodingLabel[e]])} />
+                <span className="t-sub">{t.wavEncodingSub}</span>
               </div>
             </Disclosure>
           </div>

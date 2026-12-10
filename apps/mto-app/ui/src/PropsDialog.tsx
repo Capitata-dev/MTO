@@ -1,4 +1,4 @@
-// プロパティ。デザイン案の「プロパティ（一般・ファイル）」の板に合わせる。
+// 曲の情報・アルバムの情報。タブは使わず 1 列に並べる（NewSongInfo の板）：ジャケット、項目、並べ替え用の名前と ID、ファイル。
 // 1曲・アルバム全体のどちらでも開く。曲ごとに値が違う項目は「（複数の値）」と出し、触らなければそのまま残す。
 import { useEffect, useState } from "react";
 import { api, type AlbumCandidate, type PropsView } from "./api";
@@ -6,10 +6,8 @@ import { coverChanged } from "./Library";
 import { Candidate } from "./NewSongsReview";
 import { openDialog } from "./host";
 import { bytesText, duration, when } from "./format";
-import { Button, Dialog, Disclosure, Message, Seg } from "./ui";
+import { Button, Dialog, Disclosure, Message } from "./ui";
 import { t } from "./text";
-
-type Tab = "general" | "cover" | "file";
 
 const MAIN: [string, string][] = [
   ["title", t.fTitle],
@@ -33,7 +31,6 @@ const MORE: [string, string][] = [
 export function PropsDialog(props: { album: string | null; ids: string[]; title: string; onClose: () => void; onSaved: () => void }) {
   const [view, setView] = useState<PropsView | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [tab, setTab] = useState<Tab>("general");
   const [cover, setCover] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,17 +142,23 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
         </>
       }
     >
-      <div style={{ marginLeft: -12 }}>
-        <Seg<Tab>
-          value={tab}
-          label={t.propsShow}
-          onChange={setTab}
-          options={[["general", t.propsGeneral], ["cover", t.propsCover], ...(f ? ([["file", t.propsFile]] as [Tab, string][]) : [])]}
-        />
-      </div>
       <div className="props-body">
         {!view && !error && <span className="t-sub">…</span>}
-        {view && tab === "general" && (
+        {view && view.album_key && (
+          <div className="v16" style={{ gap: 8 }}>
+            {cover ? <img src={cover} alt={t.propsCover} style={{ width: 160, height: 160, objectFit: "cover", display: "block" }} /> : <span className="t-sub mute">—</span>}
+            <span className="cvb">
+              <Button disabled={coverBusy} onClick={() => void findOnMb()}>{t.findOnMb}</Button>
+              <Button disabled={coverBusy} onClick={() => void chooseImage()}>{t.chooseImage}</Button>
+            </span>
+            {cands && (
+              <div className="cand" role="listbox" aria-label={t.findOnMb}>
+                {cands.map((c) => <Candidate key={c.release_id} c={c} on={false} onClick={() => void pickCand(c)} />)}
+              </div>
+            )}
+          </div>
+        )}
+        {view && (
           <form onSubmit={(e) => e.preventDefault()}>
             {MAIN.map(row)}
             {pair(t.fTrack, "track", "track_total")}
@@ -166,23 +169,7 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
             </div>
           </form>
         )}
-        {view && tab === "cover" && (
-          <div className="v16" style={{ paddingTop: 8 }}>
-            {cover ? <img src={cover} alt={t.propsCover} style={{ width: 320, height: 320, objectFit: "cover", display: "block" }} /> : <span className="t-sub mute">—</span>}
-            {view.album_key && (
-              <span className="cvb">
-                <Button disabled={coverBusy} onClick={() => void findOnMb()}>{t.findOnMb}</Button>
-                <Button disabled={coverBusy} onClick={() => void chooseImage()}>{t.chooseImage}</Button>
-              </span>
-            )}
-            {cands && (
-              <div className="cand" role="listbox" aria-label={t.findOnMb}>
-                {cands.map((c) => <Candidate key={c.release_id} c={c} on={false} onClick={() => void pickCand(c)} />)}
-              </div>
-            )}
-          </div>
-        )}
-        {view && tab === "file" && f && (
+        {view && f && (
           <div className="v16">
             <dl className="kvd">
               <dt>{t.location}</dt>
