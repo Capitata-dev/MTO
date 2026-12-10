@@ -116,7 +116,7 @@ export function AutoPlaylistDialog(props: {
         onClose={props.onClose}
         foot={
           <div className="ap-foot">
-            <div>{e && <Button kind="text" onClick={() => setConfirmDelete(true)}>{t.deletePlaylist}</Button>}</div>
+            <div>{e && <Button kind="text" onClick={() => setConfirmDelete(true)}>{t.deleteAuto}</Button>}</div>
             <div className="ap-btns">
               <Button large onClick={props.onClose}>{t.cancel}</Button>
               <Button kind="primary" large disabled={!canSave} onClick={save}>{e ? t.save : t.create}</Button>
@@ -134,7 +134,6 @@ export function AutoPlaylistDialog(props: {
               <span className="lb">{t.pickBy}</span>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <Select<Kind> width="w3" value={kind} label={t.pickBy} onChange={setKind} options={kinds.map((k) => [k, t.ruleLabel[k]])} />
-                <span className="t-sub">{t.ruleSub[kind]}</span>
               </div>
             </div>
             {kind === "mood" && (
@@ -165,7 +164,7 @@ export function AutoPlaylistDialog(props: {
             </div>
             <div className="ap-row">
               <span className="lb">{t.refresh}</span>
-              <Select<Refresh> width="w3" value={refresh} label={t.refresh} onChange={setRefresh} options={REFRESH.map((v) => [v, t.refreshLabel[v]])} />
+              <Select<Refresh> width="w3" value={refresh} label={t.refresh} onChange={setRefresh} options={REFRESH.map((v) => [v, t.refreshShort[v]])} />
             </div>
             <div className="ap-row">
               <span className="lb">{t.skipLastPicks}</span>
@@ -173,10 +172,10 @@ export function AutoPlaylistDialog(props: {
             </div>
           </div>
 
-          <aside className="pv" aria-label={t.previewHead}>
+          <aside className="pv" aria-label={e ? t.previewCurrent : t.previewNew}>
             <div className="h8" style={{ justifyContent: "space-between" }}>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <span className="t-head">{t.previewHead}</span>
+                <span className="t-head">{e ? t.previewCurrent : t.previewNew}</span>
                 {preview && <span className="t-sub tnum">{t.songsLength(count(preview.tracks), lengthText(preview.duration_ms))}</span>}
               </div>
               <IconButton icon="refresh" label={t.refreshNow} onClick={() => setSeed((s) => s + 1)} />

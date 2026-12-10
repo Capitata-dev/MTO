@@ -62,7 +62,11 @@ export default async function (t) {
     await t.evaluate(`mto.click("再生中の画面を開く")`);
     await t.sleep(800);
   });
+  // 曲が進むと再生待ちの行がずれるので、止めてから触る。
+  await t.evaluate(`mto.invoke("player_state").then((p) => p?.playing ? mto.invoke("player_toggle") : null).then(() => true)`);
+  await t.sleep(300);
   await hoverCheck(t, "09-nowplaying");
+  await t.evaluate(`mto.invoke("player_toggle").then(() => true)`);
   await go("10-queue", async () => {
     await t.evaluate(`mto.click("再生待ち")`);
     await t.sleep(600);

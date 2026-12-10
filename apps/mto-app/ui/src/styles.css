@@ -843,5 +843,8 @@ button.alb:focus-visible { outline: none; }
 button.alb:focus-visible > .cv, button.alb:focus-visible > .mx4, button.alb:focus-visible > .newpl { outline: 2px solid var(--silver-hi); outline-offset: 2px; }
 /* 下のバーの曲名（再生中の画面を開く）。触れると白 6%。 */
 .pb > .sg:hover { background: var(--f1); }
+/* 選んでいる項目も、触れたら面を 1 段明るくする（押せることが分かるように）。 */
+.c-seg button[aria-pressed="true"]:hover { background: linear-gradient(var(--silver), var(--silver)) 0 100% / 100% 2px no-repeat, var(--f1); }
+.stp .idx button.on:hover { background: var(--f3); }
 /* 機器の欄の ＋ はドラッグを受けるだけの場所。押せる物としては見せない。 */
 .alb.slot { cursor: default; }

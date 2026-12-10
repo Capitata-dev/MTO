@@ -254,7 +254,9 @@ export async function hoverCheck(t, screen, max = 80) {
   const out = [];
   for (const a of targets) {
     const x = a.x + a.w / 2, y = a.y + a.h / 2;
-    if (y < 0 || x < 0) continue;
+    // 画面の外（下の端より下など）にあって、マウスを乗せられないものは数えない。
+    const inView = await t.evaluate(`((x, y) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)(${x}, ${y})`);
+    if (!inView) continue;
     const before = await t.evaluate(`${snap}(${x}, ${y})`);
     await t.mouse("mouseMoved", x, y);
     await t.sleep(220);
