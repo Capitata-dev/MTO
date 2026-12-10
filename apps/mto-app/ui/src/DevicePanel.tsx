@@ -302,7 +302,7 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
             {albums.map((a) => {
               const c = p.covers[a.key];
               return (
-                <div key={a.key} className="alb" onContextMenu={(e) => { e.preventDefault(); p.onAlbumMenu(e, a.key); }}>
+                <div key={a.key} className="alb" onClick={cardClick(() => p.onOpenAlbum(a.key))} onContextMenu={(e) => { e.preventDefault(); p.onAlbumMenu(e, a.key); }}>
                   <div className="cvw">
                     <button type="button" className="cv" aria-label={a.title} style={c ? { backgroundImage: `url(${c})` } : undefined} onClick={() => p.onOpenAlbum(a.key)}>
                       {!c && <span className="cv-t">{a.title}</span>}
@@ -324,7 +324,7 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
         {p.tab === "autos" && (
           <div className="dg4">
             {autos.map((a) => (
-              <div key={a.id} className="alb">
+              <div key={a.id} className="alb" onClick={cardClick(() => p.onOpenAuto(a))}>
                 <div className="cvw">
                   <button type="button" className="mx4" aria-label={a.name} onClick={() => p.onOpenAuto(a)}>
                     {[0, 1, 2, 3].map((i) => {
@@ -343,6 +343,14 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
       </div>
     </div>
   );
+}
+
+/** カードの名前や補足を押しても開く（キーボードでは中のジャケットのボタンで開く）。中の「外す」ボタンは除く。 */
+function cardClick(open: () => void) {
+  return (e: React.MouseEvent) => {
+    if ((e.target as Element).closest("button")) return;
+    open();
+  };
 }
 
 function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void }) {
@@ -371,6 +379,7 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
               <div
                 key={a.id}
                 className="alb"
+                onClick={cardClick(() => p.onOpenAuto(a))}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   p.onAutoMenu(e, a);
@@ -398,7 +407,7 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
         </div>
         <div className="dstrip">
           {canDrop && (
-            <div className="alb">
+            <div className="alb slot">
               <div className="drop" title={t.dropAlbum} aria-label={t.dropAlbum} role="img">
                 <Icon name="add" />
               </div>
@@ -410,6 +419,7 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
               <div
                 key={a.key}
                 className="alb"
+                onClick={cardClick(() => p.onOpenAlbum(a.key))}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   p.onAlbumMenu(e, a.key);

@@ -54,11 +54,11 @@ export const PROBE = String.raw`(() => {
     const clickable = native || handlers.some((h) => h !== "onPointerDown");
     const focusable = el.tabIndex >= 0 && !el.disabled;
     return {
-      i, name: name(el), path: path(el), tag: el.tagName.toLowerCase(), role: el.getAttribute("role"),
+      i, name: name(el), path: path(el), tag: el.tagName.toLowerCase(), role: el.getAttribute("role"), native,
       kind: clickable ? "click" : "drag", handlers, disabled: !!el.disabled || el.getAttribute("aria-disabled") === "true",
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
       cw: Math.round(c.width), ch: Math.round(c.height),
-      cursor: cs.cursor, focusable, label: !!(el.getAttribute("aria-label") || el.innerText.trim() || el.getAttribute("title")),
+      cursor: cs.cursor, focusable, innerFocusable: !!el.querySelector("button:not([disabled]), a[href], [tabindex]:not([tabindex=\"-1\"])"), label: !!(el.getAttribute("aria-label") || el.innerText.trim() || el.getAttribute("title")),
     };
   });
   // となりとの間隔（同じ行・列で近いもの）。包む・包まれる関係は除く。
@@ -68,6 +68,9 @@ export const PROBE = String.raw`(() => {
       if (a === b || a.kind !== "click" || b.kind !== "click") continue;
       const ea = items[a.i].el, eb = items[b.i].el;
       if (ea.contains(eb) || eb.contains(ea)) continue;
+      // 開いたメニューは下のものの上に重なるのが当たり前なので、比べない。
+      const menu = ".c-menu, [role=menu], [role=listbox]";
+      if (!!ea.closest(menu) !== !!eb.closest(menu)) continue;
       // 横・縦の重なりの長さ（正なら重なる、負なら離れている）。
       const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
       const iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
@@ -84,13 +87,18 @@ export const PROBE = String.raw`(() => {
   for (const a of out) {
     const p = [];
     const small = Math.min(a.w, a.h);
-    if (a.kind === "click" && !a.disabled && small < 24) p.push("小さすぎる(<24)");
-    else if (a.kind === "click" && !a.disabled && small < 32) p.push("小さめ(<32)");
+    // 細い線（再生位置）は、下のバーで 12 px・再生中の画面で 24 px を下限にする（「操作の決まり」の板）。
+    const thin = a.role === "slider" && a.w >= 200;
+    if (a.kind === "click" && !a.disabled && small < (thin ? 12 : 24)) p.push("小さすぎる(<" + (thin ? 12 : 24) + ")");
+    else if (a.kind === "click" && !a.disabled && !thin && small < 32) p.push("小さめ(<32)");
     if (a.kind === "click" && a.gap === -1) p.push("重なる:" + a.near);
     // すき間なく並ぶ一覧・メニュー・切り替えは区切りがはっきりしているのでよい。気にするのは、小さい部品どうしが 1〜3 px で並ぶとき。
     else if (a.kind === "click" && a.gap !== null && a.gap > 0 && a.gap < 4 && small < 32) p.push("近すぎる(" + a.gap + "px):" + a.near);
-    if (a.kind === "click" && !a.disabled && a.cursor !== "pointer" && !["input", "textarea", "select"].includes(a.tag) && a.role !== "slider") p.push("カーソルが指でない(" + a.cursor + ")");
-    if (a.kind === "click" && !a.focusable && !a.disabled) p.push("Tab で届かない");
+    // ダブルクリックで再生する行は、Windows の一覧と同じく矢印のままでよい（「操作の決まり」の板）。
+    const rowLike = a.handlers.includes("onDoubleClick") && !a.handlers.includes("onClick") && !a.native;
+    if (a.kind === "click" && !a.disabled && !rowLike && a.cursor !== "pointer" && !["input", "textarea", "select"].includes(a.tag) && a.role !== "slider") p.push("カーソルが指でない(" + a.cursor + ")");
+    // 中に Tab で届くボタンがあり、それで同じことができるもの（機器の欄のカード）はよい。
+    if (a.kind === "click" && !a.focusable && !a.disabled && !a.innerFocusable) p.push("Tab で届かない");
     if (a.kind === "click" && !a.label) p.push("名前がない");
     a.problems = p;
     // 気づき（問題とは限らない）：見た目より押せる範囲がずっと広い。行全体を押せる作りなど。
@@ -145,7 +153,7 @@ export async function audit(t, screen) {
 export function summarize(root) {
   const dir = OUT(root);
   const rows = [];
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !f.endsWith("-tab.json"))) {
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !/-(tab|hover)\.json$/.test(f))) {
     const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
     const screen = f.replace(/\.json$/, "");
     for (const a of [...r.items, ...r.fake]) for (const p of a.problems ?? []) rows.push({ screen, p: p.split(":")[0].replace(/\(.*\)/, ""), detail: p, name: a.name, path: a.path, size: `${a.w}×${a.h}` });
@@ -178,14 +186,16 @@ export async function tabWalk(t, screen, max = 60) {
       const el = document.activeElement;
       if (!el || el === document.body) return null;
       const name = (el.getAttribute("aria-label") || el.innerText || el.value || el.tagName).trim().replace(/\s+/g, " ").slice(0, 30);
-      const pick = (cs) => [cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 ? cs.outlineColor + " " + cs.outlineWidth : "", cs.boxShadow, cs.backgroundColor, cs.color, cs.borderColor].join("|");
-      const on = pick(getComputedStyle(el));
+      // 本体だけでなく、親（入力欄の下の線など）と中身（カードのジャケットの枠など）の変化も印とみなす。
+      const one = (cs) => [cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 ? cs.outlineColor + " " + cs.outlineWidth : "", cs.boxShadow, cs.backgroundColor, cs.backgroundImage.slice(0, 80), cs.backgroundSize, cs.color, cs.borderColor].join("|");
+      const pick = () => [el, el.parentElement, ...[...el.children].slice(0, 3)].filter(Boolean).map((e) => one(getComputedStyle(e))).join("#");
+      const on = pick();
       const r = el.getBoundingClientRect();
       const again = window.__tabSeen.includes(el);
       window.__tabSeen.push(el);
       // フォーカスのない状態と比べる（いったん外して戻す。キーボードで来たので印は戻る）。
       el.blur();
-      const off = pick(getComputedStyle(el));
+      const off = pick();
       el.focus({ preventScroll: true });
       return { name, tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 40), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), ring: on !== off, inView: r.bottom > 0 && r.top < innerHeight, again };
     })()`);
@@ -215,10 +225,14 @@ export async function hoverCheck(t, screen, max = 80) {
     const parts = [];
     for (let e = el, n = 0; e && n < 4; e = e.parentElement, n++) {
       const cs = getComputedStyle(e);
-      parts.push([cs.backgroundColor, cs.backgroundImage.slice(0, 40), cs.color, cs.boxShadow, cs.opacity, cs.transform, cs.textDecorationLine, cs.borderColor, cs.filter].join(","));
+      const pa = getComputedStyle(e, "::after"), pb = getComputedStyle(e, "::before");
+      parts.push([cs.backgroundColor, cs.backgroundImage.slice(0, 40), cs.backgroundSize, cs.color, cs.boxShadow, cs.opacity, cs.transform, cs.textDecorationLine, cs.borderColor, cs.filter, pa.content, pa.backgroundColor, pb.content].join(","));
     }
     return parts.join("|");
   })`;
+  // Tab でたどったあとは画面が動いているので、測ったときと同じく先頭へ戻す。
+  await t.evaluate(`(document.activeElement?.blur(), [...document.querySelectorAll("*")].forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }), true)`);
+  await t.sleep(300);
   await t.mouse("mouseMoved", 2, 2);
   const out = [];
   for (const a of targets) {

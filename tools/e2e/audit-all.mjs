@@ -30,7 +30,7 @@ export default async function (t) {
   await go("02-register", () => t.waitFor(`mto.has("新しい機器を登録")`, 15000));
   await t.evaluate(`mto.click("登録")`);
   await t.waitFor(`mto.has(".dvb")`, 15000);
-  await t.drag(`[data-album="Hikari/夜明けの手前"] button`, ".dvb");
+  await t.drag(`[data-album="Hikari/夜明けの手前"]`, ".dvb");
   await t.sleep(800);
   await go("03-home-device-review", async () => {});
   await t.evaluate(`mto.click("同期")`);
@@ -40,7 +40,7 @@ export default async function (t) {
   await hoverCheck(t, "04-home-sync-done");
 
   await go("05-album", async () => {
-    await t.evaluate(`mto.click('[data-album="Northwind/Harbor Lights"] button')`);
+    await t.evaluate(`mto.click('[data-album="Northwind/Harbor Lights"]')`);
     await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "Harbor Lights"`);
   });
   await tabWalk(t, "05-album");
@@ -75,7 +75,7 @@ export default async function (t) {
   await t.evaluate(`mto.type('input[type=search], .search input', "")`).catch(() => {});
   await home();
   await go("12-context-menu", async () => {
-    await t.rightClick('[data-album="Mio/Hi-Res Sketches"] button');
+    await t.rightClick('[data-album="Mio/Hi-Res Sketches"]');
     await t.waitFor(`mto.has("[role=menu]")`, 3000);
   });
   await t.evaluate(`mto.key("Escape"), true`);

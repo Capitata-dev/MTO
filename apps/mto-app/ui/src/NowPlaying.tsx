@@ -3,7 +3,7 @@
 // デザイン案の NewNowPlaying の板と同じ。
 import { useEffect, useState } from "react";
 import { api, type AlbumView, type PlayerView, type QueueItem, type QueueView, type Repeat } from "./api";
-import { VolumeButton } from "./PlayBar";
+import { seekKeys, VolumeButton } from "./PlayBar";
 import { count, duration } from "./format";
 import { Icon, IconButton } from "./ui";
 import { t } from "./text";
@@ -87,8 +87,11 @@ export function NowPlaying(p: NowPlayingProps) {
               aria-valuemin={0}
               aria-valuemax={Math.round(v.len_ms / 1000)}
               aria-valuenow={Math.round(v.pos_ms / 1000)}
+              aria-valuetext={t.playPositionText(duration(v.pos_ms / 1000), duration(v.len_ms / 1000))}
+              tabIndex={0}
               style={{ "--p": `${(ratio * 100).toFixed(2)}%` } as React.CSSProperties}
               onClick={seek}
+              onKeyDown={seekKeys(v, (ms) => run(api.playerSeek(ms)))}
             >
               <i />
             </div>
@@ -110,7 +113,7 @@ export function NowPlaying(p: NowPlayingProps) {
           </div>
         </div>
       </div>
-      {queueOpen && queue.view && <Queue q={queue.view} covers={p.covers} source={p.source} onChange={queue.set} />}
+      {queueOpen && queue.view && <Queue q={queue.view} covers={p.covers} source={p.source} onChange={queue.set} onJump={(i) => run(api.playerQueueJump(i))} />}
     </div>
   );
 }
@@ -159,7 +162,7 @@ export function useTint(url: string | null | undefined): string | null {
   return tint;
 }
 
-function Queue({ q, covers, source, onChange }: { q: QueueView; covers: Record<string, string | null>; source: string | null; onChange: (q: QueueView) => void }) {
+function Queue({ q, covers, source, onChange, onJump }: { q: QueueView; covers: Record<string, string | null>; source: string | null; onChange: (q: QueueView) => void; onJump: (index: number) => void }) {
   const cur = q.current ?? 0;
   const rest = q.items.map((it, i) => ({ it, i })).filter(({ i }) => i > cur);
   const next = rest.filter(({ it }) => it.next);
@@ -180,6 +183,10 @@ function Queue({ q, covers, source, onChange }: { q: QueueView; covers: Record<s
       key={`${i}:${it.id}`}
       className={now ? "qr2 now" : "qr2"}
       data-qi={i}
+      // ダブルクリックと Enter で、その曲へ移る（曲の一覧の行と同じ）。
+      tabIndex={now ? undefined : 0}
+      onDoubleClick={now ? undefined : (e) => !(e.target as Element).closest("button") && onJump(i)}
+      onKeyDown={now ? undefined : (e) => e.key === "Enter" && e.currentTarget === e.target && onJump(i)}
       onPointerDown={now ? undefined : (e) => {
         if ((e.target as Element).closest("button")) return;
         startDrag(e, { kind: "queue", index: i, label: it.title, cover: covers[it.album_key] });

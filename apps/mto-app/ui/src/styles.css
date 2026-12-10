@@ -435,7 +435,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .home .row { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
 .home .rh { display: flex; align-items: baseline; gap: 12px; }
 .home .rh > .rt { font-size: 28px; font-weight: 200; line-height: 32px; letter-spacing: 0.01em; }
-.home .rh > .c-btn.text { margin-left: auto; height: 24px; font-size: 12px; }
+.home .rh > .c-btn.text { margin-left: auto; height: 32px; margin-block: -4px; font-size: 12px; }
 .home .rh > .end { margin-left: auto; align-self: center; }
 /* 横に流れる列：右の端は背景へフェード（続きは「すべて見る」） */
 .home .strip { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 24px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent); }
@@ -452,9 +452,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* ---- 下の再生のバー：上の境目の線が再生位置 ---- */
 .pb { height: 56px; flex-shrink: 0; position: relative; display: grid; grid-template-columns: minmax(0, 380px) 1fr minmax(0, 380px); align-items: center; background: var(--panel); }
-.pb > .edge { position: absolute; left: 0; right: 0; top: 0; height: 2px; cursor: pointer; background: linear-gradient(var(--silver), var(--silver)) 0 0 / var(--p) 100% no-repeat, rgba(255, 255, 255, 0.12); }
-.pb > .edge::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
-.pb > .sg { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 0 0 24px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* 再生位置の線。見えるのは上の端の 2 px だけで、押せる範囲は上下に 5 px ずつ足した 12 px。触れると 4 px とつまみ。 */
+.pb > .edge { position: absolute; z-index: 1; left: 0; right: 0; top: -5px; height: 12px; cursor: pointer; background: linear-gradient(var(--silver), var(--silver)) 0 5px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 0 5px / 100% 2px no-repeat; }
+.pb > .edge:hover, .pb > .edge:focus-visible { background-position: 0 4px, 0 4px; background-size: var(--p) 4px, 100% 4px; }
+.pb > .edge:hover::before, .pb > .edge:focus-visible::before { content: ""; position: absolute; left: var(--p); top: 0; width: 12px; height: 12px; margin-left: -6px; background: var(--text); }
+.pb > .sg { display: flex; align-items: center; gap: 12px; align-self: end; height: 49px; padding: 0 0 7px 24px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pb > .sg > i { width: 36px; height: 36px; flex-shrink: 0; display: block; background: var(--f1) center / cover no-repeat; }
 .pb > .sg > .tx { min-width: 0; display: flex; flex-direction: column; }
 .pb > .sg .t { font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -488,9 +490,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 .trn { display: flex; flex-direction: column; gap: 18px; padding-top: 36px; }
 .sk2 { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 16px; align-items: center; font-size: 12px; color: var(--text-3); }
 .sk2 > span:last-child { text-align: right; }
-.sk2 .bar { height: 2px; position: relative; cursor: pointer; background: linear-gradient(var(--text), var(--text)) 0 0 / var(--p) 100% no-repeat, rgba(255, 255, 255, 0.14); }
-.sk2 .bar::after { content: ""; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; }
-.sk2 .bar i { position: absolute; left: var(--p); top: -5px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); }
+/* 線は 2 px、押せる範囲は 24 px。触れると 4 px にして、つまみを 12 px の四角に。 */
+.sk2 .bar { height: 24px; position: relative; cursor: pointer; background: linear-gradient(var(--text), var(--text)) 0 11px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) 0 11px / 100% 2px no-repeat; }
+.sk2 .bar:hover, .sk2 .bar:focus-visible { background-position: 0 10px, 0 10px; background-size: var(--p) 4px, 100% 4px; }
+.sk2 .bar i { position: absolute; left: var(--p); top: 6px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); }
+.sk2 .bar:hover i, .sk2 .bar:focus-visible i { width: 12px; margin-left: -6px; }
 .ct2 { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
 .ct2 .mid { display: flex; align-items: center; gap: 16px; }
 .ct2 .mid .c-btn.icon { width: 44px; height: 44px; }
@@ -557,7 +561,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .dvr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .dvr .lh { display: flex; align-items: baseline; gap: 10px; }
 .dvr .lh h3 { font-size: 20px; font-weight: 200; line-height: 1.2; }
-.dvr .lh .c-btn.text { margin-left: auto; height: 24px; font-size: 12px; }
+.dvr .lh .c-btn.text { margin-left: auto; height: 32px; margin-block: -4px; font-size: 12px; }
 .dstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 88px; gap: 12px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
 .dstrip .alb { gap: 6px; }
 .dstrip .alb .a1 { font-size: 12px; line-height: 18px; }
@@ -793,7 +797,7 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .pg.alp .tr.on { background: var(--f2); }
 .pg.alp .tr:focus-visible { box-shadow: none; background: var(--f2); }
 .pg.alp .tr .eq { display: grid; justify-items: end; color: var(--silver); }
-.pg.alp .tr .rm { width: 24px; height: 24px; color: var(--text-4, #5e626a); }
+.pg.alp .tr .rm { width: 32px; height: 32px; color: var(--text-4, #5e626a); }
 .pg.alp .tr:hover .rm, .pg.alp .tr:focus-within .rm { color: var(--text-2); }
 /* 機器の欄を開いているとき：ジャケットを小さくして上に、曲の一覧を下に */
 .body.with-panel .pg.alp { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 24px; padding: 8px 32px 28px; }
@@ -818,3 +822,26 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .dghost.ok { opacity: 1; }
 .dghost > i { width: 36px; height: 36px; flex-shrink: 0; background: var(--f1) center / cover no-repeat; }
 .dghost > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- 操作の決まり（デザイン案「操作の決まり（新しい構成）」の板） ---- */
+/* スイッチ・チェック・ラジオ：部品とその文字までが範囲で、高さは 32 px。行の右の何もない所までは伸ばさない。触れると白 6%。 */
+.c-switch, button.c-check:not(.pk-tr):not(.pk-sr), .c-radio { width: fit-content; max-width: 100%; min-height: 32px; padding: 0 8px 0 0; align-items: center; }
+.c-switch:not(:disabled):hover, button.c-check:not(.pk-tr):not(.pk-sr):not(:disabled):hover, .c-radio:not(:disabled):hover { background: var(--f1); }
+.c-radio .dot { margin-top: 0; }
+.c-radio-w { display: flex; flex-direction: column; align-items: flex-start; }
+.c-radio-w > .opt-sub { display: block; margin: -4px 0 0 26px; font-size: 12px; color: var(--text-3); }
+/* 文字のリンク：見た目はそのまま、上下に透明の範囲を足して 32 px 前後に。 */
+button.lnk, .mt .art.lnk, .pg.alp .art.lnk { padding-top: 6px; padding-bottom: 6px; margin-top: -6px; margin-bottom: -6px; }
+/* 入力欄：触れると下の線を少し明るく。 */
+.c-field:not(:focus-within):hover { background: linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 0 100% / 100% 1px no-repeat, var(--f1); }
+.c-field.bare:not(:focus-within):hover { background: linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 0 100% / 100% 1px no-repeat; }
+/* カード：触れるとジャケットに白 6% を重ね、補足を明るく。キーボードの枠はジャケットの外に。 */
+.alb > .cv, .alb > .cvw > .cv, .alb .mx4 { position: relative; }
+.alb:not(.slot):hover > .cv::after, .alb:not(.slot):hover > .cvw > .cv::after, .alb:not(.slot):hover .mx4::after { content: ""; position: absolute; inset: 0; background: var(--f1); pointer-events: none; }
+.alb:not(.slot):hover .a2 { color: var(--text); }
+button.alb:focus-visible { outline: none; }
+button.alb:focus-visible > .cv, button.alb:focus-visible > .mx4, button.alb:focus-visible > .newpl { outline: 2px solid var(--silver-hi); outline-offset: 2px; }
+/* 下のバーの曲名（再生中の画面を開く）。触れると白 6%。 */
+.pb > .sg:hover { background: var(--f1); }
+/* 機器の欄の ＋ はドラッグを受けるだけの場所。押せる物としては見せない。 */
+.alb.slot { cursor: default; }

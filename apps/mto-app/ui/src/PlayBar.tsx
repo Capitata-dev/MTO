@@ -7,6 +7,7 @@ import { Icon, IconButton } from "./ui";
 import { t } from "./text";
 
 const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
+const SEEK_STEP_MS = 5000;
 
 export function PlayBar({ view, cover, upsample, onChange, onOpen, onUpsampling }: { view: PlayerView | null; cover: string | null | undefined; upsample: number | null; onChange: (v: PlayerView) => void; onOpen: () => void; onUpsampling: () => void }) {
   if (!view || !view.id) return null;
@@ -30,8 +31,10 @@ export function PlayBar({ view, cover, upsample, onChange, onOpen, onUpsampling 
         aria-valuemax={Math.round(view.len_ms / 1000)}
         aria-valuenow={Math.round(view.pos_ms / 1000)}
         aria-valuetext={t.playPositionText(time, length)}
+        tabIndex={0}
         style={{ "--p": `${(p * 100).toFixed(2)}%` } as React.CSSProperties}
         onClick={seek}
+        onKeyDown={seekKeys(view, (ms) => run(api.playerSeek(ms)))}
       />
       <button type="button" className="sg" aria-label={t.openNowPlaying} onClick={onOpen}>
         <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
@@ -54,6 +57,18 @@ export function PlayBar({ view, cover, upsample, onChange, onOpen, onUpsampling 
       </div>
     </section>
   );
+}
+
+/** 再生位置の線をキーボードで動かす。← → で 5 秒、Home / End で頭と終わり。 */
+export function seekKeys(view: PlayerView, seekTo: (ms: number) => void) {
+  return (e: React.KeyboardEvent) => {
+    const step = { ArrowLeft: -SEEK_STEP_MS, ArrowDown: -SEEK_STEP_MS, ArrowRight: SEEK_STEP_MS, ArrowUp: SEEK_STEP_MS }[e.key];
+    let ms: number | null = step !== undefined ? view.pos_ms + step : e.key === "Home" ? 0 : e.key === "End" ? view.len_ms - 1000 : null;
+    if (ms === null) return;
+    e.preventDefault();
+    ms = Math.max(0, Math.min(view.len_ms, ms));
+    seekTo(Math.round(ms));
+  };
 }
 
 /** 音量のボタン。触れたときだけ縦のスライダーを上に重ねる。 */

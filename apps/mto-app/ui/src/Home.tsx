@@ -398,28 +398,29 @@ function AlbumRow(p: { title: string; sub: string; albums: AlbumView[]; covers: 
 
 export function AlbumCard({ a, cover, onOpen, onMenu, sub }: { a: AlbumView; cover: string | null | undefined; onOpen: (k: string) => void; onMenu: (e: React.MouseEvent, k: string) => void; sub?: string }) {
   return (
-    <div
+    // ジャケット・名前・補足をまとめて 1 つの範囲にする（「操作の決まり」の板）。
+    <button
+      type="button"
       className="alb"
       data-album={a.key}
-      onPointerDown={(e) => startDrag(e, { kind: "album", key: a.key, label: a.title, cover })}
+      aria-label={a.title}
+      onPointerDown={(e) => {
+        const cv = e.currentTarget.querySelector<HTMLElement>(".cv");
+        if (cv) tiltPress(cv, e);
+        startDrag(e, { kind: "album", key: a.key, label: a.title, cover });
+      }}
+      onClick={() => onOpen(a.key)}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e, a.key);
       }}
     >
-      <button
-        type="button"
-        className="cv"
-        aria-label={a.title}
-        style={cover ? { backgroundImage: `url(${cover})` } : undefined}
-        onPointerDown={(e) => tiltPress(e.currentTarget, e)}
-        onClick={() => onOpen(a.key)}
-      >
+      <span className="cv" style={cover ? { backgroundImage: `url(${cover})` } : undefined}>
         {!cover && <span className="cv-t">{a.title}</span>}
-      </button>
+      </span>
       <span className="a1" title={a.title}>{a.title}</span>
       <span className="a2 tnum">{sub ?? (a.artist || t.unknownArtist)}</span>
-    </div>
+    </button>
   );
 }
 

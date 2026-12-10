@@ -140,13 +140,14 @@ export function Check(props: { checked: boolean | "mixed"; disabled?: boolean; o
 
 export function Radio(props: { checked: boolean; sub?: ReactNode; disabled?: boolean; onSelect: () => void; children: ReactNode }) {
   return (
-    <button type="button" role="radio" className="c-radio" aria-checked={props.checked} disabled={props.disabled} onClick={props.onSelect}>
-      <span className="dot" />
-      <span>
-        {props.children}
-        {props.sub && <span className="opt-sub">{props.sub}</span>}
-      </span>
-    </button>
+    // 押せるのは丸と名前まで。下の補足は範囲に入れない（「操作の決まり」の板）。
+    <div className="c-radio-w">
+      <button type="button" role="radio" className="c-radio" aria-checked={props.checked} disabled={props.disabled} onClick={props.onSelect}>
+        <span className="dot" />
+        <span>{props.children}</span>
+      </button>
+      {props.sub && <span className="opt-sub">{props.sub}</span>}
+    </div>
   );
 }
 

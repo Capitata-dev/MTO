@@ -33,7 +33,7 @@ export default async function (t) {
 
   await step("アルバムをドラッグして同期", async () => {
     await t.waitFor(`mto.has(".dvb")`, 15000);
-    await t.drag(`[data-album="Hikari/夜明けの手前"] button`, ".dvb");
+    await t.drag(`[data-album="Hikari/夜明けの手前"]`, ".dvb");
     await t.sleep(500);
     await t.waitFor(`mto.has("同期") && !mto.find("同期").disabled`, 10000);
     await t.evaluate(`mto.click("同期")`);

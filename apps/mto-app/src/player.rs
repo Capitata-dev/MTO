@@ -1219,6 +1219,24 @@ pub fn player_queue_remove(player: State<'_, PlayerState>, index: usize) -> Queu
     player_queue(player)
 }
 
+/// 再生待ちの曲へ移って、頭から流す（`index` は再生する順の何番目か）。
+#[tauri::command]
+pub fn player_queue_jump(player: State<'_, PlayerState>, index: usize) -> Option<PlayerView> {
+    let shared = player.get()?;
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        if index >= ctl.queue.in_order().len() {
+            return Some(shared.view());
+        }
+        ctl.queue.set_position(index);
+        if let Some(id) = ctl.queue.current().map(str::to_string) {
+            shared.start(&mut ctl, id, 0);
+        }
+    }
+    Some(shared.view())
+}
+
 /// 再生待ちの曲を動かす（今の曲より後ろの間だけ）。
 #[tauri::command]
 pub fn player_queue_move(player: State<'_, PlayerState>, from: usize, to: usize) -> QueueView {

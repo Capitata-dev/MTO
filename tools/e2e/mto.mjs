@@ -313,6 +313,15 @@ export async function rightClick(q) {
   for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
 }
 
+/** 本物のダブルクリック。 */
+export async function doubleClick(q) {
+  const p = await evaluate(`mto.center(${JSON.stringify(q)})`);
+  const c = await cdp();
+  await mouse("mouseMoved", p.x, p.y);
+  for (const clickCount of [1, 2])
+    for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount });
+}
+
 /** 本物のキー（Tab・Escape・Enter・矢印など）。shift で Shift を押しながら。 */
 export async function press(key, { shift = false } = {}) {
   const codes = { Tab: 9, Enter: 13, Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
@@ -452,7 +461,7 @@ const commands = {
 };
 
 /** シナリオ（scenarios/*.mjs）に渡すもの。 */
-export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, drag, rightClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
+export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, drag, rightClick, doubleClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...args] = process.argv.slice(2);

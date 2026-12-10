@@ -271,6 +271,7 @@ export const api = {
   mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
   playerQueueMove: (from: number, to: number) => invoke<QueueView>("player_queue_move", { from, to }),
+  playerQueueJump: (index: number) => invoke<PlayerView | null>("player_queue_jump", { index }),
   playerState: () => invoke<PlayerView | null>("player_state"),
   onLibraryScan: (f: (p: ScanProgress) => void): Promise<UnlistenFn> => listen<ScanProgress>("library-scan", (e) => f(e.payload)),
   chargingPhones: () => invoke<ChargingPhone[]>("charging_phones"),
