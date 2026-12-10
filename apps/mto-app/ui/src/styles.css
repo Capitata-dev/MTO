@@ -769,3 +769,26 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .dsong .xs { visibility: hidden; }
 .dsong:hover .xs, .dsong .xs:focus-visible { visibility: visible; }
 .dg4 .mx4 { padding: 0; border: 0; cursor: pointer; }
+
+/* ---- アルバム：CD の取り込みと同じ組み方。背景はジャケットの色（戻るボタンの後ろまで） ---- */
+.paged:has(> .alp) { --tint: 120, 120, 130; background: radial-gradient(120% 90% at 15% 25%, rgba(var(--tint), 0.16), transparent 60%); }
+.pg.alp { grid-template-rows: minmax(0, 1fr); }
+.pg.alp .hero .big { outline: none; }
+.pg.alp .hero .big:focus-visible { outline: 2px solid var(--silver-hi); outline-offset: 4px; }
+.pg.alp .meta { display: flex; flex-direction: column; min-width: 0; }
+.pg.alp .art { align-self: flex-start; padding: 0; border: 0; background: transparent; font: inherit; font-size: 22px; font-weight: 200; color: var(--silver); text-align: left; cursor: pointer; }
+.pg.alp .art:hover { color: var(--text); }
+.pg.alp .tc { align-self: start; max-height: 100%; }
+.pg.alp .tr { outline: none; cursor: default; }
+.pg.alp .tr:hover { background: var(--f1); }
+.pg.alp .tr.on { background: var(--f2); }
+.pg.alp .tr:focus-visible { box-shadow: none; background: var(--f2); }
+.pg.alp .tr .eq { display: grid; justify-items: end; color: var(--silver); }
+.pg.alp .tr .rm { width: 24px; height: 24px; color: var(--text-4, #5e626a); }
+.pg.alp .tr:hover .rm, .pg.alp .tr:focus-within .rm { color: var(--text-2); }
+/* 機器の欄を開いているとき：ジャケットを小さくして上に、曲の一覧を下に */
+.body.with-panel .pg.alp { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 24px; padding: 8px 32px 28px; }
+.body.with-panel .pg.alp .hero { flex-direction: row; align-items: flex-end; gap: 24px; padding: 0; }
+.body.with-panel .pg.alp .hero .big { width: 200px; height: 200px; flex-shrink: 0; }
+.body.with-panel .pg.alp .ttl { font-size: 40px; margin-top: 4px; }
+.body.with-panel .pg.alp .art { font-size: 18px; }

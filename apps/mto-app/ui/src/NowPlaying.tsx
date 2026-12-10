@@ -133,7 +133,7 @@ function useQueue(id: string | null) {
 }
 
 /** ジャケットの平均の色。画面の背景にうっすら敷く。 */
-function useTint(url: string | null | undefined): string | null {
+export function useTint(url: string | null | undefined): string | null {
   const [tint, setTint] = useState<string | null>(null);
   useEffect(() => {
     if (!url) {

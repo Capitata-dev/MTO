@@ -567,7 +567,7 @@ export function CdImport(props: {
               }}>{t.skipTrack}</Button>
             </>
           ) : (
-            !allDone && todo.length > 0 && <Button kind="primary" className="w1" disabled={!props.hasLibrary} onClick={() => void ripLoop(todo, release, false)}>{t.importStart}</Button>
+            !allDone && todo.length > 0 && <Button kind="primary" className="w1" icon="input" disabled={!props.hasLibrary} onClick={() => void ripLoop(todo, release, false)}>{t.importStart}</Button>
           )}
           {sw}
         </div>

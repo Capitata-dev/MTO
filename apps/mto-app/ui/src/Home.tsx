@@ -296,7 +296,7 @@ function CdCard({ disc, onImport }: { disc: Ready; cover: string | null; onImpor
         <span className="t-sub">{t.cdMeta(meta)}</span>
       </div>
       <div className="acts">
-        <button type="button" className="c-btn primary large" onClick={onImport}><Icon name="input" />{t.cdOpen}</button>
+        <button type="button" className="c-btn primary large" onClick={onImport}>{t.cdOpen}</button>
         <button type="button" className="c-btn text" onClick={() => void api.cdToggleTray(disc.drive)}>{t.cdEject}</button>
       </div>
     </section>

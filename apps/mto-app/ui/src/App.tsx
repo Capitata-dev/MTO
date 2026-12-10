@@ -13,7 +13,7 @@ import { PlayBar } from "./PlayBar";
 import { AlbumCard, Home } from "./Home";
 import { NowPlaying } from "./NowPlaying";
 import { Artist } from "./Artist";
-import { Button, ConfirmPop, Field, HoloDefs, Icon, IconButton } from "./ui";
+import { Button, ConfirmPop, Field, HoloDefs, Icon, IconButton, type IconName } from "./ui";
 import { Library, albumState, sortAlbums, useCovers, type Filter, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
@@ -603,6 +603,16 @@ export function App() {
       ],
     });
   };
+  // アルバムの「プレイリストに追加」ボタン。自分で作ったプレイリストを並べ、押すと入れる（入っていれば外す）。
+  const playlistMenuFor = (e: React.MouseEvent, album: string) =>
+    setMenu({
+      ...menuPoint(e),
+      items: [
+        ...playlistChecks(album, []).map((c) => ({ icon: (c.checked ? "check" : "queue_music") as IconName, label: c.label, onClick: () => (c.onToggle(), setMenu(null)) })),
+        ...(playlistChecks(album, []).length > 0 ? (["gap"] as MenuItem[]) : []),
+        { icon: "add", label: t.newPlaylistMenu, onClick: () => (setNameDialog({ album, ids: [] }), setMenu(null)) },
+      ],
+    });
   const trackMenu = (e: React.MouseEvent, id: string, title: string) =>
     setMenu({
       ...menuPoint(e),
@@ -873,12 +883,9 @@ export function App() {
             album={openAlbum}
             onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
             cover={covers[openAlbum.key]}
-            devices={devices ?? []}
-            current={current}
-            status={status}
-            busy={syncing}
             onBack={() => setView({ kind: "albums" })}
-            onToggle={(id, key, include) => void toggleFor(id, key, include)}
+            onShuffle={(ids) => playIds(ids, true, openAlbum.title)}
+            onAddToPlaylist={(e) => playlistMenuFor(e, openAlbum.key)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
             onPlay={(i) => {
