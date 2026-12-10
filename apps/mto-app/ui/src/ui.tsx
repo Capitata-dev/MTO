@@ -1,5 +1,5 @@
 // 画面の部品。見た目は styles.css の c-* と同じ名前で、デザイン案の「部品と文字の段」の板に合わせる。
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { SYM } from "./symbols";
 import { t } from "./text";
 import { useRollIn, useSwivel } from "./motion";
@@ -385,4 +385,42 @@ export function ttlClass(title: string): string {
   let w = 0;
   for (const ch of title) w += /[ -ɏ -⁯]/.test(ch) ? 1 : 2;
   return w <= 28 ? "ttl" : w <= 40 ? "ttl m" : w <= 52 ? "ttl s" : "ttl xs";
+}
+
+/**
+ * スクロールする欄に付ける。スクロールバーは出さず、続きがある側の端を背景へフェードさせる（styles.css の .fade-y）。
+ * 上に戻れるときは上の端、下に続きがあるときは下の端。
+ */
+export function useFade<T extends HTMLElement>(): (el: T | null) => void {
+  const cleanup = useRef<(() => void) | null>(null);
+  return useCallback((el: T | null) => {
+    cleanup.current?.();
+    cleanup.current = null;
+    if (!el) return;
+    el.classList.add("fade-y");
+    const update = () => {
+      el.classList.toggle("ft", el.scrollTop > 1);
+      el.classList.toggle("fb", el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    // 欄そのものと中身の大きさのどちらが変わっても見直す。
+    const ro = new ResizeObserver(update);
+    const watch = () => {
+      ro.disconnect();
+      ro.observe(el);
+      for (const c of Array.from(el.children)) ro.observe(c);
+    };
+    watch();
+    const mo = new MutationObserver(() => {
+      watch();
+      update();
+    });
+    mo.observe(el, { childList: true, subtree: true });
+    cleanup.current = () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, []);
 }

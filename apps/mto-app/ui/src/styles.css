@@ -601,7 +601,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .pg .ttl.s { font-size: 32px; line-height: 1.15; }
 .pg .ttl.xs { font-size: 26px; line-height: 1.2; }
 .pg { grid-template-rows: minmax(0, 1fr); }
-.pg .hero { max-height: 100%; overflow-y: auto; scrollbar-width: none; }
+.pg .hero { max-height: 100%; overflow-y: auto; }
+.pg .hero > * { flex-shrink: 0; }
+/* ジャケットの上端を、右の曲の一覧の面の上端にそろえる */
+.pg .hero { padding-top: 0; }
 .pg .art { font-size: 22px; font-weight: 200; color: var(--silver); }
 .pg .sub1 { display: block; margin-top: 8px; }
 .pg .row2 { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
@@ -801,3 +804,10 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .body.with-panel .pg.alp .ttl.s { font-size: 28px; }
 .body.with-panel .pg.alp .ttl.xs { font-size: 24px; }
 .body.with-panel .pg.alp .art { font-size: 18px; }
+
+/* スクロールする欄：スクロールバーは出さず、続きがある側の端を背景へフェード（useFade） */
+.fade-y { scrollbar-width: none; }
+.fade-y::-webkit-scrollbar { display: none; }
+.fade-y.fb { mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
+.fade-y.ft { mask-image: linear-gradient(transparent, #000 56px); }
+.fade-y.ft.fb { mask-image: linear-gradient(transparent, #000 56px, #000 calc(100% - 56px), transparent); }

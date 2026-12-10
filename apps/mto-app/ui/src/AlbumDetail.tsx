@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type AlbumDetail as Detail, type AlbumView } from "./api";
 import { count, duration } from "./format";
 import { useTint } from "./NowPlaying";
-import { Icon, IconButton, Message, ttlClass } from "./ui";
+import { Icon, IconButton, Message, ttlClass, useFade } from "./ui";
 import { t } from "./text";
 
 export function AlbumDetail(props: {
@@ -27,6 +27,8 @@ export function AlbumDetail(props: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const tint = useTint(props.cover);
+  const heroFade = useFade<HTMLElement>();
+  const listFade = useFade<HTMLElement>();
 
   useEffect(() => {
     setDetail(null);
@@ -44,7 +46,7 @@ export function AlbumDetail(props: {
     <div className="paged" style={tint ? ({ "--tint": tint } as React.CSSProperties) : undefined}>
       <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={props.onBack} /></div>
       <div className="pg alp">
-        <section className="hero" aria-label={t.albumInfo}>
+        <section ref={heroFade} className="hero" aria-label={t.albumInfo}>
           <div
             className="big"
             data-cover
@@ -79,7 +81,7 @@ export function AlbumDetail(props: {
           </div>
         </section>
 
-        <section className="tc" aria-label={t.songsTable}>
+        <section ref={listFade} className="tc" aria-label={t.songsTable}>
           {error && <div className="tr"><span /><Message error>{error}</Message></div>}
           {detail?.tracks.map((tr, i) => {
             const now = tr.id === props.playingId;
