@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 
 /** One album on the screen: how many songs go over, and how many have. */
 data class Album(val title: String, val artist: String, val songs: Int, val sent: Int) {
@@ -49,9 +48,10 @@ object Status {
     /** The user pressed "中止"; told to the PC with the next `status` answer. */
     @Volatile var cancelAsked = false
 
-    /** The user pressed "今回は同期しない" / "今すぐ同期" while [State.Waiting] or [State.Skipped]. */
-    @Volatile private var skip = false
+    /** The user pressed "今すぐ同期" while [State.Waiting] or [State.Skipped]. */
     @Volatile private var goNow = false
+    /** The PC already got "go" while idle (the user pressed "今すぐ同期" after skipping); its hello starts at once. */
+    @Volatile private var goPending = false
 
     fun set(s: State) {
         state = s
@@ -67,8 +67,11 @@ object Status {
         listeners -= l
     }
 
+    /** "今回は同期しない" (on the phone or from the PC): holds until "今すぐ同期" or the cable is pulled. */
+    @Synchronized
     fun skip() {
-        skip = true
+        val s = state
+        if (s is State.Waiting) set(State.Skipped(s.pc))
     }
 
     fun syncNow() {
@@ -80,27 +83,57 @@ object Status {
     }
 
     /**
-     * Answers the PC's `hello`: waits [delaySecs], then true. While the user has chosen
-     * "今回は同期しない", it keeps waiting until "今すぐ同期" (then true) or until [alive]
-     * says the link is gone (then throws, so the session ends).
+     * The PC's `hello`: starts the countdown of [delaySecs] (shown on the screen). A phone that
+     * is already in "今回は同期しない" stays there. The PC then asks [poll] until it says "go".
      */
-    fun awaitGo(pc: String, delaySecs: Int, alive: () -> Boolean): Boolean {
-        skip = false
-        goNow = false
+    @Synchronized
+    fun hello(pc: String, delaySecs: Int) {
         cancelAsked = false
-        val startsAt = System.currentTimeMillis() + delaySecs * 1000L
-        if (delaySecs > 0) set(State.Waiting(pc, startsAt))
-        var skipped = false
-        while (true) {
-            if (!alive()) throw IOException("the cable was pulled")
-            if (goNow) return true
-            if (skip && !skipped) {
-                skipped = true
-                set(State.Skipped(pc))
-            }
-            if (!skipped && System.currentTimeMillis() >= startsAt) return true
-            Thread.sleep(100)
+        goNow = false
+        if (state is State.Syncing) {
+            goPending = true
+            return
         }
+        goPending = false
+        if (state is State.Skipped) {
+            set(State.Skipped(pc))
+            return
+        }
+        set(State.Waiting(pc, System.currentTimeMillis() + delaySecs * 1000L))
+    }
+
+    /**
+     * The PC's `poll`: where the countdown is. `go` when it ran out or the user pressed
+     * "今すぐ同期" (the screen turns to syncing), `skipped` while "今回は同期しない" holds,
+     * `waiting` with the milliseconds left, or `idle` when no sync is asked.
+     */
+    @Synchronized
+    fun poll(): JSONObject {
+        val s = state
+        if (goPending && s is State.Syncing) {
+            goPending = false
+            return JSONObject().put("state", "go")
+        }
+        val pc = when (s) {
+            is State.Waiting -> s.pc
+            is State.Skipped -> s.pc
+            else -> null
+        }
+        if (pc != null && (goNow || (s is State.Waiting && System.currentTimeMillis() >= s.startsAt))) {
+            goNow = false
+            set(State.Syncing(pc, 0, 0, null, emptyList()))
+            return JSONObject().put("state", "go")
+        }
+        return when (s) {
+            is State.Waiting -> JSONObject().put("state", "waiting").put("left_ms", (s.startsAt - System.currentTimeMillis()).coerceAtLeast(0))
+            is State.Skipped -> JSONObject().put("state", "skipped")
+            else -> JSONObject().put("state", "idle")
+        }
+    }
+
+    /** The PC's `decide`: its own "今すぐ同期" (true) or "今回は同期しない" (false). */
+    fun decide(go: Boolean) {
+        if (go) syncNow() else skip()
     }
 }
 

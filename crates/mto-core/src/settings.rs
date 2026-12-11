@@ -189,6 +189,10 @@ pub struct Settings {
     /// docs/device-connections.md: 経路を覚えておき、どの経路で現れても同じ機器として扱う。
     #[serde(default)]
     pub links: BTreeMap<String, String>,
+    /// MTO Link が入っていると分かったスマホの USB のシリアル番号。「充電のみ」でつながったら、
+    /// 自分で AOA に切り替えてつなぐ（docs/aoa-route.md）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aoa_phones: Vec<String>,
     /// CD の取り込み。
     #[serde(default)]
     pub cd: CdSettings,

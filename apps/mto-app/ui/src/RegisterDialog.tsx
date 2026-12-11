@@ -32,7 +32,7 @@ export function RegisterDialog(props: {
   const { device, mode } = props;
   const existing = device.settings;
   const [name, setName] = useState(existing?.name ?? device.info?.device_name ?? "");
-  const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" ? "android" : "dap"));
+  const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" || device.info?.transport === "aoa" ? "android" : "dap"));
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
   const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
   const [layout, setLayout] = useState<FolderLayout>(existing?.layout ?? "artist-album");

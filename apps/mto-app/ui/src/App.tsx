@@ -23,7 +23,8 @@ import { MixDetail } from "./MixDetail";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
 import { NewSongsReview } from "./NewSongsReview";
-import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, type SyncState } from "./SyncView";
+import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, syncWaiting, WaitCard, type SyncState } from "./SyncView";
+import { LinkDialog } from "./LinkDialog";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
@@ -202,12 +203,15 @@ export function App() {
   // 充電のためだけにつないだスマホ（上のバーの札）。
   const [charging, setCharging] = useState<ChargingPhone[]>([]);
   const [chargingOpen, setChargingOpen] = useState<string | null>(null);
+  const lookCharging = useCallback(() => void api.chargingPhones().then(setCharging, () => setCharging([])), []);
   useEffect(() => {
-    const look = () => void api.chargingPhones().then(setCharging, () => setCharging([]));
-    look();
-    const h = window.setInterval(look, 5000);
+    lookCharging();
+    const h = window.setInterval(lookCharging, 5000);
     return () => window.clearInterval(h);
-  }, []);
+  }, [lookCharging]);
+  // MTO Link を入れる（QR コード）のダイアログを出しているスマホ。
+  const [linkFor, setLinkFor] = useState<ChargingPhone | null>(null);
+  const [usbBusy, setUsbBusy] = useState(false);
   useEffect(() => {
     if (!chargingOpen) return;
     const close = (e: PointerEvent) => !(e.target as Element).closest(".chip, .cpop") && setChargingOpen(null);
@@ -392,7 +396,8 @@ export function App() {
   };
 
   const startSync = (skipEncode = false, resume = false) => (current ? startSyncFor(current, skipEncode, resume) : Promise.resolve());
-  const startSyncFor = async (dev: DeviceView, skipEncode = false, resume = false) => {
+  /** now: MTO Link のスマホで、待たずに始める（「今すぐ同期」を押した）。 */
+  const startSyncFor = async (dev: DeviceView, skipEncode = false, resume = false, now = false) => {
     if (!dev.id || !dev.info) return;
     // ほかの機器を同期しているときは、同期待ちに並べる（終わったら順に始める）。
     const run = syncRef.current;
@@ -412,8 +417,10 @@ export function App() {
       setSync((s) => {
         if (!s) return s;
         switch (e.kind) {
+          case "waiting":
+            return { ...s, wait: e.wait };
           case "started":
-            return { ...s, albums: e.albums, totalTracks: e.total_tracks + (s.carriedOk ?? 0), totalBytes: e.total_bytes + (s.carriedBytes ?? 0), startedAt: Date.now(), startedBytes: s.bytesDone };
+            return { ...s, wait: undefined, albums: e.albums, totalTracks: e.total_tracks + (s.carriedOk ?? 0), totalBytes: e.total_bytes + (s.carriedBytes ?? 0), startedAt: Date.now(), startedBytes: s.bytesDone };
           case "track":
             return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes, curBytes: 0 };
           case "bytes":
@@ -433,7 +440,7 @@ export function App() {
       });
     });
     try {
-      const outcome = await api.startSync(target, id, skipEncode);
+      const outcome = await api.startSync(target, id, skipEncode, now);
       setSync((s) => (s ? { ...s, outcome, endedAt: Date.now() / 1000 } : s));
       // 空き容量などを、同期のあとの値に読み直す。
       void refreshDevices();
@@ -447,7 +454,9 @@ export function App() {
 
   // ---- 接続したとき ----
   const onConnected = async (d: DeviceView) => {
-    const mode = d.settings?.on_connect ?? "show";
+    // MTO Link のスマホは、スマホの画面で数えてから同期する（「今回は同期しない」もスマホで選べる）。
+    const aoa = d.info?.transport === "aoa";
+    const mode = aoa && d.settings?.on_connect !== "nothing" ? "auto" : (d.settings?.on_connect ?? "show");
     if (mode === "nothing" || !d.id || !d.info || !d.settings) return;
     const key = deviceKey(d);
     // 同期の途中で外れてつなぎ直したときは、同期の画面が続きを受け持つ。
@@ -492,6 +501,26 @@ export function App() {
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
 
+  // MTO Link：スマホで「今回は同期しない」のあとに「今すぐ同期」が押された。つながりが変わったら一覧を見直す。
+  const aoaGoRef = useRef<(target: string) => void>(() => undefined);
+  aoaGoRef.current = (target) => {
+    const d = devices?.find((x) => x.info?.target === target && x.connected);
+    if (!d?.settings) return;
+    setSelected(deviceKey(d));
+    void startSyncFor(d, false, false, true);
+  };
+  useEffect(() => {
+    const go = api.onAoaGo((target) => aoaGoRef.current(target));
+    const st = api.onAoaState(() => {
+      void refreshDevices();
+      lookCharging();
+    });
+    return () => {
+      void go.then((u) => u());
+      void st.then((u) => u());
+    };
+  }, [refreshDevices, lookCharging]);
+
   // 自動の同期が終わったら、進み具合の通知を完了の通知に替える。中止や失敗は機器パネルで見せるので閉じる。
   useEffect(() => {
     if (!sync || (!sync.outcome && !sync.error)) return;
@@ -499,7 +528,7 @@ export function App() {
       ps.flatMap((p): Pop[] => {
         if (p.kind !== "auto" || p.key !== sync.deviceKey) return [p];
         const o = sync.outcome;
-        if (!o || o.cancelled || o.disconnected || o.failed.length > 0) return [];
+        if (!o || o.cancelled || o.skipped || o.disconnected || o.failed.length > 0) return [];
         if (settings?.notify.sync_done === false) return [];
         return [{ kind: "done", key: p.key, name: p.name, added: sync.albums.length, removed: 0 }];
       }),
@@ -522,7 +551,7 @@ export function App() {
     notifiedEnd.current = sync.endedAt;
     const o = sync.outcome;
     const tag = `dev:${sync.deviceKey}`;
-    if (o?.cancelled) return void api.osNotifyHide(tag).catch(() => undefined);
+    if (o?.cancelled || o?.skipped) return void api.osNotifyHide(tag).catch(() => undefined);
     if (sync.error || o?.disconnected || (o && o.failed.length > 0)) {
       const why = sync.error ?? (o?.disconnected ? t.syncDisconnected : t.couldntSend(o!.failed.length));
       osNotify(tag, t.ntFailed(sync.deviceName), why, [{ id: "open", label: t.ntOpen }]);
@@ -936,7 +965,42 @@ export function App() {
           <div className="cpop" role="dialog" aria-label={c.name || t.phone}>
             <span className="t-cap">{t.chargingOnly}</span>
             <span className="nm2">{c.name || t.phone}</span>
-            <span className="t-sub">{t.chargingHow}</span>
+            {c.link === "connecting" ? (
+              <span className="t-sub why">{t.linkConnecting}</span>
+            ) : c.link === "setup" ? (
+              <>
+                <span className="hd2">{t.usbSetup}</span>
+                <span className="t-sub why">{t.usbSetupWhy}</span>
+                <div className="bt">
+                  <Button kind="primary" large disabled={usbBusy} onClick={async () => {
+                    setUsbBusy(true);
+                    try {
+                      await api.aoaSetup();
+                      await api.aoaRemember(c.serial, true);
+                    } catch (e) {
+                      window.alert(String(e));
+                    } finally {
+                      setUsbBusy(false);
+                      lookCharging();
+                    }
+                  }}>{t.usbAllow}</Button>
+                  <Button kind="text" onClick={() => setChargingOpen(null)}>{t.later}</Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="t-sub why" title={c.error ?? undefined}>{t.linkWhy}</span>
+                <div className="bt">
+                  <Button kind="primary" large onClick={() => {
+                    setChargingOpen(null);
+                    setLinkFor(c);
+                    // 入れたあとケーブルを挿し直したら、MTO Link とつなぐ。
+                    void api.aoaRemember(c.serial, false);
+                  }}>{t.linkGet}</Button>
+                </div>
+                <span className="t-sub why">{t.linkOr}</span>
+              </>
+            )}
             <Button kind="text" className="bare" onClick={async () => {
               setChargingOpen(null);
               setSettings(await api.ignoreDevice(c.stable_id, c.name || t.phone));
@@ -945,6 +1009,8 @@ export function App() {
           </div>
         );
       })()}
+
+      {linkFor && <LinkDialog onClose={() => setLinkFor(null)} />}
 
       <div className={(panelOpen || reviewOpen) && !overlay ? "body with-panel" : "body"}>
 
@@ -1187,7 +1253,7 @@ export function App() {
               })}
             </div>
           )}
-          {syncHere && !sync.outcome && !sync.error ? (
+          {syncHere && !sync.outcome && !sync.error && !syncWaiting(sync) ? (
             <SyncPanel sync={sync} device={current} covers={covers} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} />
           ) : (
             <DevicePanel
@@ -1198,9 +1264,21 @@ export function App() {
               albums={sortAlbums(library?.albums ?? [], sort)}
               playlists={playlists}
               covers={covers}
-              state={syncQueue.includes(deviceKey(current)) ? t.waitingSync : syncHere ? resultState(sync, current) : undefined}
+              state={
+                syncQueue.includes(deviceKey(current))
+                  ? t.waitingSync
+                  : syncHere && (syncWaiting(sync) || sync.outcome?.skipped)
+                    ? t.linkConnected
+                    : syncHere
+                      ? resultState(sync, current)
+                      : undefined
+              }
               result={
-                !syncHere ? undefined : syncCleanDone(sync) ? (
+                !syncHere ? undefined : syncWaiting(sync) ? (
+                  <WaitCard wait={sync.wait!} onGo={() => void api.aoaDecide(true)} onSkip={() => void api.aoaDecide(false)} />
+                ) : sync.outcome?.skipped ? (
+                  current.connected ? <WaitCard wait="skipped" onGo={() => void startSyncFor(current, false, false, true)} /> : undefined
+                ) : syncCleanDone(sync) ? (
                   <DoneCard sync={sync} device={current} onClose={closeSync} />
                 ) : (
                   <ResultCard

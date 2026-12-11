@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -417,6 +418,19 @@ class MainActivity : Activity() {
         // このアプリ
         main.addView(column(8).apply {
             addView(cap(getString(R.string.section_app)))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.capitata_logo)
+                contentDescription = "Capitata"
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_START
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(28)).apply { topMargin = dp(8) })
+            addView(sub(getString(R.string.made_by)))
+            addView(settingRow(getString(R.string.website), sub("capitata.dev")).apply {
+                isClickable = true
+                setOnClickListener {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://capitata.dev"))) }
+                }
+            })
             val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
             addView(settingRow(getString(R.string.version), sub(version)))
             addView(settingRow(getString(R.string.license), sub("FSL-1.1-ALv2")))

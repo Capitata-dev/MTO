@@ -717,6 +717,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 .topbar .chip .ms { font-size: 18px; }
 .cpop { position: absolute; right: 120px; top: 60px; width: 340px; padding: 20px 22px; background: var(--raised); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); z-index: 30; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; }
 .cpop .nm2 { font-size: 28px; font-weight: 200; line-height: 36px; }
+.cpop .why { line-height: 1.7; }
+.cpop .hd2 { font-size: 16px; line-height: 24px; margin-top: 4px; }
+.cpop .bt { display: flex; gap: 8px; margin-top: 4px; }
+.lk { display: flex; gap: 24px; align-items: flex-start; margin: 8px 0 16px; }
+.lk svg { flex-shrink: 0; display: block; }
+.lk ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 1.7; }
 .cpop .t-sub { font-size: 13px; line-height: 1.7; }
 .cpop .bare { padding-left: 0; margin-top: 6px; color: var(--text-3); }
 
@@ -868,3 +874,7 @@ button.alb:focus-visible > .cv, button.alb:focus-visible > .mx4, button.alb:focu
 button.lnk { min-width: 24px; }
 /* 見出しはどこでも、日本語を言葉の切れ目で折り返す。 */
 h1, h2, h3, .t-head, .t-title, .rt { word-break: auto-phrase; }
+
+/* 設定の「このアプリについて」の Capitata のロゴ */
+.cap { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 0 24px; }
+.cap img { height: 32px; width: auto; display: block; }

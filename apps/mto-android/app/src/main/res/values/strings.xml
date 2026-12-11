@@ -56,6 +56,8 @@
     <string name="unregister_cancel">キャンセル</string>
     <string name="version">バージョン</string>
     <string name="fonts">フォント</string>
+    <string name="made_by">Capitata が作っています。</string>
+    <string name="website">Web サイト</string>
     <string name="license">ライセンス</string>
 
     <string name="today">今日 %1$s</string>

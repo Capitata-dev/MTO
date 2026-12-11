@@ -129,18 +129,17 @@ class SyncService : Service() {
                                 Status.set(last)
                                 ok
                             },
-                            onActivity = {
-                                Log.d(TAG, it)
-                                // A PC with the old protocol says no `hello`.
-                                if (Status.state == State.Idle) Status.set(State.Syncing(pc, 0, 0, null, emptyList()))
-                            },
+                            // The PC also reads (the manifest, the free space) while it only shows the phone,
+                            // so activity alone does not mean a sync; `hello` starts one.
+                            onActivity = { Log.d(TAG, it) },
                             hello = { name ->
                                 pc = name.ifBlank { "PC" }
                                 prefs.pc = pc
-                                val go = Status.awaitGo(pc, prefs.delaySecs) { !watcher.detached }
-                                Status.set(State.Syncing(pc, 0, 0, null, emptyList()))
-                                go
+                                Status.hello(pc, prefs.delaySecs)
+                                JSONObject().put("delay_secs", prefs.delaySecs)
                             },
+                            poll = { Status.poll() },
+                            decide = { Status.decide(it) },
                             status = { h ->
                                 val albums = Album.list(h.optJSONArray("albums"))
                                 val s = when (h.optString("state")) {

@@ -1,0 +1,396 @@
+//! MTO Link（スマホ側アプリ）と AOA でつないだスマホ。
+//!
+//! AOA は開くたびにスマホを切り替えるので（数秒かかり、スマホの画面も出る）、つないだら
+//! 抜かれるまでつながりを持ち続ける（`Links`）。画面の「機器」の一覧、同期の計画、同期は、
+//! どれもこのつながりを使う（`open`）。
+//!
+//! - MTO Link が入っていると分かったスマホ（設定の `aoa_phones`）は、「充電のみ」でつながったら
+//!   自分で AOA に切り替える（docs/device-connections.md の「AOA でつながりを持ってよいとき」）。
+//!   「ファイル転送」を選んだスマホ（MTP が見える）には手を出さない。
+//! - 初めてのスマホは、上のバーの札の「MTO Link を入れる…」から「接続」を押してもらう（`connect_now`）。
+//! - 同期していないあいだも 1 秒ごとにスマホの様子を聞く（`poll`）。答えがなければ抜かれたと見なして放す。
+//!   スマホで「今回は同期しない」のあとに「今すぐ同期」が押されたら、画面に `aoa-go` を知らせる。
+
+use crate::AppState;
+use mto_core::marker;
+use mto_core::storage::{DeviceStorage, Entry, SyncReport, SyncWait, WaitReply};
+use mto_device::aoa::{self, AoaStorage, PhoneWait};
+use mto_device::targets::TargetInfo;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Read};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// スマホの様子を見る間。
+const TICK: Duration = Duration::from_millis(1000);
+
+/// AOA のつながり。中の WinUSB の付け替え（winusb-swap）は Windows のハンドルを持つので
+/// `Send` にならないが、ハンドルはどのスレッドから使ってもよく、使うのは `Mutex` の中の 1 スレッドずつ。
+pub struct Phone(AoaStorage);
+
+// SAFETY: 上のとおり。AoaStorage の中の RefCell / Cell も Mutex の中でだけ触る。
+unsafe impl Send for Phone {}
+
+impl std::ops::Deref for Phone {
+    type Target = AoaStorage;
+    fn deref(&self) -> &AoaStorage {
+        &self.0
+    }
+}
+
+/// つないでいるスマホ 1 台。
+struct Session {
+    storage: Arc<Mutex<Phone>>,
+    info: TargetInfo,
+    /// 目印の ID（登録した機器なら）。登録したときに書き換える。
+    marker: Option<String>,
+}
+
+/// 札（充電のみのスマホ）に出す、つなぐ様子。
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    /// まだつないでいない（MTO Link が入っているか分からない）。
+    None,
+    /// AOA に切り替えてつないでいる。
+    Connecting,
+    /// USB の準備（winusb-swap のサービス）がまだ。
+    Setup,
+    /// つなげなかった（MTO Link が入っていない、開いていない、など）。
+    Failed,
+}
+
+#[derive(Default)]
+pub struct Links {
+    sessions: Mutex<HashMap<String, Session>>,
+    connecting: Mutex<HashSet<String>>,
+    /// つなげなかったスマホ（何が起きたか、USB の準備がまだか）。抜かれるまで、もう試さない。
+    failed: Mutex<HashMap<String, (String, bool)>>,
+}
+
+static LINKS: std::sync::OnceLock<Arc<Links>> = std::sync::OnceLock::new();
+
+/// アプリに 1 つのつながりの一覧。
+pub fn links() -> Arc<Links> {
+    LINKS.get_or_init(|| Arc::new(Links::default())).clone()
+}
+
+/// 送り先を開く（AOA はつないでいるつながりを使う）。
+pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
+    links().open(target)
+}
+
+fn serial_of(target: &str) -> Option<&str> {
+    target.strip_prefix("aoa:")
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+impl Links {
+    /// つないでいるスマホの送り先と目印（画面の「機器」の一覧に足す）。
+    pub fn targets(&self) -> Vec<(TargetInfo, Option<String>)> {
+        let s = self.sessions.lock().unwrap();
+        let mut out: Vec<_> = s
+            .values()
+            .map(|x| (x.info.clone(), x.marker.clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.target.cmp(&b.0.target));
+        out
+    }
+
+    pub fn is_connected(&self, target: &str) -> bool {
+        serial_of(target).is_some_and(|s| self.sessions.lock().unwrap().contains_key(s))
+    }
+
+    /// 札に出す様子。つないでいるスマホは札に出さないので None。
+    pub fn state_of(&self, serial: &str) -> Option<LinkState> {
+        if self.sessions.lock().unwrap().contains_key(serial) {
+            return None;
+        }
+        if self.connecting.lock().unwrap().contains(serial) {
+            return Some(LinkState::Connecting);
+        }
+        Some(match self.failed.lock().unwrap().get(serial) {
+            Some((_, true)) => LinkState::Setup,
+            Some(_) => LinkState::Failed,
+            None => LinkState::None,
+        })
+    }
+
+    pub fn failure(&self, serial: &str) -> Option<String> {
+        self.failed
+            .lock()
+            .unwrap()
+            .get(serial)
+            .map(|(e, _)| e.clone())
+            .filter(|e| !e.is_empty())
+    }
+
+    /// 登録したら、目印の ID を覚え直す。
+    pub fn set_marker(&self, target: &str, id: &str) {
+        if let Some(serial) = serial_of(target)
+            && let Some(s) = self.sessions.lock().unwrap().get_mut(serial)
+        {
+            s.marker = Some(id.to_owned());
+        }
+    }
+
+    /// 送り先を開く。AOA ならつないでいるつながりを使い、なければここでつなぐ。
+    pub fn open(&self, target: &str) -> io::Result<Box<dyn DeviceStorage>> {
+        let Some(serial) = serial_of(target) else {
+            return mto_device::targets::open(target);
+        };
+        if let Some(s) = self.sessions.lock().unwrap().get(serial) {
+            return Ok(Box::new(Shared(s.storage.clone())));
+        }
+        self.connect(serial)?;
+        let s = self.sessions.lock().unwrap();
+        let x = s
+            .get(serial)
+            .ok_or_else(|| io::Error::other("スマホとつなげませんでした"))?;
+        Ok(Box::new(Shared(x.storage.clone())))
+    }
+
+    /// つないでいるスマホそのもの（同期の前の待ちに使う）。
+    pub fn storage(&self, target: &str) -> Option<Arc<Mutex<Phone>>> {
+        let serial = serial_of(target)?;
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(serial)
+            .map(|s| s.storage.clone())
+    }
+
+    /// つなぐ（終わるまで戻らない）。
+    fn connect(&self, serial: &str) -> io::Result<()> {
+        if !winusb_ready() {
+            self.failed
+                .lock()
+                .unwrap()
+                .insert(serial.to_owned(), (String::new(), true));
+            return Err(io::Error::other("USB の準備がまだです"));
+        }
+        if !self.connecting.lock().unwrap().insert(serial.to_owned()) {
+            return Err(io::Error::other("スマホとつないでいるところです"));
+        }
+        let r = (|| {
+            let storage = AoaStorage::connect(serial)?;
+            let p = storage.phone_info();
+            let marker = marker::read_marker(&storage).ok().flatten().map(|m| m.id);
+            let info = TargetInfo {
+                target: format!("aoa:{serial}"),
+                stable_id: format!("aoa:{serial}"),
+                transport: "aoa",
+                device_name: if p.model.is_empty() {
+                    "Android".into()
+                } else {
+                    p.model.clone()
+                },
+                storage_name: "MTO Link".into(),
+                total_bytes: p.total,
+                free_bytes: p.free,
+            };
+            Ok::<_, io::Error>(Session {
+                storage: Arc::new(Mutex::new(Phone(storage))),
+                info,
+                marker,
+            })
+        })();
+        self.connecting.lock().unwrap().remove(serial);
+        match r {
+            Ok(s) => {
+                self.failed.lock().unwrap().remove(serial);
+                self.sessions.lock().unwrap().insert(serial.to_owned(), s);
+                Ok(())
+            }
+            Err(e) => {
+                self.failed
+                    .lock()
+                    .unwrap()
+                    .insert(serial.to_owned(), (e.to_string(), false));
+                Err(e)
+            }
+        }
+    }
+
+    /// もう一度つなぎに行けるようにする（USB の準備をしたあと）。
+    pub fn forget_failure(&self, serial: &str) {
+        self.failed.lock().unwrap().remove(serial);
+    }
+
+    /// ケーブルを挿し直すまで、つなぎに行かない（MTO Link を入れているあいだ）。
+    pub fn wait_replug(&self, serial: &str) {
+        self.failed
+            .lock()
+            .unwrap()
+            .insert(serial.to_owned(), (String::new(), false));
+    }
+
+    /// つないでいるスマホをすべて放す（アプリを終えるとき）。
+    pub fn close_all(&self) {
+        let all: Vec<Session> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+        drop(all);
+    }
+
+    fn drop_session(&self, serial: &str) {
+        // 落とすと BYE を送り、WinUSB を外す。
+        let s = self.sessions.lock().unwrap().remove(serial);
+        drop(s);
+    }
+}
+
+/// winusb-swap のサービスが入っているか（入っていなければ、管理者で動かしていないと付け替えられない）。
+pub fn winusb_ready() -> bool {
+    aoa::service_installed()
+}
+
+/// 裏で、MTO Link のスマホをつなぎ、つないでいるスマホの様子を見る。
+pub fn start(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(TICK);
+            if mto_device::targets::test_root().is_some() {
+                continue;
+            }
+            let state = app.state::<AppState>();
+            let links = links();
+            let syncing = state.syncing.load(Ordering::SeqCst);
+            let mut changed = false;
+
+            // つないでいるスマホ：様子を聞く。答えがなければ放す。
+            if !syncing {
+                let serials: Vec<String> = links.sessions.lock().unwrap().keys().cloned().collect();
+                for serial in serials {
+                    let Some(st) = links.storage(&format!("aoa:{serial}")) else {
+                        continue;
+                    };
+                    let r = match st.try_lock() {
+                        Ok(s) => s.poll(),
+                        Err(_) => continue,
+                    };
+                    match r {
+                        Ok(PhoneWait::Go) => {
+                            let _ = app.emit("aoa-go", format!("aoa:{serial}"));
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            links.drop_session(&serial);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            // MTO Link のスマホが「充電のみ」でつながったら、AOA に切り替えてつなぐ。
+            // 前のつながりのあと、アクセサリーモードのまま残っているスマホもつなぎ直す。
+            let charging: Vec<String> = aoa::list_charging_phones()
+                .into_iter()
+                .map(|p| p.serial)
+                .collect();
+            let accessory: Vec<String> = aoa::list_phones()
+                .into_iter()
+                .filter(|p| p.accessory)
+                .map(|p| p.serial)
+                .collect();
+            // 抜かれたスマホは、つなげなかったことを忘れる（挿し直したらまた試す）。
+            links
+                .failed
+                .lock()
+                .unwrap()
+                .retain(|serial, _| charging.iter().chain(&accessory).any(|s| same(s, serial)));
+            let known = state.snapshot().aoa_phones;
+            for serial in charging.into_iter().chain(accessory) {
+                if !known.iter().any(|k| same(k, &serial))
+                    || links.sessions.lock().unwrap().contains_key(&serial)
+                    || links.connecting.lock().unwrap().contains(&serial)
+                    || links.failed.lock().unwrap().contains_key(&serial)
+                {
+                    continue;
+                }
+                let links = links.clone();
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = app.emit("aoa-state", ());
+                    let _ = links.connect(&serial);
+                    let _ = app.emit("aoa-state", ());
+                });
+            }
+            if changed {
+                let _ = app.emit("aoa-state", ());
+            }
+        }
+    });
+}
+
+/// つないでいるスマホを、ほかの送り先と同じように使うための包み。
+struct Shared(Arc<Mutex<Phone>>);
+
+impl Shared {
+    fn with<T>(&self, f: impl FnOnce(&AoaStorage) -> T) -> T {
+        f(&self.0.lock().unwrap())
+    }
+}
+
+impl DeviceStorage for Shared {
+    fn label(&self) -> String {
+        self.with(|s| s.label())
+    }
+    fn leaves_partial_files(&self) -> bool {
+        self.with(|s| s.leaves_partial_files())
+    }
+    fn free_bytes(&self) -> Option<u64> {
+        self.with(|s| s.free_bytes())
+    }
+    fn list(&self, dir: &[String]) -> io::Result<Vec<Entry>> {
+        self.with(|s| s.list(dir))
+    }
+    fn create_dir_all(&self, dir: &[String]) -> io::Result<()> {
+        self.with(|s| s.create_dir_all(dir))
+    }
+    fn write_file(&self, path: &[String], src: &mut dyn Read, size: u64) -> io::Result<()> {
+        self.with(|s| s.write_file(path, src, size))
+    }
+    fn write_from_file_with(
+        &self,
+        path: &[String],
+        src: &Path,
+        size: u64,
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> io::Result<()> {
+        self.with(|s| s.write_from_file_with(path, src, size, on_bytes))
+    }
+    fn write_from_file(&self, path: &[String], src: &Path, size: u64) -> io::Result<()> {
+        self.with(|s| s.write_from_file(path, src, size))
+    }
+    fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>> {
+        self.with(|s| s.read_file(path))
+    }
+    fn remove(&self, path: &[String]) -> io::Result<()> {
+        self.with(|s| s.remove(path))
+    }
+    fn exists(&self, path: &[String]) -> io::Result<bool> {
+        self.with(|s| s.exists(path))
+    }
+    fn ask_pending_consent(&self) -> io::Result<Option<(usize, bool)>> {
+        self.with(|s| s.ask_pending_consent())
+    }
+    fn begin_sync(
+        &self,
+        pc: &str,
+        on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
+    ) -> io::Result<bool> {
+        self.with(|s| s.begin_sync(pc, on_wait))
+    }
+    fn report_sync(&self, report: &SyncReport) -> bool {
+        self.with(|s| s.report_sync(report))
+    }
+    fn write_bytes(&self, path: &[String], data: &[u8]) -> io::Result<()> {
+        self.with(|s| s.write_bytes(path, data))
+    }
+}

@@ -22,8 +22,12 @@ class FileServer(
     private val info: () -> JSONObject,
     private val askConsent: (List<android.net.Uri>) -> Boolean,
     private val onActivity: (String) -> Unit,
-    /** `hello`: the PC's name in, whether to sync now out (waits for the countdown). */
-    private val hello: (String) -> Boolean = { true },
+    /** `hello`: the PC's name in; starts the countdown. */
+    private val hello: (String) -> JSONObject = { JSONObject().put("delay_secs", 0) },
+    /** `poll`: where the countdown is (`waiting` / `skipped` / `go` / `idle`). */
+    private val poll: () -> JSONObject = { JSONObject().put("state", "go") },
+    /** `decide`: the PC's "今すぐ同期" (true) or "今回は同期しない" (false). */
+    private val decide: (Boolean) -> Unit = {},
     /** `status`: the progress in, whether the user pressed "中止" out. */
     private val status: (JSONObject) -> Boolean = { false },
     /** `consent` is about to ask: songs to replace and to delete. */
@@ -180,7 +184,12 @@ class FileServer(
                 if (granted) music.needsConsent.clear()
                 ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
             }
-            "hello" -> ok(JSONObject().put("go", hello(h.optString("pc")))) to null
+            "hello" -> ok(hello(h.optString("pc"))) to null
+            "poll" -> ok(poll()) to null
+            "decide" -> {
+                decide(h.optBoolean("go"))
+                ok(JSONObject()) to null
+            }
             "status" -> ok(JSONObject().put("cancel", status(h))) to null
             else -> throw FileOpException(ErrorKind.BadRequest, "unknown op: ${h.optString("op")}")
         }
@@ -222,6 +231,6 @@ class FileServer(
 
     companion object {
         const val MARKER_DIR = ".mto"
-        const val PROTOCOL = 2
+        const val PROTOCOL = 3
     }
 }

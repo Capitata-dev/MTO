@@ -31,6 +31,29 @@ pub struct Entry {
 }
 
 /// 機器の保存領域1つ（スマホの内部ストレージ、SD カード、DAP のドライブなど）。
+/// 同期の前に、機器の側で待っている様子。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SyncWait {
+    /// 数えている（残りのミリ秒）。
+    Waiting { left_ms: u64 },
+    /// 「今回は同期しない」が選ばれた（「今すぐ同期」かケーブルを抜くまで）。
+    Skipped,
+}
+
+/// 待っているあいだの PC の側の答え。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReply {
+    /// そのまま待つ。
+    Keep,
+    /// PC の「今すぐ同期」。
+    Go,
+    /// PC の「今回は同期しない」。
+    Skip,
+    /// 待つのをやめる（同期しない）。
+    GiveUp,
+}
+
 pub trait DeviceStorage {
     /// 表示用の名前（「Pixel 7a / 内部共有ストレージ」など）。
     fn label(&self) -> String;
@@ -102,9 +125,15 @@ pub trait DeviceStorage {
         Ok(None)
     }
 
-    /// 同期を始めてよいかを機器に聞く。AOA では、スマホの画面に「{n}秒後に同期を開始」と
-    /// 「今回は同期しない」を出し、決まるまで待つ。`pc` は PC の名前。false なら今回は同期しない。
-    fn begin_sync(&self, _pc: &str) -> io::Result<bool> {
+    /// 同期を始めてよいかを機器に聞く。AOA では、スマホの画面に「{n}秒後に同期」と
+    /// 「今回は同期しない」を出し、決まるまで待つ。`pc` は PC の名前。
+    /// 待っているあいだ `on_wait` を何度も呼ぶ（PC の画面に出し、PC の側のボタンを伝えるため）。
+    /// 返り値は、同期を始めるか（false なら `on_wait` が [`WaitReply::GiveUp`] を返した）。
+    fn begin_sync(
+        &self,
+        _pc: &str,
+        _on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
+    ) -> io::Result<bool> {
         Ok(true)
     }
 

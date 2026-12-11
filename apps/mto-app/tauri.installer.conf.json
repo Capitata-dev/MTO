@@ -5,7 +5,14 @@
       "../../ffmpeg/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
       "../../ffmpeg/LICENSE.txt": "ffmpeg/LICENSE.txt",
       "../../ffmpeg/SOURCE.txt": "ffmpeg/SOURCE.txt",
-      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../third_party/winusb-swap/target/release/winusb-swap.exe": "winusb-swap/winusb-swap.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "./windows/hooks.nsh"
+      }
     }
   }
 }

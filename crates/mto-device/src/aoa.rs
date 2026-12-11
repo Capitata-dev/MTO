@@ -11,7 +11,7 @@
 //! つなぎ直され、スマホがアクセサリーモードを抜けることがある。
 
 use aoa_link::{Event, Identity, Link, accessory};
-use mto_core::storage::{DeviceStorage, Entry, SyncReport};
+use mto_core::storage::{DeviceStorage, Entry, SyncReport, SyncWait, WaitReply};
 use nusb::{DeviceInfo, MaybeFuture};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,7 +25,7 @@ pub const APP_ID: &str = "dev.capitata.mto";
 /// winusb-swap のアプリ名（サービスは `winusb-swap-MusicTakeOut`）。
 pub const SWAP_APP: &str = "MusicTakeOut";
 /// ファイル操作の約束の版。2 で `hello`（同期の前の待ち時間）と `status`（進み具合）を足した。
-pub const PROTOCOL: u64 = 2;
+pub const PROTOCOL: u64 = 3;
 /// つないでよいスマホ側アプリの、いちばん古い約束の版。
 const MIN_PROTOCOL: u64 = 1;
 
@@ -51,10 +51,7 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 /// 削除の確認（スマホで利用者が答える）を待つ長さ。スマホ側は 5 分で諦める。
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(330);
-/// 同期を始めてよいかの答え（`hello`）を待つ長さ。スマホで「今回は同期しない」が選ばれると、
-/// 「今すぐ同期」が押されるかケーブルが抜かれるまで答えが来ない。
-const HELLO_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
-/// 進み具合（`status`）の答えを待つ長さ。
+/// 進み具合（`status`）と待ちの様子（`poll`）の答えを待つ長さ。
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 /// ファイルを送るときの 1 回の大きさ。
 const CHUNK: usize = 1 << 20;
@@ -68,6 +65,12 @@ pub struct Phone {
     pub product: String,
     /// すでにアクセサリーモードか。
     pub accessory: bool,
+}
+
+/// winusb-swap のサービス（`winusb-swap-MusicTakeOut`）が入っているか。入っていなければ、
+/// 管理者で動かしていないと WinUSB を付け替えられない。
+pub fn service_installed() -> bool {
+    winusb_swap::client::service_installed(SWAP_APP)
 }
 
 /// AOA で使えそうなスマホの一覧。MTP のインターフェース（クラス 6）を持つ USB 機器と、
@@ -346,6 +349,19 @@ pub struct AoaStorage {
     info: Value,
 }
 
+/// スマホの側の待ちの様子（`poll` の答え）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneWait {
+    /// 同期を頼まれていない。
+    Idle,
+    /// 数えている（残りのミリ秒）。
+    Waiting(u64),
+    /// 「今回は同期しない」。
+    Skipped,
+    /// 始めてよい（数え終えたか、「今すぐ同期」が押された）。
+    Go,
+}
+
 /// スマホの情報（`info` の答え）。
 #[derive(Debug, Clone)]
 pub struct PhoneInfo {
@@ -429,6 +445,31 @@ impl AoaStorage {
         }
         s.info = info;
         Ok(s)
+    }
+
+    /// 同期の前の待ち（`hello` のあと）がどこまで進んだかを聞く。同期していないときに聞くと、
+    /// スマホで「今回は同期しない」のあとに「今すぐ同期」が押されたか（`Go`）が分かる。
+    pub fn poll(&self) -> io::Result<PhoneWait> {
+        if self.protocol() < 3 {
+            return Ok(PhoneWait::Idle);
+        }
+        let (a, _) = self.call(json!({"op": "poll"}), Body::None, STATUS_TIMEOUT)?;
+        Ok(match a["state"].as_str().unwrap_or_default() {
+            "go" => PhoneWait::Go,
+            "skipped" => PhoneWait::Skipped,
+            "waiting" => PhoneWait::Waiting(a["left_ms"].as_u64().unwrap_or(0)),
+            _ => PhoneWait::Idle,
+        })
+    }
+
+    /// PC の側の「今すぐ同期」（true）と「今回は同期しない」（false）をスマホに伝える。
+    pub fn decide(&self, go: bool) -> io::Result<()> {
+        self.call(
+            json!({"op": "decide", "go": go}),
+            Body::None,
+            STATUS_TIMEOUT,
+        )
+        .map(|_| ())
     }
 
     /// スマホ側アプリの約束の版。
@@ -722,14 +763,30 @@ impl DeviceStorage for AoaStorage {
         self.ask_consent().map(Some)
     }
 
-    fn begin_sync(&self, pc: &str) -> io::Result<bool> {
-        if self.protocol() < 2 {
+    fn begin_sync(
+        &self,
+        pc: &str,
+        on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
+    ) -> io::Result<bool> {
+        if self.protocol() < 3 {
             return Ok(true);
         }
-        let (a, _) = self.call(json!({"op": "hello", "pc": pc}), Body::None, HELLO_TIMEOUT)?;
-        Ok(a["go"].as_bool().unwrap_or(true))
+        self.call(json!({"op": "hello", "pc": pc}), Body::None, ANSWER_TIMEOUT)?;
+        loop {
+            let w = match self.poll()? {
+                PhoneWait::Go | PhoneWait::Idle => return Ok(true),
+                PhoneWait::Waiting(left_ms) => SyncWait::Waiting { left_ms },
+                PhoneWait::Skipped => SyncWait::Skipped,
+            };
+            match on_wait(&w) {
+                WaitReply::Keep => {}
+                WaitReply::Go => self.decide(true)?,
+                WaitReply::Skip => self.decide(false)?,
+                WaitReply::GiveUp => return Ok(false),
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
-
     fn report_sync(&self, report: &SyncReport) -> bool {
         // 曲を書いている途中（つながりを使っている）なら知らせない。
         if self.protocol() < 2 || self.link.try_borrow_mut().is_err() {

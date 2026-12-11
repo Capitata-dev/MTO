@@ -1,4 +1,5 @@
 // 設定の画面。左に大きな「設定」と項目の一覧、右に項目ごとの面。デザイン案の NewSettings / NewAbout の板と同じ。
+import capitataLogo from "./capitata.svg";
 import { useEffect, useRef, useState } from "react";
 import { openDialog } from "./host";
 import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";
@@ -398,6 +399,13 @@ export function SettingsPage(props: {
         {section(
           "about",
           <>
+            <div className="cap">
+              <img src={capitataLogo} alt="Capitata" />
+              <span className="t-sub">{t.madeBy}</span>
+            </div>
+            <Row label={t.website}>
+              <span><Button className="w1" onClick={() => void api.openDoc("capitata")}>capitata.dev</Button></span>
+            </Row>
             <Row label={t.appName}>
               <span className="t-sub tnum val">{version}</span>
             </Row>

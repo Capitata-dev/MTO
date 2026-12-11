@@ -55,6 +55,8 @@
     <string name="unregister_cancel">Cancel</string>
     <string name="version">Version</string>
     <string name="fonts">Fonts</string>
+    <string name="made_by">Made by Capitata.</string>
+    <string name="website">Website</string>
     <string name="license">License</string>
 
     <string name="today">Today %1$s</string>

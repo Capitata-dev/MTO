@@ -60,8 +60,8 @@ for the wireless and AOA routes is not designed yet.
 
 Download `Music Take-Out_0.1.0_x64-setup.exe` from
 [Releases](https://github.com/Capitata-dev/MTO/releases). It installs for
-your Windows user only, needs no administrator rights, and includes the LGPL
-build of FFmpeg used for conversion. The installer is not signed yet, so
+all users, asks for administrator permission once (to set up USB for MTO Link,
+the phone app), and includes the LGPL build of FFmpeg used for conversion. The installer is not signed yet, so
 Windows SmartScreen may stop it the first time: choose **More info**, then
 **Run anyway**. Uninstall it from Settings > Apps.
 
@@ -137,9 +137,13 @@ cd apps\mto-app
 ```
 
 To build the installer (into `target\release\bundle\nsis\`), after
-`fetch-ffmpeg.ps1`. The extra config adds FFmpeg to the installer:
+`fetch-ffmpeg.ps1`. The extra config adds FFmpeg and winusb-swap to the
+installer. The installer is for all users (Program Files) and installs the
+winusb-swap service once, so that MTO Link can connect over USB without asking
+for administrator permission each time:
 
 ```powershell
+cargo build --release --bin winusb-swap --manifest-path third_party\winusb-swap\Cargo.toml
 cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
 ```

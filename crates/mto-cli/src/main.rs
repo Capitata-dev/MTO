@@ -23,7 +23,7 @@ use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
 use mto_core::pc_manifest::PcManifest;
 use mto_core::settings::{Settings, phone_link_key};
-use mto_core::storage::{DeviceStorage, split_path};
+use mto_core::storage::{DeviceStorage, SyncWait, WaitReply, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
 use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_core::{library, marker};
@@ -550,12 +550,23 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         return Ok(());
     }
 
-    // AOA: スマホに「{n}秒後に同期を開始」を出し、「今回は同期しない」が選ばれたら止める。
+    // AOA: スマホに「{n}秒後に同期」を出して待つ。「今回は同期しない」が選ばれたら、
+    // 「今すぐ同期」が押されるかケーブルが抜かれるまで待つ。
     let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
-    if !storage.begin_sync(&pc_name)? {
-        println!("スマホで「今回は同期しない」が選ばれました。");
-        return Ok(());
-    }
+    let mut told = None;
+    storage.begin_sync(&pc_name, &mut |w| {
+        let first = match w {
+            SyncWait::Waiting { .. } => "スマホで同期を待っています。",
+            SyncWait::Skipped => {
+                "スマホで「今回は同期しない」が選ばれました。「今すぐ同期」を待っています。"
+            }
+        };
+        if told != Some(first) {
+            println!("{first}");
+            told = Some(first);
+        }
+        WaitReply::Keep
+    })?;
     // スマホで「中止」が押されたら止める。
     let stopped = std::cell::Cell::new(false);
     let mut reporter = sync::Reporter::new(&lib, &plan);

@@ -3,8 +3,8 @@
 # check the draft on GitHub, then publish it by hand. The version in the tag
 # must match apps/mto-app/tauri.conf.json. Actions are pinned by commit, as in
 # checks.yml; the release is made with the gh command that the runner has.
-# FFmpeg goes into the installer through tauri.installer.conf.json, so that an
-# ordinary build still works without FFmpeg.
+# FFmpeg and winusb-swap go into the installer through tauri.installer.conf.json,
+# so that an ordinary build still works without them.
 name: Release
 
 on:
@@ -41,6 +41,10 @@ jobs:
       - name: FFmpeg
         shell: pwsh
         run: .\scripts\fetch-ffmpeg.ps1
+      - name: winusb-swap
+        shell: pwsh
+        working-directory: third_party/winusb-swap
+        run: cargo build --release --bin winusb-swap
       - name: Installer
         shell: pwsh
         working-directory: apps/mto-app
