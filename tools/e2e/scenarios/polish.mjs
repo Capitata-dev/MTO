@@ -134,6 +134,18 @@ export default async function (t) {
   // 要素の不透明度を、動きの途中（ms）で測る。
   const opacityAt = async (sel) => t.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return el ? +getComputedStyle(el).opacity : null; })()`);
 
+  // 動いているジャケット。アプリのいちばん上の層（body の直下）にあり、上に削る物（mask・clip・はみ出しを切る枠）がないこと。
+  const flying = () => t.evaluate(`(() => {
+    const list = document.getAnimations().map((x) => x.effect?.target).filter((el) => el && el.parentElement === document.body && el.style.position === "fixed");
+    if (!list.length) return { ok: false, why: "いちばん上の層で動いているジャケットがない" };
+    const el = list[0];
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (+cs.zIndex < 50) return { ok: false, why: "重なりの順が低い " + cs.zIndex };
+    if (cs.maskImage !== "none" || cs.clipPath !== "none") return { ok: false, why: "自分に mask か clip がある" };
+    return { ok: true, w: Math.round(r.width) };
+  })()`);
+
   // 動いている物（keep）のほかに、画面に見えている文字があれば並べる。文字の見え方は、上の要素すべての不透明度を掛けたもの。
   const shownText = (rootSel, keepSel) => t.evaluate(`(() => {
     const root = document.querySelector(${JSON.stringify(rootSel)});
@@ -159,19 +171,24 @@ export default async function (t) {
     await t.sleep(500);
     await t.evaluate(`document.querySelector('.body [data-album="Mio/Hi-Res Sketches"]').click(), true`);
     await t.sleep(250);
+    const fly = await flying();
     const mid = await shownText(".body", null);
     await t.sleep(600);
     const end = await shownText(".body", null);
+    check(fly.ok, "ジャケットはいちばん上の層で動き、削られない", fly);
     check(mid.length === 0, "動いている間（250 ms）は出ていない", mid);
     check(end.length > 3, "着いたあと（850 ms）は出ている", end.length);
+    check(!(await flying()).ok, "着いたら写しは消えている");
   });
 
   await step("ホームへ戻るとき：ジャケットが着くまで、見出し（最近追加したアルバム）も名前も出ない", async () => {
     await t.evaluate(`mto.click("戻る")`);
     await t.sleep(250);
+    const fly = await flying();
     const mid = await shownText(".body", null);
     await t.sleep(600);
     const end = await shownText(".body", null);
+    check(fly.ok, "ジャケットはいちばん上の層で動き、削られない", fly);
     check(mid.length === 0, "動いている間（250 ms）は出ていない", mid);
     check(end.some((x) => x.startsWith("最近追加したアルバム")), "着いたあとは見出しが出ている", end.slice(0, 6));
   });
@@ -197,14 +214,16 @@ export default async function (t) {
     await t.sleep(500);
     await t.evaluate(`(() => { const l = document.querySelectorAll('.body [data-album="Mio/Hi-Res Sketches"]'); const c = l[l.length - 1]; c.focus(); c.click(); return true; })()`);
     await t.sleep(200);
-    const moving = await t.evaluate(`document.querySelector(".body [data-cover]")?.getAnimations().length ?? 0`);
-    check(moving > 0, "開くときジャケットが動いている", moving);
+    const moving = await flying();
+    check(moving.ok, "開くときジャケットがいちばん上の層で動いている", moving);
     await t.sleep(700);
     await t.evaluate(`mto.click("戻る")`);
     await t.sleep(200);
-    const back = await t.evaluate(`(() => { const l = document.querySelectorAll('.body [data-album="Mio/Hi-Res Sketches"] .cv'); return l[l.length - 1]?.getAnimations().length ?? 0; })()`);
+    const back = await flying();
+    const target = await t.evaluate(`(() => { const l = document.querySelectorAll('.body [data-album="Mio/Hi-Res Sketches"] .cv'); return l[l.length - 1]?.style.visibility; })()`);
     const mid = await shownText(".body", null);
-    check(back > 0, "戻るとき「すべてのアルバム」のジャケットへ動いている", back);
+    check(back.ok, "戻るときジャケットがいちばん上の層で動いている", back);
+    check(target === "hidden", "着く先は「すべてのアルバム」のカード（動いている間は本物を隠す）", target);
     check(mid.length === 0, "動いている間は文字が出ていない", mid);
     await t.sleep(700);
     await t.evaluate(`document.querySelector(".body main.home").scrollTop = 0, true`);
@@ -213,6 +232,8 @@ export default async function (t) {
   await step("再生中の画面を開くとき：広がり終わるまで、曲名も再生待ちも出ない", async () => {
     await t.evaluate(`mto.click("再生中の画面を開く")`);
     await t.sleep(250);
+    const fly = await flying();
+    check(fly.ok, "ジャケットはいちばん上の層で動き、広がる画面の縁に削られない", fly);
     const mid = await shownText(".stg", null);
     await t.sleep(600);
     const end = await shownText(".stg", null);

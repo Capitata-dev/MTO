@@ -14,18 +14,54 @@ function fadeIn(el: Element, delay = 0) {
   el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, delay, easing: "linear", fill: "backwards" });
 }
 
-/** 動いている間だけ要素を前に出す。 */
-function lift(el: HTMLElement, a: Animation) {
-  const z = el.style.zIndex;
-  const pos = el.style.position;
-  el.style.zIndex = "2";
-  if (!pos && getComputedStyle(el).position === "static") el.style.position = "relative";
+/** ジャケットを、アプリのいちばん上の層で from から el の場所まで飛ばす（back なら el の場所から from へ）。
+ *  画面の中で動かすと、スクロールする欄の端のフェードや、はみ出しを切る枠、曲の一覧の箱に削られるため、
+ *  動いている間は写しを body の直下に出し、本物は隠しておく。着いたら本物に戻す。 */
+function flyOnTop(el: HTMLElement, from: DOMRect, ms: number, back = false): Animation {
+  const to = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  const node = el.cloneNode(true) as HTMLElement;
+  node.removeAttribute("id");
+  node.removeAttribute("data-cover");
+  node.setAttribute("aria-hidden", "true");
+  Object.assign(node.style, {
+    position: "fixed",
+    left: `${to.left}px`,
+    top: `${to.top}px`,
+    width: `${to.width}px`,
+    height: `${to.height}px`,
+    margin: "0",
+    zIndex: "60",
+    pointerEvents: "none",
+    backgroundImage: cs.backgroundImage,
+    backgroundColor: cs.backgroundColor,
+    backgroundSize: cs.backgroundSize,
+    backgroundPosition: cs.backgroundPosition,
+    backgroundRepeat: cs.backgroundRepeat,
+    boxShadow: cs.boxShadow,
+    display: cs.display,
+    placeItems: cs.placeItems,
+    padding: cs.padding,
+    color: cs.color,
+    fontSize: cs.fontSize,
+    textAlign: cs.textAlign,
+    overflow: "hidden",
+    transform: "none",
+    maskImage: "none",
+    opacity: "1",
+  });
+  document.body.appendChild(node);
+  const keep = el.style.visibility;
+  el.style.visibility = "hidden";
+  const a = flyRect(node, from, to, ms, back);
   const done = () => {
-    el.style.zIndex = z;
-    el.style.position = pos;
+    el.style.visibility = keep;
+    node.remove();
   };
   a.finished.then(done, done);
+  return a;
 }
+
 
 /** 見えている範囲に入っているか（`box` は欄の範囲）。 */
 function visibleIn(r: DOMRect, box: DOMRect) {
@@ -208,17 +244,7 @@ export function albumArrive(root: HTMLElement, isOpen: boolean, tries = 0) {
     fadeIn(root);
     return;
   }
-  const to = target.getBoundingClientRect();
-  const sx = from.rect.width / to.width;
-  const sy = from.rect.height / to.height;
-  const a = target.animate(
-    [
-      { transformOrigin: "0 0", transform: `translate(${from.rect.left - to.left}px, ${from.rect.top - to.top}px) scale(${sx}, ${sy})` },
-      { transformOrigin: "0 0", transform: "none" },
-    ],
-    { duration: CONT_MS, easing: EASE_IO },
-  );
-  lift(target, a);
+  flyOnTop(target, from.rect, CONT_MS);
   // 動くジャケットのほか（名前・操作・ほかのカード）は、ジャケットが着いてから薄く現れる。
   // 動くジャケットから画面の外側までたどり、途中のすべての兄弟（見出し・ほかのカード・名前・曲の一覧）を隠す。
   // 同じ区切りの見出し（「最近追加したアルバム」など）も漏らさない。
@@ -297,7 +323,8 @@ export function playerArrive(root: HTMLElement) {
   const bottom = Math.max(0, r.bottom - from.bar.bottom);
   root.animate([{ clipPath: `inset(${top}px 0 ${bottom}px 0)` }, { clipPath: "inset(0 0 0 0)" }], { duration: NP_OPEN_MS, easing: EASE_IO });
   const cv = root.querySelector<HTMLElement>(".hro .cv");
-  if (cv && from.cover) lift(cv, flyRect(cv, from.cover, cv.getBoundingClientRect(), NP_OPEN_MS));
+  // ジャケットは、広がっていく画面の縁に削られないよう、いちばん上の層で飛ばす。
+  if (cv && from.cover) flyOnTop(cv, from.cover, NP_OPEN_MS);
   // ジャケットのほか（曲名・操作・再生待ち）は、広がり終わってから出す。
   settleOthers(root, cv && from.cover ? cv : null, NP_OPEN_MS);
 }
@@ -335,9 +362,18 @@ export function playerBack() {
     ],
     { duration: NP_CLOSE_MS, easing: EASE_IO, fill: "forwards" },
   );
+  // ジャケットは、縮んでいく画面の写しの縁に削られないよう、写しから出していちばん上の層でバーへ飛ばす。
   const gcv = g.node.querySelector<HTMLElement>(".hro .cv");
   const bcv = bar.querySelector<HTMLElement>(".sg i");
-  if (gcv && bcv && g.cover) flyRect(gcv, bcv.getBoundingClientRect(), g.cover, NP_CLOSE_MS, true);
+  if (gcv && bcv && g.cover) {
+    const on = gcv.cloneNode(true) as HTMLElement;
+    const cs = getComputedStyle(gcv);
+    Object.assign(on.style, { position: "fixed", left: `${g.cover.left}px`, top: `${g.cover.top}px`, width: `${g.cover.width}px`, height: `${g.cover.height}px`, margin: "0", zIndex: "60", pointerEvents: "none", backgroundImage: cs.backgroundImage, backgroundColor: cs.backgroundColor, backgroundSize: cs.backgroundSize, backgroundPosition: cs.backgroundPosition, boxShadow: cs.boxShadow });
+    gcv.style.visibility = "hidden";
+    document.body.appendChild(on);
+    const fa = flyRect(on, bcv.getBoundingClientRect(), g.cover, NP_CLOSE_MS, true);
+    fa.finished.then(() => on.remove(), () => on.remove());
+  }
   // バーの曲名や操作は、ジャケットがバーに着いてから出す。
   bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: NP_CLOSE_MS, easing: "linear", fill: "backwards" });
   a.finished.then(g.remove, g.remove);
