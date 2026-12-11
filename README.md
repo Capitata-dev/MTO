@@ -1,117 +1,183 @@
-<h1 align="center">Music Take-Out</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/header-dark.png">
+    <img src="docs/images/header-light.png" alt="Music Take-Out" width="600">
+  </picture>
+</p>
 
 <p align="center">
-  Take your PC's music library to any player.<br>
-  Plug in an Android phone or a music player, and the songs it is missing go over USB,<br>
-  in a format it can play. No server, no cloud, no account.
+  A music player for Windows that transfers your PC's music library<br>
+  to almost any device, from music players and SD cards to Android phones.
 </p>
 
 <p align="center">
   <a href="README_JP.md">日本語</a> ·
+  <a href="#install">Install</a> ·
   <a href="#build">Build</a> ·
-  <a href="#status">Status</a> ·
   <a href="https://capitata.dev">capitata.dev</a>
 </p>
 
-Music Take-Out (MTO) copies music from your PC to the players you plug in:
-Android phones over MTP, and music players (DAPs), SD cards and USB drives
-that show up as a drive. It sends only the songs that are missing, lays them
-out by artist and album, and converts what a player cannot play. Your
-library on the PC is never changed. Everything runs on your PC.
+<p align="center">
+  <img src="docs/images/hero.png" alt="The Music Take-Out home screen on a PC, with the sync summary of the connected music player, M0 Pro, in the panel on the right. Next to it, an Android phone shows MTO Link Retro." width="800"><br>
+  <sub>A connected music player and its sync summary.</sub>
+</p>
 
-## What it does
+Connect a device to your PC and sync the songs in your library to it.
+Music Take-Out organizes the folders and converts formats for each device
+automatically. Everything stays on your PC, and no account is needed.
 
-- **Any player.** MTP (most Android phones) and USB storage (most DAPs, SD
-  cards) are handled the same way. Each player is recognized by a small
-  marker file it carries, not by its drive letter.
-- **Only what is missing.** A second sync sends nothing. When a song changes
-  on the PC, it is sent again.
-- **Tidy folders.** `Album Artist/Album/01 Title.flac`; multi-disc albums as
-  `1-01 Title.flac`; songs without tags under `Unknown Artist/Unknown Album`.
-  See [the layout](docs/device-layout.md), [one device over several links](docs/device-connections.md).
-- **Tags that read right.** Tags in older encodings (such as Shift_JIS) and
-  in fields only some software uses (such as Music Center's WAV tags) are
-  read correctly, and the copy sent to the player gets standard UTF-8 tags.
-- **A format the player can play.** Each player has a list of what it plays
-  and a preset (original, FLAC, MP3 320 kbps, Opus). ALAC becomes FLAC for
-  Android, DSD becomes 24-bit / 176.4 kHz FLAC where DSD does not play, and
-  32-bit becomes 24-bit. Lossy songs are never converted to another lossy
-  format when the player can play them. Converted files are cached on the PC.
-- **Careful with your files.** MTO only overwrites or deletes files it put on
-  the player itself, as recorded on the player in `.mto/manifest.json`.
-  Songs you copied by hand are left alone, and songs removed from the library
-  are not deleted from the player.
+## Features
 
-## Status
+### Automatic transfer to music players and phones alike
 
-A preview (0.1). The window plays your library (shared or exclusive WASAPI
-output, with optional upsampling), keeps playlists and auto-updating
-playlists, imports CDs, and syncs the players you plug in, holding the songs
-for a player that is not connected until it is. It runs on Windows 11; the
-core does not depend on Windows, so Linux and macOS can follow. The phone app
-for the wireless and AOA routes is not designed yet.
+Music Take-Out syncs the songs in your library to the devices you connect
+to your PC. It supports these devices and connections:
 
-| Tried on | Result |
-| --- | --- |
-| Pixel 7a (MTP) | Detect, write, read back, delete, sync and re-sync. About 30 MB/s writing. |
-| A DAP as USB storage (exFAT, 256 GB) | The same, plus conversion with FFmpeg 9.0 (LGPL): ALAC to FLAC with the cover kept, 32-bit 352.8 kHz to 24-bit 176.4 kHz, switching to Opus and back. |
+- **Music players, SD cards and USB drives** connect as USB storage.
+- **Android phones and music players with MTP support** connect over MTP
+  when you choose **File transfer** in the device's USB setting.
+- **Android phones with MTO Link installed** connect over Android Open
+  Accessory, with the USB setting left at **Charging only**.
 
-## Install
+When you connect a device, you can see which songs the sync will add and
+remove, and how much space will be left. For each device, choose to sync
+**Albums you drag in** or **All albums**. From the second sync on, only the
+songs added or changed since the previous sync are transferred. You can
+also choose what happens when the device is connected: **Do nothing**,
+**Show sync summary** or **Sync automatically**.
 
-Download `Music Take-Out_0.1.0_x64-setup.exe` from
-[Releases](https://github.com/Capitata-dev/MTO/releases). It installs for
-all users, asks for administrator permission once (to set up USB for MTO Link,
-the phone app), and includes the LGPL build of FFmpeg used for conversion. The installer is not signed yet, so
-Windows SmartScreen may stop it the first time: choose **More info**, then
-**Run anyway**. Uninstall it from Settings > Apps.
+Once a device is set up, Music Take-Out recognizes it as the same device
+automatically, even if its drive letter or USB port changes.
 
-## Command-line tool
+<p align="center">
+  <img src="docs/images/syncing.png" alt="The device panel during a sync" width="720"><br>
+  <sub>Syncing</sub>
+</p>
 
-```powershell
-.\target\debug\mto.exe devices
-```
+### Converted to a format your device can play
 
-```powershell
-.\target\debug\mto.exe sync D:\Music "mtp:Pixel 7a" --music-dir Music --dry-run
-```
+When Music Take-Out transfers songs from your library to a device, it
+automatically converts the songs the device cannot play. Set the formats
+each device plays and the audio quality: **Original**, **Convert all to
+FLAC**, **MP3 320 kbps** or **Opus 160 kbps**.
 
-- The target is a drive (`F:`), `mtp:` followed by part of the device name,
-  or `phonelink:` followed by part of the phone's name for a phone shown
-  through Windows Phone Link (wireless).
-- A phone is first synced over USB. `mto link "mtp:Pixel 7a" "phonelink:Pixel 7a"`
-  then tells Music Take-Out that the Phone Link folder is the same phone, and
-  later syncs can go over the air. Files it replaces there go to the phone's
-  recycle bin. See [docs/device-connections.md](docs/device-connections.md).
-- `--dry-run` shows the plan and writes nothing to the player.
-- `--device android|dap|dap-dsd|mp3` sets what the player plays (MTP
-  devices default to `android`, drives to `dap`), and
-  `--preset original|flac|mp3|opus` how to convert.
-- `--info-encoding utf-8|source|shift-jis|none` sets how the RIFF INFO tags
-  of WAV files are written when their tags are rewritten (UTF-8 by default).
-  Windows Explorer reads INFO in the PC's own encoding, so on Japanese Windows
-  `shift-jis` or `source` shows Japanese correctly there. The ID3 tags that
-  players read are UTF-8 either way.
-- Conversion uses an **LGPL build of FFmpeg**, which comes with MTO in
-  `ffmpeg\` next to the program. `scripts\fetch-ffmpeg.ps1` fetches it (see
-  Build). Another FFmpeg can be used with `--ffmpeg` or the `MTO_FFMPEG`
-  environment variable.
-- MTO writes only to removable drives, never to internal ones.
+With **Original**, only the songs the device cannot play are converted, and
+the rest are transferred as they are. For example, ALAC songs are converted
+to FLAC, and for a music player without DSD support, DSD songs are
+converted to 24-bit / 176.4 kHz FLAC. Lossy songs are never converted to
+another lossy format. Converted files are kept on the PC and reused in the
+next sync.
+
+<p align="center">
+  <img src="docs/images/register.png" alt="Setting up a new device" width="720"><br>
+  <sub>Set up new device</sub>
+</p>
+
+### Tidy folders and tags that display correctly
+
+Music Take-Out saves the songs it transfers in folders on the device, as
+`Album Artist/Album/01 Title.flac`. For albums with more than one disc, the
+file name starts with the disc number, as in `1-01 Title.flac`.
+
+It reads the tags of the songs in your library correctly, including tags
+written in Shift_JIS and the tags Music Center writes to WAV files. The
+songs on the device get UTF-8 tags, so titles and artist names display
+correctly on the device too.
+
+### Songs you added another way stay as they are
+
+Music Take-Out keeps a record on the device of the songs it transferred,
+and overwrites or deletes only those songs. Songs saved to the device by
+other apps or by hand are never changed or deleted by a sync. The songs in
+your library on the PC are never changed either, even when they are
+transferred or converted.
+
+### Android phones sync even in Charging only mode
+
+<img src="docs/images/phone.png" alt="MTO Link Retro on an Android phone, showing the number of songs and the last sync" width="180" align="right">
+
+Install the companion app MTO Link on your Android phone, and a sync starts
+as soon as you connect it to your PC, with the USB setting left at
+**Charging only**. MTO Link communicates with the PC over USB using Android
+Open Accessory. Before the sync starts, you can choose **Sync now** or
+**Not this time** on either the phone or the PC.
+
+The first time you connect, enter the six-digit number shown on the PC into
+MTO Link to pair the PC and the phone. After that, MTO Link communicates
+only with the paired PC. MTO Link never connects to the internet.
+
+MTO Link supports Android 11 and later, and MTO Link Retro supports
+Android 5.0 to 10. To get it, see [Install](#mto-link). A phone without
+MTO Link can also sync over MTP: choose **File transfer** in its USB
+setting.
+
+<br clear="right">
+
+### Playback and CD import on the PC
+
+Music Take-Out is also a music player for the library on your PC. Play
+songs by album, artist, playlist or auto playlist. Audio is output through
+WASAPI in shared or exclusive mode, with upsampling support.
+
+Import CDs into your library as FLAC. Song titles and covers are fetched
+from MusicBrainz and the Cover Art Archive automatically.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/album.png" alt="An album page"></td>
+    <td width="50%"><img src="docs/images/cd.png" alt="Importing a CD"></td>
+  </tr>
+  <tr>
+    <td><sub>Album</sub></td>
+    <td><sub>Import CD</sub></td>
+  </tr>
+</table>
 
 ## Privacy
 
-MTO has no account and no telemetry. The only thing that uses the network is
-looking up a CD's song titles and cover when you import it; it sends the
-CD's disc ID, not anything about you. What it keeps is the conversion cache on
-the PC and two small files on each player (with a copy of them on the PC).
-See [the privacy notice](PRIVACY.md).
+Music Take-Out requires no account and does not send usage data. It
+connects to the internet only to retrieve a CD's song titles and cover from
+MusicBrainz and the Cover Art Archive. In that case, it sends only the CD's
+disc ID and table of contents, which do not identify you. The data Music
+Take-Out stores, and where, is described in [the privacy notice](PRIVACY.md).
+
+## Install
+
+### Music Take-Out
+
+Download `Music.Take-Out_0.1.0_x64-setup.exe` from
+[Releases](https://github.com/Capitata-dev/MTO/releases/latest) and run it.
+
+- Supported OS: Windows 11.
+- Installation requires administrator rights.
+- FFmpeg (LGPL build), used for conversion, is installed at the same time.
+
+The installer is not code-signed, so Windows SmartScreen may show a warning
+the first time you run it.
+
+### MTO Link
+
+Connect your phone to the PC, choose **Get MTO Link…** in Music Take-Out and
+select your Android version to show a QR code. Scan it with your phone's
+camera to download the app. You can also download it from
+[Releases](https://github.com/Capitata-dev/MTO/releases/latest).
+
+| Android | App | File |
+| --- | --- | --- |
+| 11 and later | MTO Link | `MTO-Link.apk` |
+| 5.0 to 10 | MTO Link Retro | `MTO-Link-Retro.apk` |
+
+<p align="center">
+  <img src="docs/images/link-pick.png" alt="Choosing the Android version of the phone" width="49%">
+  <img src="docs/images/link-qr.png" alt="The QR code for MTO Link, with the steps" width="49%"><br>
+  <sub>Get MTO Link</sub>
+</p>
 
 ## Build
 
-You need Windows 11, Rust (stable, with the MSVC toolchain), the Visual
-Studio Build Tools with the C++ workload and its CMake tools (for libFLAC), and
-Node.js for the window's page. `crates/mto-device` uses two of our own
-libraries as git submodules in `third_party/`, so clone with
-`git clone --recurse-submodules` (or run `git submodule update --init`).
+You need Windows 11, the stable Rust toolchain for MSVC, the Visual Studio
+Build Tools with the C++ workload and its CMake tools, and Node.js. Clone
+with the submodules (`git clone --recurse-submodules`).
 
 ```powershell
 cd apps\mto-app\ui
@@ -123,24 +189,14 @@ cargo build
 .\scripts\verify.ps1
 ```
 
-`fetch-ffmpeg.ps1` downloads a pinned LGPL build of FFmpeg (about 180 MB,
-checked against its SHA-256) into `ffmpeg\`, and `cargo build` copies it next
-to the program. Without it everything still builds; only conversion needs it.
+`fetch-ffmpeg.ps1` downloads a pinned LGPL build of FFmpeg into `ffmpeg\`.
+Music Take-Out builds without it, but conversion is then unavailable.
+`verify.ps1` builds, runs the tests and checks [the rules](CONTRIBUTING.md#rules).
 
-`verify.ps1` builds the window's page, checks formatting and lints, builds
-everything, runs the tests and checks [the rules](CONTRIBUTING.md#rules).
-To run the window while you work on it, with the page reloading as you edit:
+To run the app during development, run `.\ui\node_modules\.bin\tauri.cmd dev`
+in `apps\mto-app`.
 
-```powershell
-cd apps\mto-app
-.\ui\node_modules\.bin\tauri.cmd dev
-```
-
-To build the installer (into `target\release\bundle\nsis\`), after
-`fetch-ffmpeg.ps1`. The extra config adds FFmpeg and winusb-swap to the
-installer. The installer is for all users (Program Files) and installs the
-winusb-swap service once, so that MTO Link can connect over USB without asking
-for administrator permission each time:
+To build the installer, run these commands after `fetch-ffmpeg.ps1`:
 
 ```powershell
 cargo build --release --bin winusb-swap --manifest-path third_party\winusb-swap\Cargo.toml
@@ -148,29 +204,44 @@ cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
 ```
 
+To build MTO Link, run `.\gradlew.bat :app:assembleStandardDebug` in
+`apps\mto-android`; for MTO Link Retro, run `assembleRetroDebug`. Both need
+JDK 17 and the Android SDK.
+
 | Path | Contents |
 | --- | --- |
-| `crates/mto-core` | Layout, library scanning, the player marker, format decisions, conversion, sync, and CD import (disc ID, MusicBrainz lookup, FLAC). No Windows code. |
-| `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, AOA (USB link to the phone app), and reading CDs. |
-| `crates/mto-cli` | The `mto` command (prototype). |
-| `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
-| `apps/mto-android` | MTO Link, the phone app for the AOA route (Kotlin). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). MTO Link Retro, for Android 5.0 to 10, is built from the same code (`assembleRetroDebug`). |
-| `third_party/aoa-link`, `third_party/winusb-swap` | Submodules: [aoa-link](https://github.com/Capitata-dev/aoa-link) (AOA link, PC and phone) and [winusb-swap](https://github.com/Capitata-dev/winusb-swap) (WinUSB for a moment, on Windows). |
-| `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md), [the AOA route](docs/aoa-route.md). |
-| `scripts` | `verify.ps1`, `fetch-ffmpeg.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |
+| `crates/mto-core` | Layout, library scanning, device markers, format decisions, conversion, sync, settings and CD import. No Windows-specific code. |
+| `crates/mto-device` | Device access on Windows: drives, MTP through Windows Portable Devices, AOA communication with MTO Link, Phone Link and CD reading. |
+| `crates/mto-cli` | The `mto` command. |
+| `apps/mto-app` | The Music Take-Out app. Tauri and React. |
+| `apps/mto-android` | MTO Link and MTO Link Retro. Kotlin. |
+| `third_party/aoa-link`, `third_party/winusb-swap` | Submodules. [aoa-link](https://github.com/Capitata-dev/aoa-link): AOA communication between a PC and a phone. [winusb-swap](https://github.com/Capitata-dev/winusb-swap): temporary WinUSB driver assignment on Windows. |
+| `tools/e2e` | End-to-end tests of the app. |
+| `scripts` | Scripts that check the code, download FFmpeg and generate the third-party inventory. |
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. See
+We welcome bug reports, ideas and pull requests. See
 [Contributing](CONTRIBUTING.md).
 
 ## License
 
-The source code is available under the
-[Functional Source License 1.1](LICENSE.md) (FSL-1.1-ALv2): use it, change it
-and share it for anything except a competing commercial product. Each release
-becomes Apache 2.0 two years after it is published. The details are in
-[Licensing](LICENSING.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+The source code is published under the
+[Functional Source License 1.1](LICENSE.md) (FSL-1.1-ALv2). It may be used,
+modified and redistributed for any purpose other than a competing
+commercial product. Two years after its publication date, each release
+automatically becomes licensed under the Apache License 2.0. The binding
+terms are in the English documents, [Licensing](LICENSING.md) and
+[third-party notices](THIRD_PARTY_NOTICES.md).
 
 Music Take-Out is made by [Capitata](https://capitata.dev) and
 [its contributors](CONTRIBUTORS.md).
+
+<p align="center">
+  <a href="https://capitata.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/capitata-dark.png">
+      <img src="docs/images/capitata-light.png" alt="Capitata" width="160">
+    </picture>
+  </a>
+</p>

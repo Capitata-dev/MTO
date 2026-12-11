@@ -15,7 +15,7 @@ const q = new URLSearchParams(location.search);
 const flag = (k: string, d: string) => q.get(k) ?? d;
 
 // キャンバスの見本と同じアルバム。[タイトル, アーティスト, 年, ジャンル, 色1, 色2, 色3]
-const RAW: [string, string, string, string, string, string, string][] = [
+const RAW0: [string, string, string, string, string, string, string][] = [
   ["86 -エイティシックス- オリジナル・サウンドトラック [Disc 1]", "Various Artists", "2021", "Soundtrack", "#2b3a4a", "#0f1820", "#6b2f2a"],
   ["86 -エイティシックス- オリジナル・サウンドトラック [Disc 2]", "Various Artists", "2021", "Soundtrack", "#3a4656", "#121820", "#8a7a5a"],
   ["夜明けの手前", "Hikari", "2024", "J-Pop", "#e7c9a9", "#a3647a", "#3b2847"],
@@ -32,6 +32,10 @@ const RAW: [string, string, string, string, string, string, string][] = [
   ["Green Room", "Kanna", "2021", "Folk", "#9fd0b0", "#4f8a66", "#1f3a2a"],
   ["Coral", "Hikari", "2025", "J-Pop", "#f0a58a", "#c26a55", "#5a2a24"],
 ];
+// ?shots=1 は、README の画面の画像用。実在の作品名を出さない。
+const RAW = flag("shots", "0") === "1"
+  ? RAW0.map((r, i): typeof r => (i < 2 ? [`ことばの庭 オリジナル・サウンドトラック [Disc ${i + 1}]`, ...r.slice(1)] as typeof r : r))
+  : RAW0;
 const SONGS = ["はじまりの音", "夜の手紙", "白い朝", "遠い灯", "ひかりの方へ", "水面", "風の通り道", "しずかな部屋", "群青", "おわりの歌", "Harbor Lights", "Paper Planes"];
 const DAY = 86_400_000;
 const now = Date.now();

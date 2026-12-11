@@ -1,6 +1,6 @@
 # 1 台の機器に、いくつもの経路でつながるとき
 
-考えたこと（2026-12-06）。モバイル連携は実装した（`crates/mto-device/src/phonelink.rs`、`crates/mto-core/src/pc_manifest.rs`、`mto link` / `mto sync phonelink:…`）。AOA と、経路の自動の切り替えはこれから（AOA の作り方は [aoa-route.md](aoa-route.md)）。[機器の見分け方と登録](device-registration.md)の続き。
+考えたこと（2026-12-06）。モバイル連携は実装した（`crates/mto-device/src/phonelink.rs`、`crates/mto-core/src/pc_manifest.rs`、`mto link` / `mto sync phonelink:…`）。AOA も実装した（スマホ側のアプリ MTO Link。作り方は [aoa-route.md](aoa-route.md)）。[機器の見分け方と登録](device-registration.md)の続き。
 
 同じスマホに、USB（MTP）、USB（AOA）、Windows のモバイル連携（ワイヤレス）が同時につながることがある。
 MTO はそれを **1 台の機器** として扱い、**有線があれば必ず有線を使う**。
@@ -12,7 +12,7 @@ MTO はそれを **1 台の機器** として扱い、**有線があれば必ず
 
 | 経路 | 線 | 見え方 | 消す | 備考 |
 | --- | --- | --- | --- | --- |
-| AOA | 有線 | MTO 独自の通信（スマホ側にアプリ） | できる | これから作る。USB の設定を変えなくてよい |
+| AOA | 有線 | MTO 独自の通信（スマホ側にアプリ） | できる | MTO Link を入れたスマホ。USB の設定を変えなくてよい |
 | MTP | 有線 | Windows Portable Devices | できる | スマホを「ファイル転送」にする必要がある |
 | モバイル連携 | 無線 | `C:\Users\<名前>\CrossDevice\<機種>\storage` の普通のフォルダ | ごみ箱へ移すだけ（下を参照） | Windows 11 と Android 11 以降。一度に 1 台だけ |
 | USB ストレージ | 有線 | ドライブ文字 | できる | DAP など。スマホとは重ならない |
@@ -145,7 +145,7 @@ MTO が入っていることで、ほかのソフトからスマホを使えな�
 - AOA のプロトコルの版は **2**。文字列 6 つと開始の要求を送ると、約 4 秒後に `USB\VID_18D1&PID_2D00\<同じシリアル番号>` としてつなぎ直された。**シリアル番号は AOA でも変わらない**。
   - `PID_2D00` にはドライバーがない（状態は Error）。本番ではここに WinUSB を割り当てる。
 - 開始の直後に `pnputil /delete-driver /uninstall` でパッケージを消し、証明書も消した。抜き差しすると、`PID_4EE1` は Windows 標準の MTP ドライバー（`wpdmtp.inf`）に戻った。
-- ロック中でも、スマホは AOA に切り替わった（スマホ側のアプリがまだないので、その先は試していない）。
+- ロック中でも、スマホは AOA に切り替わった（このときはスマホ側のアプリがまだなかった。その先は [aoa-route.md](aoa-route.md) の実機の記録）。
 
 ## まだ決めていないこと
 
