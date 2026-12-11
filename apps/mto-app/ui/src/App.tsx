@@ -483,7 +483,7 @@ export function App() {
     } catch {
       return; // ライブラリがまだないときなど。機器パネルで知らせる。
     }
-    if (st.next_tracks === 0 && !st.remove_tracks) return;
+    if (st.next_tracks === 0 && !st.remove_tracks && !st.playlists_pending) return;
     const name = deviceName(d);
     const freeAfter = st.free_bytes - st.next_bytes + (st.remove_bytes ?? 0);
     const show = (p: Pop) => setPops((ps) => [...ps.filter((x) => x.key !== key), p]);

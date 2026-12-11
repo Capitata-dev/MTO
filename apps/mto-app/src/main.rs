@@ -1132,6 +1132,8 @@ struct DeviceStatus {
     /// 次の同期で消す曲（対象から外した曲）。`removing` は最大 200 曲。
     remove_tracks: usize,
     remove_bytes: u64,
+    /// 次の同期で書き直す・消すプレイリストのファイル（曲を送るときは 0）。
+    playlists_pending: usize,
     removing: Vec<RemovingView>,
     /// 次の同期で送るアルバム（同期の内容の「追加」）。
     adding: Vec<AddingView>,
@@ -1288,6 +1290,16 @@ async fn device_status(
     let (full, albums) = ensure_library(&state, false).await?;
     check_route(&settings, &target, &id)?;
     let extra = lists::device_extra_tracks(&state, &dev);
+    let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
+        let store = state.playlists.lock().unwrap();
+        (
+            dev.playlists
+                .iter()
+                .filter_map(|i| store.get(i).cloned())
+                .collect(),
+            store.written.get(&id).cloned().unwrap_or_default(),
+        )
+    };
     let dev_id = id.clone();
     let st = blocking(move || {
         let p = prepare(&full, &dev, &dev_id, &target, &extra)?;
@@ -1365,7 +1377,22 @@ async fn device_status(
         }
 
         let to_encode = p.plan.to_encode();
+        // 曲を送らないときも、プレイリストを書き直すなら同期できるようにする。曲を送るときは、
+        // 送ったあとの記録で中身が変わるので数えない（同期はどのみちできる）。
+        let playlists_pending = if next_tracks == 0 {
+            playlists_pending(
+                p.storage.as_ref(),
+                &split_path(&dev.music_dir),
+                &p.manifest,
+                &full,
+                &pl_lists,
+                &pl_old,
+            )
+        } else {
+            0
+        };
         Ok(DeviceStatus {
+            playlists_pending,
             total_bytes: total,
             free_bytes: free,
             mto_bytes,
@@ -2047,18 +2074,15 @@ async fn start_sync(
     })
 }
 
-/// 選んだプレイリストを、機器の音楽フォルダのいちばん上に `<名前>.m3u8` として置く。
-/// 中の曲は、機器に MTO が入れた曲（記録にある曲）だけ。前に置いて今は選んでいないものは消す。
-/// MTO が置いていない同じ名前のファイルがあれば、上書きせずに飛ばす。
-/// 返り値は（今置いているファイル名, 置けなかったものの説明）。
-fn write_playlists(
-    storage: &dyn DeviceStorage,
+/// 選んだプレイリストを置くときの中身：（ファイル名, m3u8 の中身）。中の曲は、機器に MTO が入れた曲
+/// （記録にある曲）だけ。入っている曲がないものと、同じ名前が先にあるもの（説明を `problems` に足す）は外す。
+fn playlist_files(
     music_dir: &[String],
     manifest: &Manifest,
     full: &Library,
     lists: &[Playlist],
-    old: &[String],
-) -> (Vec<String>, Vec<String>) {
+    problems: &mut Vec<String>,
+) -> Vec<(String, Vec<u8>)> {
     let on_device: HashMap<&str, &str> = manifest
         .files
         .values()
@@ -2066,8 +2090,7 @@ fn write_playlists(
         .collect();
     let by_id: HashMap<String, &library::Track> =
         full.tracks.iter().map(|t| (rel_key(t), t)).collect();
-    let mut written: Vec<String> = Vec::new();
-    let mut problems = Vec::new();
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     for p in lists {
         let entries: Vec<(Vec<String>, &library::Track)> = p
             .tracks()
@@ -2088,24 +2111,76 @@ fn write_playlists(
             continue;
         }
         let name = playlist::file_name(&p.name);
-        if written.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+        if out.iter().any(|(w, _)| w.eq_ignore_ascii_case(&name)) {
             problems.push(format!(
                 "{}: 同じ名前のプレイリストがほかにあります",
                 p.name
             ));
             continue;
         }
+        out.push((name, playlist::m3u8(&entries)));
+    }
+    out
+}
+
+/// 次の同期で書き直す・消すプレイリストのファイルの数（曲を送らなくても同期できるように）。
+/// 機器のファイルを読んで、中身が同じなら数えない。MTO が置いていない同じ名前のファイルは数えない。
+fn playlists_pending(
+    storage: &dyn DeviceStorage,
+    music_dir: &[String],
+    manifest: &Manifest,
+    full: &Library,
+    lists: &[Playlist],
+    old: &[String],
+) -> usize {
+    let want = playlist_files(music_dir, manifest, full, lists, &mut Vec::new());
+    let path = |name: &str| {
+        let mut p = music_dir.to_vec();
+        p.push(name.to_owned());
+        p
+    };
+    let ours = |name: &str| old.iter().any(|o| o.eq_ignore_ascii_case(name));
+    let changed = want
+        .iter()
+        .filter(|(name, data)| match storage.read_file(&path(name)) {
+            Ok(have) => ours(name) && have != *data,
+            Err(_) => true,
+        })
+        .count();
+    let gone = old
+        .iter()
+        .filter(|o| !want.iter().any(|(w, _)| w.eq_ignore_ascii_case(o)))
+        .count();
+    changed + gone
+}
+
+/// 選んだプレイリストを、機器の音楽フォルダのいちばん上に `<名前>.m3u8` として置く。
+/// 中の曲は、機器に MTO が入れた曲（記録にある曲）だけ。前に置いて今は選んでいないものは消す。
+/// MTO が置いていない同じ名前のファイルがあれば、上書きせずに飛ばす。
+/// 返り値は（今置いているファイル名, 置けなかったものの説明）。
+fn write_playlists(
+    storage: &dyn DeviceStorage,
+    music_dir: &[String],
+    manifest: &Manifest,
+    full: &Library,
+    lists: &[Playlist],
+    old: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut problems = Vec::new();
+    let want = playlist_files(music_dir, manifest, full, lists, &mut problems);
+    let mut written: Vec<String> = Vec::new();
+    for (name, data) in want {
         let mut path = music_dir.to_vec();
         path.push(name.clone());
         let ours = old.iter().any(|o| o.eq_ignore_ascii_case(&name));
         if !ours && storage.exists(&path).unwrap_or(false) {
-            problems.push(format!("{}: 同じ名前のファイルが機器にあります", p.name));
+            problems.push(format!("{name}: 同じ名前のファイルが機器にあります"));
             continue;
         }
-        match storage.write_bytes(&path, &playlist::m3u8(&entries)) {
+        match storage.write_bytes(&path, &data) {
             Ok(()) => written.push(name),
             Err(e) => {
-                problems.push(format!("{}: {e}", p.name));
+                problems.push(format!("{name}: {e}"));
                 // 前に置いたものは残っているので、記録からも外さない。
                 if ours {
                     written.push(name);

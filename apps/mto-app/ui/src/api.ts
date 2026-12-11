@@ -106,6 +106,8 @@ export interface DeviceStatus {
   orphans: number;
   /** 次の同期で消す曲（同期の対象から外した曲）。 */
   remove_tracks?: number;
+  /** 次の同期で書き直す・消すプレイリストのファイル（曲を送るときは 0）。 */
+  playlists_pending?: number;
   remove_bytes?: number;
   removing?: { title: string; artist: string; album_key: string }[];
   /** 次の同期で送るアルバム。 */

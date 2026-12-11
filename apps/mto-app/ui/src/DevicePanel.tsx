@@ -107,7 +107,8 @@ export function DevicePanel(props: DevicePanelProps) {
   const overflow = device.connected && freeAfter < 0 ? -freeAfter : 0;
   const [freeN, freeU] = bytesParts(free);
   const noFfmpeg = !!status?.ffmpeg_missing && status.to_encode > 0;
-  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0) && overflow === 0 && !noFfmpeg;
+  const listsN = status?.playlists_pending ?? 0;
+  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0 || listsN > 0) && overflow === 0 && !noFfmpeg;
 
   if (contents && s) return <DeviceContents {...props} tab={contents} onTab={setContents} onBack={() => setContents(null)} />;
 
@@ -237,6 +238,7 @@ export function DevicePanel(props: DevicePanelProps) {
         <span className="t-sub tnum">
           {device.connected && status && status.next_tracks > 0 && t.footAdd(count(status.next_tracks), bytesText(next))}
           {device.connected && status && removeN > 0 && `${status.next_tracks > 0 ? " · " : ""}${t.footRemove(count(removeN))}`}
+          {device.connected && status && status.next_tracks === 0 && removeN === 0 && listsN > 0 && t.footPlaylists}
         </span>
         {overflow > 0 ? (
           <Button kind="primary" large className="w1" onClick={props.onEdit}>{t.changeSyncItems}</Button>
