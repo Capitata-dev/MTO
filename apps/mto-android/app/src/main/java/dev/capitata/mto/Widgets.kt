@@ -39,8 +39,15 @@ object Look {
         if (assets == null) assets = context.applicationContext.assets
     }
 
-    /** M PLUS 1, the same as the PC app, at a weight of its variable axis (200 / 300 / 400). */
-    fun face(weight: Int): Typeface = faces.getOrPut(weight) {
+    /**
+     * On the phone the type is one step heavier than on the PC (2026-12-11: the PC weights looked
+     * too thin on a phone screen). Callers pass the PC weight (200 / 300 / 400).
+     */
+    private const val PHONE_EXTRA_WEIGHT = 100
+
+    /** M PLUS 1, the same as the PC app, at a weight of its variable axis. */
+    fun face(pcWeight: Int): Typeface = faces.getOrPut(pcWeight) {
+        val weight = pcWeight + PHONE_EXTRA_WEIGHT
         val a = assets ?: return@getOrPut Typeface.create(Typeface.DEFAULT, weight, false)
         Typeface.Builder(a, "fonts/MPLUS1-wght.ttf")
             .setFontVariationSettings("'wght' $weight")
