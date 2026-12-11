@@ -136,15 +136,34 @@ const ANDROID_VENDORS: &[u16] = &[
 const NOT_PHONE_CLASSES: &[u8] = &[0x01, 0x03, 0x07, 0x09, 0x0b, 0x0e, 0xe0];
 
 /// 充電のためだけにつないだらしいスマホ（ファイル転送を選んでいない）。
-/// Android のメーカーの USB 機器で、MTP / PTP（クラス 6）も USB ストレージ（クラス 8）も出していないもの。
+/// Android のメーカーの USB 機器で、USB ストレージ（クラス 8）を出しておらず、MTP（クラス 6）を出していても
+/// ストレージが 1 つも見えないもの。Pixel などは「データ転送なし」でも MTP のインターフェースを出したままにし、
+/// ストレージを見せないだけなので、インターフェースだけでは見分けられない。
 pub fn list_charging_phones() -> Vec<Phone> {
     let Ok(devices) = nusb::list_devices().wait() else {
         return Vec::new();
     };
-    devices
+    let devices: Vec<_> = devices
         .filter(|d| ANDROID_VENDORS.contains(&d.vendor_id()))
         .filter(|d| !accessory::is_accessory(d))
-        .filter(|d| !d.interfaces().any(|i| i.class() == 6 || i.class() == 8))
+        .collect();
+    // MTP を出しているスマホがあるときだけ、ストレージが見えるスマホのシリアル番号を調べる。
+    let with_storage = if devices
+        .iter()
+        .any(|d| d.interfaces().any(|i| i.class() == 6))
+    {
+        mtp_serials_with_storage()
+    } else {
+        Vec::new()
+    };
+    devices
+        .into_iter()
+        .filter(|d| !d.interfaces().any(|i| i.class() == 8))
+        .filter(|d| {
+            !d.interfaces().any(|i| i.class() == 6)
+                || d.serial_number()
+                    .is_some_and(|s| !with_storage.iter().any(|w| w.eq_ignore_ascii_case(s)))
+        })
         // 同じメーカーのほかの USB 機器（キーボード・マウス・プリンター・ハブ・カメラ・カードの読み取り機など）を除く。
         .filter(|d| {
             !d.interfaces()
@@ -157,6 +176,26 @@ pub fn list_charging_phones() -> Vec<Phone> {
                 product: d.product_string().unwrap_or_default().to_owned(),
                 accessory: false,
             })
+        })
+        .collect()
+}
+
+/// MTP でストレージが 1 つ以上見えている機器のシリアル番号（WPD の ID の `#<シリアル番号>#` から取る）。
+fn mtp_serials_with_storage() -> Vec<String> {
+    let Ok(devices) = crate::mtp::list_devices() else {
+        return Vec::new();
+    };
+    devices
+        .into_iter()
+        .filter(|d| {
+            crate::mtp::Device::open(&d.pnp_id)
+                .and_then(|dev| dev.storages())
+                .is_ok_and(|s| !s.is_empty())
+        })
+        .filter_map(|d| {
+            let id = d.pnp_id.to_ascii_lowercase();
+            let rest = id.split("usb#vid_").nth(1)?;
+            rest.split('#').nth(1).map(str::to_owned)
         })
         .collect()
 }

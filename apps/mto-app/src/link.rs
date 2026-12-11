@@ -234,7 +234,13 @@ impl Links {
 
     /// つないでいるスマホをすべて放す（アプリを終えるとき）。
     pub fn close_all(&self) {
-        let all: Vec<Session> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+        let all: Vec<Session> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
         drop(all);
     }
 
@@ -253,6 +259,7 @@ pub fn winusb_ready() -> bool {
 /// 裏で、MTO Link のスマホをつなぎ、つないでいるスマホの様子を見る。
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
+        let mut tick = 0u64;
         loop {
             std::thread::sleep(TICK);
             if mto_device::targets::test_root().is_some() {
@@ -287,6 +294,15 @@ pub fn start(app: AppHandle) {
                 }
             }
 
+            if changed {
+                let _ = app.emit("aoa-state", ());
+                changed = false;
+            }
+            // 同期中は機器を開いて調べない（MTP で同期しているスマホを横から開かない）。2 秒に 1 回。
+            tick += 1;
+            if syncing || !tick.is_multiple_of(2) {
+                continue;
+            }
             // MTO Link のスマホが「充電のみ」でつながったら、AOA に切り替えてつなぐ。
             // 前のつながりのあと、アクセサリーモードのまま残っているスマホもつなぎ直す。
             let charging: Vec<String> = aoa::list_charging_phones()
