@@ -12,6 +12,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.view.View
 import android.view.animation.LinearInterpolator
 
@@ -49,11 +50,23 @@ object Look {
     /** M PLUS 1, the same as the PC app, at a weight of its variable axis. */
     fun face(pcWeight: Int): Typeface = faces.getOrPut(pcWeight) {
         val weight = pcWeight + PHONE_EXTRA_WEIGHT
-        val a = assets ?: return@getOrPut Typeface.create(Typeface.DEFAULT, weight, false)
+        val a = assets
+        if (a == null || Build.VERSION.SDK_INT < 26) return@getOrPut system(weight)
         Typeface.Builder(a, "fonts/MPLUS1-wght.ttf")
             .setFontVariationSettings("'wght' $weight")
             .setWeight(weight)
-            .build() ?: Typeface.create(Typeface.DEFAULT, weight, false)
+            .build() ?: system(weight)
+    }
+
+    /**
+     * The system font near [weight], when M PLUS 1 cannot be set to a weight (Android 7.1 and
+     * earlier read a variable font at one weight only).
+     */
+    private fun system(weight: Int): Typeface = when {
+        Build.VERSION.SDK_INT >= 28 -> Typeface.create(Typeface.DEFAULT, weight, false)
+        weight <= 350 -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+        weight <= 450 -> Typeface.create("sans-serif", Typeface.NORMAL)
+        else -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
     /** Poiret One, for the logo only. */
@@ -92,7 +105,7 @@ class HoloBar(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (ValueAnimator.areAnimatorsEnabled()) anim.start()
+        if (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()) anim.start()
     }
 
     override fun onDetachedFromWindow() {

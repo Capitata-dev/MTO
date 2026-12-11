@@ -1,22 +1,18 @@
 package dev.capitata.mto
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
-import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.util.Log
 import dev.capitata.aoalink.AccessoryLink
@@ -62,7 +58,11 @@ class SyncService : Service() {
             ACTION_CANCEL -> { Status.cancel(); return START_NOT_STICKY }
         }
         try {
-            startForeground(NOTIFY_LINK, build(Status.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFY_LINK, build(Status.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIFY_LINK, build(Status.state))
+            }
             Status.unlisten(onState)
             Status.listen(onState)
         } catch (e: Exception) {
@@ -85,8 +85,8 @@ class SyncService : Service() {
      */
     private fun open(accessory: UsbAccessory) {
         if (worker?.isAlive == true) return
-        val usb = getSystemService(UsbManager::class.java)
-        val music = MusicStore(contentResolver, packageName)
+        val usb = getSystemService(USB_SERVICE) as UsbManager
+        val music: Store = if (Compat.legacyMusic) LegacyMusicStore(this) else MusicStore(contentResolver, packageName)
         val private = PrivateStore(filesDir)
         // The link being served now. Closed when the cable is pulled: a read on it may not
         // return by itself, and while it stays open Android does not enter accessory mode
@@ -184,22 +184,26 @@ class SyncService : Service() {
 
     private fun finish() {
         Status.set(State.Idle)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (Build.VERSION.SDK_INT >= 24) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
         stopSelf()
     }
 
     private fun info(): JSONObject {
-        val stats = getSystemService(StorageStatsManager::class.java)
-        val readMedia = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        val (free, total) = Compat.storage(this)
         return JSONObject()
             .put("protocol", FileServer.PROTOCOL)
             .put("model", Build.MODEL)
             .put("manufacturer", Build.MANUFACTURER)
             .put("android", Build.VERSION.RELEASE)
             .put("app", packageManager.getPackageInfo(packageName, 0).versionName)
-            .put("free", stats.getFreeBytes(StorageManager.UUID_DEFAULT))
-            .put("total", stats.getTotalBytes(StorageManager.UUID_DEFAULT))
-            .put("read_media", checkSelfPermission(readMedia) == PackageManager.PERMISSION_GRANTED)
+            .put("free", free)
+            .put("total", total)
+            .put("read_media", Compat.musicGranted(this))
     }
 
     /**
@@ -207,6 +211,8 @@ class SyncService : Service() {
      * dialog. Starting it from the background may be refused, so a notification opens it too.
      */
     private fun askConsent(uris: List<Uri>): Boolean {
+        // Only MusicStore (Android 11 and later) collects files that need consent.
+        if (Build.VERSION.SDK_INT < 30) return false
         val request = MediaStore.createDeleteRequest(contentResolver, uris)
         val wait = Consent.begin()
         val open = Intent(this, ConsentActivity::class.java)
@@ -219,7 +225,7 @@ class SyncService : Service() {
             Log.i(TAG, "could not open the consent dialog directly: ${e.message}")
         }
         val tap = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val st = Status.state as? State.Consent
         nm.notify(
             NOTIFY_CONSENT,
@@ -227,7 +233,7 @@ class SyncService : Service() {
                 getString(R.string.n_consent_title),
                 getString(R.string.n_consent_text, st?.let { it.replace + it.delete } ?: uris.size),
                 CHANNEL_CONSENT, tap,
-                actions = listOf(Notification.Action.Builder(null, getString(R.string.consent_button), tap).build()),
+                actions = listOf(actionOf(getString(R.string.consent_button), tap)),
             ),
         )
         val granted = wait.await(CONSENT_TIMEOUT_MS)
@@ -238,17 +244,17 @@ class SyncService : Service() {
 
     /** Shows [s] in the ongoing notification. The countdown is redrawn every second. */
     private fun update(s: State) {
-        getSystemService(NotificationManager::class.java).notify(NOTIFY_LINK, build(s))
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFY_LINK, build(s))
         if (s is State.Waiting && System.currentTimeMillis() < s.startsAt) {
             ticker.postDelayed({ update(s) }, 1000)
         }
     }
 
     private fun build(s: State): Notification {
-        fun action(label: Int, what: String) = Notification.Action.Builder(
-            null, getString(label),
+        fun action(label: Int, what: String) = actionOf(
+            getString(label),
             PendingIntent.getService(this, what.hashCode(), Intent(this, SyncService::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE),
-        ).build()
+        )
         val pc = (s as? State.Waiting)?.pc ?: (s as? State.Syncing)?.pc ?: prefs.pc ?: "PC"
         return when (s) {
             is State.Waiting -> {
@@ -287,11 +293,18 @@ class SyncService : Service() {
         actions: List<Notification.Action> = emptyList(),
         progress: Int = -1,
     ): Notification {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_CONSENT, getString(R.string.channel_consent), NotificationManager.IMPORTANCE_HIGH))
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_CONSENT, getString(R.string.channel_consent), NotificationManager.IMPORTANCE_HIGH))
+            Notification.Builder(this, channel)
+        } else {
+            // No channels yet: the priority stands for the channel's importance.
+            @Suppress("DEPRECATION")
+            Notification.Builder(this).setPriority(if (channel == CHANNEL_CONSENT) Notification.PRIORITY_HIGH else Notification.PRIORITY_LOW)
+        }
         val open = tap ?: PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, channel)
+        return builder
             .setSmallIcon(R.drawable.ic_sync)
             .setContentTitle(title)
             .setContentText(text)
@@ -304,6 +317,15 @@ class SyncService : Service() {
             }
             .build()
     }
+
+    /** A notification button without an icon (Android 5.0 and 6.0 have only the builder that takes an icon id). */
+    private fun actionOf(label: String, tap: PendingIntent): Notification.Action =
+        if (Build.VERSION.SDK_INT >= 23) {
+            Notification.Action.Builder(null, label, tap).build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Action.Builder(0, label, tap).build()
+        }
 
     companion object {
         const val APP_ID = "dev.capitata.mto"
@@ -325,7 +347,7 @@ class SyncService : Service() {
 
         fun start(context: Context, accessory: UsbAccessory) {
             val i = Intent(context, SyncService::class.java).putExtra(UsbManager.EXTRA_ACCESSORY, accessory)
-            context.startForegroundService(i)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         }
     }
 }

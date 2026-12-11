@@ -3,7 +3,6 @@ package dev.capitata.mto
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -97,7 +96,7 @@ class MainActivity : Activity() {
 
     private fun focusPair() {
         pairField.requestFocus()
-        getSystemService(InputMethodManager::class.java).showSoftInput(pairField, InputMethodManager.SHOW_IMPLICIT)
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(pairField, InputMethodManager.SHOW_IMPLICIT)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,8 +109,13 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply {
             setBackgroundColor(Look.BG)
             setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
                 insets
             }
         }
@@ -151,17 +155,17 @@ class MainActivity : Activity() {
         render()
     }
 
-    private val readMedia get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    private fun granted(p: String) = Compat.granted(this, p)
+    private val musicGranted get() = Compat.musicGranted(this)
     private val notifyGranted get() = Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
 
     /** Reading songs other routes wrote, and the sync notification. */
     private fun askPermissions() {
         val wanted = buildList {
-            add(readMedia)
+            addAll(Compat.musicPermissions)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }.filter { !granted(it) }
-        if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
+        Compat.request(this, wanted)
     }
 
     // ---- building blocks ------------------------------------------------------------
@@ -174,7 +178,11 @@ class MainActivity : Activity() {
         fontFeatureSettings = "'tnum'"
         setTextColor(color)
         includeFontPadding = false
-        if (lineDp > 0) lineHeight = dp(lineDp)
+        if (lineDp > 0) {
+            if (Build.VERSION.SDK_INT >= 28) lineHeight = dp(lineDp)
+            // What setLineHeight does: the gap between lines is the wanted height less the font's own.
+            else setLineSpacing((dp(lineDp) - paint.getFontMetricsInt(null)).toFloat(), 1f)
+        }
     }
 
     private fun head(s: CharSequence) = text(s, 17f, 400, lineDp = 26)
@@ -240,7 +248,7 @@ class MainActivity : Activity() {
         setImageResource(res)
         imageTintList = android.content.res.ColorStateList.valueOf(Look.MUTE)
         contentDescription = getString(label)
-        tooltipText = getString(label)
+        if (Build.VERSION.SDK_INT >= 26) tooltipText = getString(label)
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Look.F2), null, GradientDrawable().apply { setColor(-1) })
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
@@ -298,7 +306,7 @@ class MainActivity : Activity() {
             settingsScreen(main)
         } else {
             when (val s = Status.state) {
-                State.Idle -> if (prefs.pc == null || !granted(readMedia) || !notifyGranted) firstRun(main) else idle(main)
+                State.Idle -> if (prefs.pc == null || !musicGranted || !notifyGranted) firstRun(main) else idle(main)
                 is State.Waiting -> {
                     main.addView(pcLine(s.pc, getString(R.string.connected)))
                     val secs = ((s.startsAt - System.currentTimeMillis() + 999) / 1000).coerceAtLeast(0)
@@ -391,7 +399,7 @@ class MainActivity : Activity() {
                     null -> {}
                 }
             }
-            addView(step(R.drawable.ic_music_note, R.string.first_music, granted(readMedia)))
+            addView(step(R.drawable.ic_music_note, R.string.first_music, musicGranted))
             addView(step(R.drawable.ic_notifications, R.string.first_notify, notifyGranted))
             addView(step(R.drawable.ic_usb, R.string.first_usb, null))
         })

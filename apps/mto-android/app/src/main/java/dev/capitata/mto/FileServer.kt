@@ -17,7 +17,7 @@ import org.json.JSONObject
  */
 class FileServer(
     private val link: AccessoryLink,
-    private val music: MusicStore,
+    private val music: Store,
     private val private: PrivateStore,
     private val info: () -> JSONObject,
     private val askConsent: (List<android.net.Uri>) -> Boolean,
@@ -217,12 +217,13 @@ class FileServer(
                 ok(JSONObject()) to null
             }
             "consent" -> {
-                val uris = music.needsConsent.toList()
+                val pending = (music as? MusicStore)?.needsConsent
+                val uris = pending?.toList().orEmpty()
                 if (uris.isNotEmpty()) onConsent(replaceAsked, deleteAsked)
                 replaceAsked = 0
                 deleteAsked = 0
                 val granted = uris.isNotEmpty() && askConsent(uris)
-                if (granted) music.needsConsent.clear()
+                if (granted) pending?.clear()
                 ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
             }
             "hello" -> ok(hello(h.optString("pc"), h.optBoolean("now"))) to null

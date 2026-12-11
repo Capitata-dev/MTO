@@ -6,6 +6,6 @@
     android:viewportWidth="960"
     android:viewportHeight="960">
     <group android:translateY="960">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M480-371.92 267.69-584.23 296-612.54l184 184 184-184 28.31 28.31L480-371.92Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M480-371.92L267.69-584.23 296-612.54l184 184 184-184 28.31 28.31L480-371.92Z" />
     </group>
 </vector>

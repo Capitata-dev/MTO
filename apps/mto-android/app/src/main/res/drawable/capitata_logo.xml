@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Capitata のロゴ（横長）。assets/brand/capitata-horizontal.svg を写したもの。文字は暗い画面向けに明るくしてある。 -->
+<!-- Capitata のロゴ（横長）。assets/brand/capitata-horizontal.svg を写したもの。文字は暗い画面向けに明るくしてある。
+     Android 6.0 以前用：ベクターの色の移り変わりは 7.0 からなので、黄と橙の間の 1 色で塗る（7.0 以降は drawable-v24）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="176dp" android:height="31.66dp"
     android:viewportWidth="756" android:viewportHeight="136">
   <group android:translateX="-1612.85586" android:translateY="-2007.523226">
@@ -18,9 +18,9 @@
     <group android:translateX="1674.195535" android:translateY="2075.065344" android:scaleX="0.046424" android:scaleY="0.046424">
       <group android:translateX="-1321.291606" android:translateY="-1454.895782">
         <group android:scaleX="4.166667" android:scaleY="4.166667">
-          <path android:pathData="M317.11,0C141.98,0 0,141.98 0,317.11C0,411.79 41.51,496.76 107.3,554.86L317.11,44.97L526.92,554.86C592.71,496.76 634.22,411.78 634.22,317.11C634.22,141.98 492.25,0 317.11,0Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="317.11" android:startY="554.87" android:endX="317.11" android:endY="0" android:startColor="#FCEE21" android:endColor="#F7931E"/></aapt:attr></path>
-          <path android:pathData="M317.11,116.9C317.11,247.12 239.32,426.94 126.66,557.16C239.32,426.94 394.9,426.94 507.56,557.16C394.9,426.94 317.11,247.12 317.11,116.9Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="317.11" android:startY="557.15" android:endX="317.11" android:endY="116.9" android:startColor="#FCEE21" android:endColor="#F7931E"/></aapt:attr></path>
-          <path android:pathData="M317.11,116.9C317.11,247.12 239.32,426.94 126.66,557.16C239.32,426.94 394.9,426.94 507.56,557.16C394.9,426.94 317.11,247.12 317.11,116.9Z" android:strokeWidth="4"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="317.11" android:startY="558.46" android:endX="317.11" android:endY="116.9" android:startColor="#FCEE21" android:endColor="#F7931E"/></aapt:attr></path>
+          <path android:pathData="M317.11,0C141.98,0 0,141.98 0,317.11C0,411.79 41.51,496.76 107.3,554.86L317.11,44.97L526.92,554.86C592.71,496.76 634.22,411.78 634.22,317.11C634.22,141.98 492.25,0 317.11,0Z" android:fillColor="#FAC020" />
+          <path android:pathData="M317.11,116.9C317.11,247.12 239.32,426.94 126.66,557.16C239.32,426.94 394.9,426.94 507.56,557.16C394.9,426.94 317.11,247.12 317.11,116.9Z" android:fillColor="#FAC020" />
+          <path android:pathData="M317.11,116.9C317.11,247.12 239.32,426.94 126.66,557.16C239.32,426.94 394.9,426.94 507.56,557.16C394.9,426.94 317.11,247.12 317.11,116.9Z" android:strokeWidth="4" android:strokeColor="#FAC020" />
         </group>
       </group>
     </group>

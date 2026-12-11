@@ -7,11 +7,26 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "dev.capitata.mto"
-        // MediaStore.createDeleteRequest needs Android 11.
-        minSdk = 30
         targetSdk = 35
         versionCode = 9
         versionName = "0.9"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // standard: MTO Link (Android 11 and later). retro: MTO Link Retro, the same app for
+    // Android 5.0 to 10; up to Android 10 it writes Music/ as plain files (LegacyMusicStore).
+    // Both answer the same accessory, so the PC does not tell them apart.
+    flavorDimensions += "os"
+    productFlavors {
+        create("standard") {
+            dimension = "os"
+            // MediaStore.createDeleteRequest needs Android 11.
+            minSdk = 30
+        }
+        create("retro") {
+            dimension = "os"
+            minSdk = 21
+            applicationIdSuffix = ".retro"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -26,4 +41,7 @@ kotlin {
 dependencies {
     implementation(project(":aoalink"))
     testImplementation("junit:junit:4.13.2")
+    // On a phone or emulator: .\gradlew.bat :app:connectedRetroDebugAndroidTest (LegacyMusicStore, Android 10 and earlier).
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
 }

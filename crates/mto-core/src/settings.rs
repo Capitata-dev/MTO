@@ -193,6 +193,11 @@ pub struct Settings {
     /// 自分で AOA に切り替えてつなぐ（docs/aoa-route.md）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aoa_phones: Vec<String>,
+    /// `aoa_phones` のうち、MTP（ファイル転送）でつながっても AOA に切り替えるスマホ。Android 5.x は
+    /// 「充電のみ」を選べず、挿すといつも MTP になるので、MTP は選んだ結果ではない（MTO Link Retro）。
+    /// MTO Link が Android 5.x と答えたときに足す。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aoa_mtp_phones: Vec<String>,
     /// この PC の ID（MTO Link とペアにするとき、スマホがどの PC か覚えるのに使う）。初めて要るときに作る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc_id: Option<String>,

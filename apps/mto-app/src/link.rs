@@ -6,7 +6,8 @@
 //!
 //! - MTO Link が入っていると分かったスマホ（設定の `aoa_phones`）は、「充電のみ」でつながったら
 //!   自分で AOA に切り替える（docs/device-connections.md の「AOA でつながりを持ってよいとき」）。
-//!   「ファイル転送」を選んだスマホ（MTP が見える）には手を出さない。
+//!   「ファイル転送」を選んだスマホ（MTP が見える）には手を出さない。ただし Android 5.x のスマホ
+//!   （MTO Link Retro、設定の `aoa_mtp_phones`）は「充電のみ」を選べないので、MTP でつながっても切り替える。
 //! - 初めてのスマホは、上のバーの札の「MTO Link を入れる…」から「接続」を押してもらう（`connect_now`）。
 //! - 同期していないあいだも 1 秒ごとにスマホの様子を聞く（`poll`）。答えがなければ抜かれたと見なして放す。
 //!   スマホで「今回は同期しない」のあとに「今すぐ同期」が押されたら、画面に `aoa-go` を知らせる。
@@ -223,6 +224,7 @@ impl Links {
             let storage = AoaStorage::connect(serial)?;
             self.authenticate(&storage, serial)?;
             let p = storage.phone_info();
+            remember_mtp(serial, &p.android);
             let marker = marker::read_marker(&storage).ok().flatten().map(|m| m.id);
             let info = TargetInfo {
                 target: format!("aoa:{serial}"),
@@ -376,6 +378,30 @@ impl Links {
     }
 }
 
+/// Android 5.x と答えたスマホを、MTP でつながっても切り替えるスマホとして覚える（`aoa_mtp_phones`）。
+fn remember_mtp(serial: &str, android: &str) {
+    if !old_android(android) {
+        return;
+    }
+    let Some(app) = APP.get() else {
+        return;
+    };
+    let _ = app.state::<AppState>().update(|s| {
+        if !s.aoa_mtp_phones.iter().any(|k| same(k, serial)) {
+            s.aoa_mtp_phones.push(serial.to_owned());
+        }
+    });
+}
+
+/// 「充電のみ」を選べない Android（5.x 以前）か。版は `Build.VERSION.RELEASE`（「5.1.1」など）。
+fn old_android(release: &str) -> bool {
+    release
+        .split('.')
+        .next()
+        .and_then(|m| m.trim().parse::<u32>().ok())
+        .is_some_and(|m| m < 6)
+}
+
 /// winusb-swap のサービスが入っているか（入っていなければ、管理者で動かしていないと付け替えられない）。
 pub fn winusb_ready() -> bool {
     aoa::service_installed()
@@ -437,13 +463,16 @@ pub fn start(app: AppHandle) {
                 .into_iter()
                 .map(|p| p.serial)
                 .collect();
-            let accessory: Vec<String> = aoa::list_phones()
+            // Android 5.x のスマホ（MTO Link Retro）は「充電のみ」を選べないので、MTP でつながっても切り替える。
+            let settings = state.snapshot();
+            let (accessory, mtp): (Vec<_>, Vec<_>) = aoa::list_phones().into_iter().partition(|p| p.accessory);
+            let accessory = accessory.into_iter().map(|p| p.serial);
+            let mtp = mtp
                 .into_iter()
-                .filter(|p| p.accessory)
                 .map(|p| p.serial)
-                .collect();
-            let known = state.snapshot().aoa_phones;
-            for serial in charging.into_iter().chain(accessory) {
+                .filter(|s| settings.aoa_mtp_phones.iter().any(|k| same(k, s)));
+            let known = settings.aoa_phones;
+            for serial in charging.into_iter().chain(accessory).chain(mtp) {
                 if !known.iter().any(|k| same(k, &serial))
                     || links.sessions.lock().unwrap().contains_key(&serial)
                     || links.connecting.lock().unwrap().contains(&serial)
@@ -531,5 +560,21 @@ impl DeviceStorage for Shared {
     }
     fn write_bytes(&self, path: &[String], data: &[u8]) -> io::Result<()> {
         self.with(|s| s.write_bytes(path, data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::old_android;
+
+    #[test]
+    fn old_android_is_before_6() {
+        assert!(old_android("5.1.1"));
+        assert!(old_android("5.0"));
+        assert!(old_android("4.4.2"));
+        assert!(!old_android("6.0.1"));
+        assert!(!old_android("10"));
+        assert!(!old_android("16"));
+        assert!(!old_android(""));
     }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MTO Link Retro: up to Android 10 the songs are written to Music/ as plain files (LegacyMusicStore). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <!-- Android 10 keeps the old file access for this app. Later versions ignore it and use MediaStore. -->
+    <application android:requestLegacyExternalStorage="true" />
+</manifest>

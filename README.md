@@ -154,7 +154,7 @@ cd apps\mto-app
 | `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, AOA (USB link to the phone app), and reading CDs. |
 | `crates/mto-cli` | The `mto` command (prototype). |
 | `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
-| `apps/mto-android` | MTO Link, the phone app for the AOA route (Kotlin). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). |
+| `apps/mto-android` | MTO Link, the phone app for the AOA route (Kotlin). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). MTO Link Retro, for Android 5.0 to 10, is built from the same code (`assembleRetroDebug`). |
 | `third_party/aoa-link`, `third_party/winusb-swap` | Submodules: [aoa-link](https://github.com/Capitata-dev/aoa-link) (AOA link, PC and phone) and [winusb-swap](https://github.com/Capitata-dev/winusb-swap) (WinUSB for a moment, on Windows). |
 | `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md), [the AOA route](docs/aoa-route.md). |
 | `scripts` | `verify.ps1`, `fetch-ffmpeg.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |

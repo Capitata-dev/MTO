@@ -19,7 +19,7 @@ mto-device::aoa  ── ファイル操作の要求 ──►  ストリーム  
 | AOA の製造元 / モデル | `Capitata` / `MusicTakeOut`（スマホ側アプリの `accessory_filter.xml` と同じ） |
 | aoa-link のアプリ ID | `dev.capitata.mto` |
 | winusb-swap のアプリ名（サービス名） | `MusicTakeOut`（`winusb-swap-MusicTakeOut`） |
-| スマホ側アプリのパッケージ | `dev.capitata.mto` |
+| スマホ側アプリのパッケージ | `dev.capitata.mto`（MTO Link、Android 11 以降）、`dev.capitata.mto.retro`（MTO Link Retro、Android 5.0 以降） |
 
 ## スマホの中の置き場所
 
@@ -127,6 +127,16 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 - 画面と通知は、キャンバスの「MTO Link（スマホ）」のページの案どおり（2026-12-11 承認）。文言は design/ui-text.md の「スマホのアプリ MTO Link」。
 - 最小の Android は 11（`createDeleteRequest` が要るため）。
 - 入れ方（最初は APK）: PC からスマホに APK を置き、タップして入れてもらう。手順の画面は、PC 側の画面の案と一緒に決める。
+
+### MTO Link Retro（Android 5.0〜10、2026-12-11）
+
+古いスマホ（例：reTONE を入れて音楽プレーヤーにしたもの）のための、同じアプリのもう 1 つのビルド（`retro` のビルドの種類）。画面・約束・ペアにする仕組みは MTO Link と同じで、AOA の製造元 / モデルも同じなので、PC は見分けない。
+
+- Android 10 までは `Music/` をふつうのファイルとして書く（`LegacyMusicStore`、ストレージの書き込みの許可）。隠した名前（`.名前.mtotmp`）で書き、確かめてから名前を変え、メディアスキャナーに渡す。消したファイルは MediaStore からも消す。ほかの経路で入れた曲も許可があれば消せるので、`consent` は要らない（`asked` は 0）。
+- Android 11 以降で動いたときは MTO Link と同じく MediaStore を使う。
+- Android 5.x には「充電のみ」がなく、挿すといつも MTP になる。PC は、MTO Link が Android 5.x と答えたスマホを覚え（設定の `aoa_mtp_phones`）、MTP でつながっても AOA に切り替える（[device-connections.md](device-connections.md) の「AOA でつながりを持ってよいとき」の例外）。
+- 古い Android のメディアスキャナーは `.m3u8` をプレイリストとして取り込まない（HTTP ライブ配信の形式として扱う）。プレイリストのファイルは置かれるので、ファイルを読むプレーヤーなら使える。
+- 試験：`.\gradlew.bat :app:connectedRetroDebugAndroidTest`（Android 10 以前のエミュレーターで `LegacyMusicStore` を確かめる。ほかのスマホがつながっているときは `ANDROID_SERIAL` で選ぶ）。
 
 ## 作る順番
 
