@@ -22,8 +22,8 @@ class FileServer(
     private val info: () -> JSONObject,
     private val askConsent: (List<android.net.Uri>) -> Boolean,
     private val onActivity: (String) -> Unit,
-    /** `hello`: the PC's name in; starts the countdown. */
-    private val hello: (String) -> JSONObject = { JSONObject().put("delay_secs", 0) },
+    /** `hello`: the PC's name, and `now` (the user pressed sync on the PC); starts the countdown. */
+    private val hello: (String, Boolean) -> JSONObject = { _, _ -> JSONObject().put("delay_secs", 0) },
     /** `poll`: where the countdown is (`waiting` / `skipped` / `go` / `idle`). */
     private val poll: () -> JSONObject = { JSONObject().put("state", "go") },
     /** `decide`: the PC's "今すぐ同期" (true) or "今回は同期しない" (false). */
@@ -225,7 +225,7 @@ class FileServer(
                 if (granted) music.needsConsent.clear()
                 ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
             }
-            "hello" -> ok(hello(h.optString("pc"))) to null
+            "hello" -> ok(hello(h.optString("pc"), h.optBoolean("now"))) to null
             "poll" -> ok(poll()) to null
             "decide" -> {
                 decide(h.optBoolean("go"))

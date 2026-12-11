@@ -133,11 +133,12 @@ class SyncService : Service() {
                             // The PC also reads (the manifest, the free space) while it only shows the phone,
                             // so activity alone does not mean a sync; `hello` starts one.
                             onActivity = { Log.d(TAG, it) },
-                            hello = { name ->
+                            hello = { name, now ->
                                 pc = name.ifBlank { "PC" }
                                 prefs.pc = pc
-                                Status.hello(pc, prefs.delaySecs)
-                                JSONObject().put("delay_secs", prefs.delaySecs)
+                                val delay = if (now) 0 else prefs.delaySecs
+                                Status.hello(pc, delay, now)
+                                JSONObject().put("delay_secs", delay)
                             },
                             poll = { Status.poll() },
                             decide = { Status.decide(it) },

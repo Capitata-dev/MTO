@@ -188,9 +188,12 @@ class MainActivity : Activity() {
         gravity = Gravity.BOTTOM
         addView(text(n, 64f, 200).apply {
             letterSpacing = -0.01f
-            fontFeatureSettings = "tnum"
             scaleY = 1.16f
-            post { pivotY = height * 0.85f; pivotX = 0f }
+            // The pivot is set during layout, before the first draw. (Set later, in post {}, the
+            // number was drawn once stretched from its centre and then jumped: on every redraw,
+            // four times a second while counting down.)
+            pivotX = 0f
+            addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ -> v.pivotY = (bottom - top) * 0.85f }
         })
         addView(sub(unit).apply { setPadding(0, 0, 0, dp(6)) })
     }

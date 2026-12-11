@@ -87,9 +87,10 @@ object Status {
     /**
      * The PC's `hello`: starts the countdown of [delaySecs] (shown on the screen). A phone that
      * is already in "今回は同期しない" stays there. The PC then asks [poll] until it says "go".
+     * [now]: the user pressed sync on the PC, so it starts at once, without the countdown.
      */
     @Synchronized
-    fun hello(pc: String, delaySecs: Int) {
+    fun hello(pc: String, delaySecs: Int, now: Boolean = false) {
         cancelAsked = false
         goNow = false
         if (state is State.Syncing) {
@@ -97,6 +98,11 @@ object Status {
             return
         }
         goPending = false
+        if (now) {
+            set(State.Syncing(pc, 0, 0, null, emptyList()))
+            goPending = true
+            return
+        }
         if (state is State.Skipped) {
             set(State.Skipped(pc))
             return

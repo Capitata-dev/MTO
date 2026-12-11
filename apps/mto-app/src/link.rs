@@ -521,9 +521,10 @@ impl DeviceStorage for Shared {
     fn begin_sync(
         &self,
         pc: &str,
+        now: bool,
         on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
     ) -> io::Result<bool> {
-        self.with(|s| s.begin_sync(pc, on_wait))
+        self.with(|s| s.begin_sync(pc, now, on_wait))
     }
     fn report_sync(&self, report: &SyncReport) -> bool {
         self.with(|s| s.report_sync(report))

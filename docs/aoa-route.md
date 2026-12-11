@@ -75,7 +75,7 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 | `read` | `path` | `size`、続けて中身 |
 | `remove` | `path` | — |
 | `consent` | — | `asked`（確かめたファイルの数）、`granted`（許可されたか） |
-| `hello`（版 2） | `pc`（PC の名前） | `go`（同期してよいか）。スマホは「同期までの時間」（最初は 5 秒）を数えてから答える。「今回は同期しない」が押されると、「今すぐ同期」が押されるかケーブルが抜かれるまで答えない |
+| `hello`（版 2） | `pc`（PC の名前）、`now`（版 4。PC で同期が押された：数えずにすぐ始める） | `go`（同期してよいか）。スマホは「同期までの時間」（最初は 5 秒）を数えてから答える。「今回は同期しない」が押されると、「今すぐ同期」が押されるかケーブルが抜かれるまで答えない |
 | `status`（版 2） | `state`（`syncing` / `done` / `canceled`）と、`done`・`total`・`left_secs`・`albums`（`title`・`artist`・`songs`・`sent`）、終わったときは `added`・`removed`・`bytes` | `cancel`（スマホで「中止」が押されたか） |
 
 - 成功は `{"ok": true, …}`、失敗は `{"ok": false, "kind": "not_found" | "needs_consent" | "denied" | "no_space" | "io" | "bad_request", "message": "…"}`。

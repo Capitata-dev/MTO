@@ -1648,7 +1648,8 @@ async fn start_sync(
         let (full, _) = ensure_library(&state, false).await?;
         let cancel = state.cancel.clone();
         let decide = state.aoa_decide.clone();
-        decide.store(if now.unwrap_or(false) { 1 } else { 0 }, Ordering::SeqCst);
+        // `now`（PC で押した同期）は `hello` でスマホに伝え、スマホは数えずに始める。
+        decide.store(0, Ordering::SeqCst);
         let dev_id = id.clone();
         let extra = lists::device_extra_tracks(&state, &dev);
         let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
@@ -1683,7 +1684,7 @@ async fn start_sync(
             let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
             let go = p
                 .storage
-                .begin_sync(&pc_name, &mut |w| {
+                .begin_sync(&pc_name, now.unwrap_or(false), &mut |w| {
                     let _ = app.emit("sync", SyncEvent::Waiting { wait: *w });
                     if cancel.load(Ordering::SeqCst) {
                         return WaitReply::GiveUp;

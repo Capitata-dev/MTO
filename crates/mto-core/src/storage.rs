@@ -129,9 +129,11 @@ pub trait DeviceStorage {
     /// 「今回は同期しない」を出し、決まるまで待つ。`pc` は PC の名前。
     /// 待っているあいだ `on_wait` を何度も呼ぶ（PC の画面に出し、PC の側のボタンを伝えるため）。
     /// 返り値は、同期を始めるか（false なら `on_wait` が [`WaitReply::GiveUp`] を返した）。
+    /// `now` は、利用者が PC で同期を押したとき：数えずにすぐ始める（「今回は同期しない」のあとでも）。
     fn begin_sync(
         &self,
         _pc: &str,
+        _now: bool,
         _on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
     ) -> io::Result<bool> {
         Ok(true)

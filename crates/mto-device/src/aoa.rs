@@ -1025,12 +1025,17 @@ impl DeviceStorage for AoaStorage {
     fn begin_sync(
         &self,
         pc: &str,
+        now: bool,
         on_wait: &mut dyn FnMut(&SyncWait) -> WaitReply,
     ) -> io::Result<bool> {
         if self.protocol() < 3 {
             return Ok(true);
         }
-        self.call(json!({"op": "hello", "pc": pc}), Body::None, ANSWER_TIMEOUT)?;
+        self.call(
+            json!({"op": "hello", "pc": pc, "now": now}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        )?;
         loop {
             let w = match self.poll()? {
                 PhoneWait::Go | PhoneWait::Idle => return Ok(true),

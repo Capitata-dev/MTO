@@ -405,7 +405,8 @@ export function App() {
     });
   };
 
-  const startSync = (skipEncode = false, resume = false) => (current ? startSyncFor(current, skipEncode, resume) : Promise.resolve());
+  // 同期の画面のボタン（同期・続きから・変換しない曲だけ）：利用者が押したので、MTO Link でも数えずに始める。
+  const startSync = (skipEncode = false, resume = false) => (current ? startSyncFor(current, skipEncode, resume, true) : Promise.resolve());
   /** now: MTO Link のスマホで、待たずに始める（「今すぐ同期」を押した）。 */
   const startSyncFor = async (dev: DeviceView, skipEncode = false, resume = false, now = false) => {
     if (!dev.id || !dev.info) return;
@@ -580,7 +581,7 @@ export function App() {
       if (!d) return;
       setSelected(key);
       if (view.kind === "cd" || view.kind === "settings" || view.kind === "now") setView({ kind: "albums" });
-      if (action === "sync") void startSyncFor(d);
+      if (action === "sync") void startSyncFor(d, false, false, true);
     } else if (tag.startsWith("new:")) {
       const stable = tag.slice(4);
       const d = devices?.find((x) => x.info?.stable_id === stable);
@@ -834,7 +835,7 @@ export function App() {
     setMenu({
       ...menuPoint(e),
       items: [
-        { icon: "sync", label: t.sync, disabled: !ready, onClick: () => { setSelected(key); void startSyncFor(d); } },
+        { icon: "sync", label: t.sync, disabled: !ready, onClick: () => { setSelected(key); void startSyncFor(d, false, false, true); } },
         { icon: "fact_check", label: t.reviewSync, disabled: !ready, onClick: () => { setSelected(key); setPreviewKey(key); if (view.kind === "cd" || view.kind === "settings") setView({ kind: "albums" }); } },
         "gap",
         { icon: "tune", label: t.deviceSettingsMenu, disabled: syncing, onClick: () => setRegistering({ device: d, mode: d.settings ? "edit" : "new" }) },
@@ -1353,7 +1354,7 @@ export function App() {
           dismissPop(key);
           if (!d) return;
           setSelected(key);
-          void startSyncFor(d);
+          void startSyncFor(d, false, false, true);
         }}
         onReview={(key) => {
           // 機器パネル（同期中なら同期の画面）を開く。同じ内容がパネルに出るので通知は閉じる。

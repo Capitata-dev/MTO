@@ -554,7 +554,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
     // 「今すぐ同期」が押されるかケーブルが抜かれるまで待つ。
     let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
     let mut told = None;
-    storage.begin_sync(&pc_name, &mut |w| {
+    storage.begin_sync(&pc_name, false, &mut |w| {
         let first = match w {
             SyncWait::Waiting { .. } => "スマホで同期を待っています。",
             SyncWait::Skipped => {
