@@ -28,6 +28,24 @@ android {
             applicationIdSuffix = ".retro"
         }
     }
+    // Release builds are signed only when MTO_KEYSTORE names a keystore (the release workflow
+    // writes it from a secret). Without it, assembleRelease makes unsigned APKs.
+    val keystore = System.getenv("MTO_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    if (keystore != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("MTO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MTO_KEY_ALIAS")
+                keyPassword = System.getenv("MTO_KEY_PASSWORD")
+            }
+        }
+        buildTypes {
+            getByName("release") {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
