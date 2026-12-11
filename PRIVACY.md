@@ -32,6 +32,27 @@ named by track number.
 | `.mto\manifest.json` on each player | The songs Music Take-Out put on that player: where each is on the player, the path of the original inside your library folder (not the full path on your PC), its size and date, and how it was converted. It is how Music Take-Out knows which files it may replace, and that it must leave the rest alone. |
 | `%LOCALAPPDATA%\MusicTakeOut\manifests` | A copy of each player's `.mto\manifest.json`, named by the player's ID. A phone shown through Windows Phone Link does not let the PC read `.mto`, so a sync over Phone Link uses this copy, and the next USB sync writes it back to the phone. |
 | `.mto\.nomedia` on each player | An empty file that asks Android's media scanner to skip the `.mto` folder. |
+| `%LOCALAPPDATA%\MusicTakeOut\settings.json` | Your settings: the library folder, your players and their settings, and for phones with MTO Link, their USB serial numbers and pairing keys, and a random ID for this PC. |
+| Other files in `%LOCALAPPDATA%\MusicTakeOut` | Your playlists, an index of your library so that it opens quickly, and album covers, as found in your songs or chosen by you. |
+
+## MTO Link
+
+MTO Link has no network permission: it cannot reach the internet. It talks
+only to the PC at the other end of the USB cable, and only after the two have
+checked each other with the key made when you paired them. On the phone it
+keeps:
+
+- the pairing key for each PC, with the PC's random ID;
+- the name of the PC it last synced with, a summary of that sync (when, how
+  many songs and which albums), and your settings;
+- the player marker and record that would be in `.mto` on other players
+  (`.mto\device.json` and `.mto\manifest.json`, above), in the app's own
+  storage, where no other app can read them;
+- the songs, in `Music/`, where any music app can play them.
+
+Uninstalling MTO Link removes everything above except the songs. Android
+asks before MTO Link replaces or deletes a song that another app put on the
+phone.
 
 Music Take-Out reads your library folder and the players you point it to. It
 writes only to the music folder you choose on a player, to `.mto` on that
