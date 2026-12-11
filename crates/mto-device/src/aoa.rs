@@ -147,14 +147,16 @@ pub fn list_charging_phones() -> Vec<Phone> {
         .filter(|d| ANDROID_VENDORS.contains(&d.vendor_id()))
         .filter(|d| !accessory::is_accessory(d))
         .collect();
-    // MTP を出しているスマホがあるときだけ、ストレージが見えるスマホのシリアル番号を調べる。
-    let with_storage = if devices
+    // MTP を出しているスマホだけ、ストレージが見えるかを調べる。
+    let mtp: Vec<String> = devices
         .iter()
-        .any(|d| d.interfaces().any(|i| i.class() == 6))
-    {
-        mtp_serials_with_storage()
-    } else {
+        .filter(|d| d.interfaces().any(|i| i.class() == 6))
+        .filter_map(|d| d.serial_number().map(str::to_owned))
+        .collect();
+    let with_storage = if mtp.is_empty() {
         Vec::new()
+    } else {
+        mtp_serials_with_storage(&mtp)
     };
     devices
         .into_iter()
@@ -180,23 +182,42 @@ pub fn list_charging_phones() -> Vec<Phone> {
         .collect()
 }
 
-/// MTP でストレージが 1 つ以上見えている機器のシリアル番号（WPD の ID の `#<シリアル番号>#` から取る）。
-fn mtp_serials_with_storage() -> Vec<String> {
-    let Ok(devices) = crate::mtp::list_devices() else {
+/// Android のメーカーの USB 機器のシリアル番号と、USB での場所（バスとアドレス）。
+/// アドレスは挿し直すたびに変わるので、挿し直したかどうかを見分けるのに使う。開かずに分かることだけ。
+pub fn usb_addresses() -> Vec<(String, String)> {
+    let Ok(devices) = nusb::list_devices().wait() else {
         return Vec::new();
     };
     devices
+        .filter(|d| ANDROID_VENDORS.contains(&d.vendor_id()) || accessory::is_accessory(d))
+        .filter_map(|d| {
+            let serial = d.serial_number()?.to_owned();
+            Some((serial, format!("{}/{}", d.bus_id(), d.device_address())))
+        })
+        .collect()
+}
+
+/// `serials` のうち、MTP でストレージが 1 つ以上見えている機器のシリアル番号（WPD の ID の `#<シリアル番号>#` から取る）。
+/// 開くのはそのスマホの WPD 機器だけ。ほかの機器（USB ストレージの DAP など）は、開くと長く止まることがある。
+fn mtp_serials_with_storage(serials: &[String]) -> Vec<String> {
+    let Ok(devices) = crate::mtp::list_devices() else {
+        return Vec::new();
+    };
+    let serial_of = |pnp_id: &str| -> Option<String> {
+        let id = pnp_id.to_ascii_lowercase();
+        let rest = id.split("usb#vid_").nth(1)?;
+        rest.split('#').nth(1).map(str::to_owned)
+    };
+    devices
         .into_iter()
-        .filter(|d| {
+        .filter_map(|d| Some((serial_of(&d.pnp_id)?, d)))
+        .filter(|(s, _)| serials.iter().any(|x| x.eq_ignore_ascii_case(s)))
+        .filter(|(_, d)| {
             crate::mtp::Device::open(&d.pnp_id)
                 .and_then(|dev| dev.storages())
                 .is_ok_and(|s| !s.is_empty())
         })
-        .filter_map(|d| {
-            let id = d.pnp_id.to_ascii_lowercase();
-            let rest = id.split("usb#vid_").nth(1)?;
-            rest.split('#').nth(1).map(str::to_owned)
-        })
+        .map(|(s, _)| s)
         .collect()
 }
 

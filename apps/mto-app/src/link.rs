@@ -22,7 +22,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// スマホの様子を見る間。
@@ -64,12 +64,37 @@ pub enum LinkState {
     Failed,
 }
 
+/// つなげなかったスマホ。挿し直す（USB のアドレスが変わる）か抜くまで、もう試さない。
+struct Failed {
+    /// 何が起きたか（「MTO Link を入れる…」で待っているだけなら空）。
+    error: String,
+    /// USB の準備（winusb-swap のサービス）がまだ。
+    setup: bool,
+    /// 覚えたときの USB のアドレス。つなげなかった直後はスマホが切り替わっている途中なので、落ち着いてから覚える。
+    address: Option<String>,
+    at: Instant,
+}
+
+impl Failed {
+    fn new(error: String, setup: bool) -> Self {
+        Failed {
+            error,
+            setup,
+            address: None,
+            at: Instant::now(),
+        }
+    }
+}
+
+/// つなげなかったあと、スマホが落ち着くまでの間（AOA に切り替わって出直すことがある）。
+const SETTLE: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub struct Links {
     sessions: Mutex<HashMap<String, Session>>,
     connecting: Mutex<HashSet<String>>,
     /// つなげなかったスマホ（何が起きたか、USB の準備がまだか）。抜かれるまで、もう試さない。
-    failed: Mutex<HashMap<String, (String, bool)>>,
+    failed: Mutex<HashMap<String, Failed>>,
 }
 
 static LINKS: std::sync::OnceLock<Arc<Links>> = std::sync::OnceLock::new();
@@ -117,7 +142,7 @@ impl Links {
             return Some(LinkState::Connecting);
         }
         Some(match self.failed.lock().unwrap().get(serial) {
-            Some((_, true)) => LinkState::Setup,
+            Some(f) if f.setup => LinkState::Setup,
             Some(_) => LinkState::Failed,
             None => LinkState::None,
         })
@@ -128,7 +153,7 @@ impl Links {
             .lock()
             .unwrap()
             .get(serial)
-            .map(|(e, _)| e.clone())
+            .map(|f| f.error.clone())
             .filter(|e| !e.is_empty())
     }
 
@@ -173,7 +198,7 @@ impl Links {
             self.failed
                 .lock()
                 .unwrap()
-                .insert(serial.to_owned(), (String::new(), true));
+                .insert(serial.to_owned(), Failed::new(String::new(), true));
             return Err(io::Error::other("USB の準備がまだです"));
         }
         if !self.connecting.lock().unwrap().insert(serial.to_owned()) {
@@ -213,7 +238,7 @@ impl Links {
                 self.failed
                     .lock()
                     .unwrap()
-                    .insert(serial.to_owned(), (e.to_string(), false));
+                    .insert(serial.to_owned(), Failed::new(e.to_string(), false));
                 Err(e)
             }
         }
@@ -226,10 +251,36 @@ impl Links {
 
     /// ケーブルを挿し直すまで、つなぎに行かない（MTO Link を入れているあいだ）。
     pub fn wait_replug(&self, serial: &str) {
-        self.failed
-            .lock()
-            .unwrap()
-            .insert(serial.to_owned(), (String::new(), false));
+        self.failed.lock().unwrap().insert(
+            serial.to_owned(),
+            Failed {
+                // 今のアドレスを覚える（すぐ挿し直しても気づけるように）。
+                address: aoa::usb_addresses()
+                    .into_iter()
+                    .find(|(s, _)| same(s, serial))
+                    .map(|(_, a)| a),
+                ..Failed::new(String::new(), false)
+            },
+        );
+    }
+
+    /// 抜いたか挿し直したスマホは、つなげなかったことを忘れる（また試す）。
+    fn forget_replugged(&self) {
+        let now = aoa::usb_addresses();
+        self.failed.lock().unwrap().retain(|serial, f| {
+            let Some((_, addr)) = now.iter().find(|(s, _)| same(s, serial)) else {
+                return false;
+            };
+            match &f.address {
+                Some(a) => a == addr,
+                None => {
+                    if f.at.elapsed() >= SETTLE {
+                        f.address = Some(addr.clone());
+                    }
+                    true
+                }
+            }
+        });
     }
 
     /// つないでいるスマホをすべて放す（アプリを終えるとき）。
@@ -298,6 +349,8 @@ pub fn start(app: AppHandle) {
                 let _ = app.emit("aoa-state", ());
                 changed = false;
             }
+            // 抜いたか挿し直したスマホは、また試す（開かずに分かることだけなので、毎回見る）。
+            links.forget_replugged();
             // 同期中は機器を開いて調べない（MTP で同期しているスマホを横から開かない）。2 秒に 1 回。
             tick += 1;
             if syncing || !tick.is_multiple_of(2) {
@@ -314,12 +367,6 @@ pub fn start(app: AppHandle) {
                 .filter(|p| p.accessory)
                 .map(|p| p.serial)
                 .collect();
-            // 抜かれたスマホは、つなげなかったことを忘れる（挿し直したらまた試す）。
-            links
-                .failed
-                .lock()
-                .unwrap()
-                .retain(|serial, _| charging.iter().chain(&accessory).any(|s| same(s, serial)));
             let known = state.snapshot().aoa_phones;
             for serial in charging.into_iter().chain(accessory) {
                 if !known.iter().any(|k| same(k, &serial))
