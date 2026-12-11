@@ -140,6 +140,15 @@ impl Ffmpeg {
             }
         }
         if let Some(r) = e.sample_rate {
+            // レートを変えるときは、FFmpeg の標準の変換器（swr）を長めのフィルターで使う。
+            // 上げるときも下げるときも、聞こえる帯域の端まで平らに保つため。
+            a.extend(
+                [
+                    "-af",
+                    "aresample=filter_size=64:phase_shift=10:cutoff=0.97:dither_method=triangular",
+                ]
+                .map(String::from),
+            );
             a.extend(["-ar".into(), r.to_string()]);
         }
         // 出力の形式は拡張子ではなく明示する（書きかけは .part なので）。
@@ -177,6 +186,42 @@ impl Ffmpeg {
                 msg.trim()
             )))
         }
+    }
+
+    /// 再生のために、曲を 32 bit 浮動小数・2ch・`rate` Hz の PCM にほどく引数。
+    /// 出力は標準出力に流す。`start_ms` から始める。
+    pub fn decode_args(src: &Path, start_ms: u64, rate: u32) -> Vec<String> {
+        let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+            .map(String::from)
+            .to_vec();
+        if start_ms > 0 {
+            a.extend(["-ss".into(), format!("{:.3}", start_ms as f64 / 1000.0)]);
+        }
+        a.extend([
+            "-i".into(),
+            src.to_string_lossy().into_owned(),
+            "-vn".into(),
+            "-map".into(),
+            "0:a:0".into(),
+            "-ac".into(),
+            "2".into(),
+            "-ar".into(),
+            rate.to_string(),
+            "-f".into(),
+            "f32le".into(),
+            "-".into(),
+        ]);
+        a
+    }
+
+    /// 曲をほどき始める。PCM は返した子プロセスの標準出力から読む。
+    pub fn decode(&self, src: &Path, start_ms: u64, rate: u32) -> io::Result<std::process::Child> {
+        ffmpeg_command(&self.path)
+            .args(Self::decode_args(src, start_ms, rate))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
     }
 }
 
@@ -259,6 +304,52 @@ impl TranscodeCache {
         &self.ffmpeg
     }
 
+    /// 置き場所にあるファイルの合計の大きさ（バイト）。
+    pub fn size_of_dir(dir: &Path) -> u64 {
+        Self::entries(dir).iter().map(|e| e.1).sum()
+    }
+
+    /// 置き場所のファイルを全部消す。消した量（バイト）を返す。
+    pub fn clear_dir(dir: &Path) -> u64 {
+        Self::entries(dir)
+            .into_iter()
+            .filter(|(p, _, _)| std::fs::remove_file(p).is_ok())
+            .map(|e| e.1)
+            .sum()
+    }
+
+    /// 合計が `max_bytes` を超えていたら、最後に使った時刻の古いものから消す。
+    pub fn prune_dir(dir: &Path, max_bytes: u64) {
+        let mut v = Self::entries(dir);
+        let mut total: u64 = v.iter().map(|e| e.1).sum();
+        v.sort_by_key(|e| e.2);
+        for (p, size, _) in v {
+            if total <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&p).is_ok() {
+                total -= size;
+            }
+        }
+    }
+
+    /// (パス, 大きさ, 最後に使った時刻)。書きかけの `.part` は数えない。
+    fn entries(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        rd.flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                let p = e.path();
+                if !m.is_file() || p.to_string_lossy().ends_with(".part") {
+                    return None;
+                }
+                Some((p, m.len(), m.modified().unwrap_or(UNIX_EPOCH)))
+            })
+            .collect()
+    }
+
     /// キャッシュのファイル名。
     pub fn key(track: &Track, e: &Encode) -> String {
         let mtime = track
@@ -285,6 +376,10 @@ impl TranscodeCache {
     pub fn get_or_encode(&self, track: &Track, e: &Encode) -> io::Result<(PathBuf, bool)> {
         let path = self.dir.join(Self::key(track, e));
         if path.is_file() {
+            // 使った印に更新時刻を今にする（上限を超えたとき、古いものから消すため）。
+            if let Ok(f) = std::fs::File::options().append(true).open(&path) {
+                let _ = f.set_modified(std::time::SystemTime::now());
+            }
             return Ok((path, false));
         }
         let part = path.with_extension(format!("{}.part", e.extension()));
@@ -306,6 +401,40 @@ impl TranscodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_removes_oldest_first() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("mto-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now();
+        for (i, name) in ["a.flac", "b.flac", "c.flac"].iter().enumerate() {
+            let p = dir.join(name);
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            let f = std::fs::File::options().append(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(100 - i as u64 * 10))
+                .unwrap();
+        }
+        std::fs::write(dir.join("d.flac.part"), vec![0u8; 50]).unwrap();
+        assert_eq!(TranscodeCache::size_of_dir(&dir), 300);
+        TranscodeCache::prune_dir(&dir, 200);
+        assert!(!dir.join("a.flac").exists());
+        assert!(dir.join("b.flac").exists() && dir.join("c.flac").exists());
+        assert_eq!(TranscodeCache::clear_dir(&dir), 200);
+        assert_eq!(TranscodeCache::size_of_dir(&dir), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn decode_args_seek_before_input_and_stream_pcm() {
+        let a = Ffmpeg::decode_args(Path::new("a.flac"), 61_500, 48_000).join(" ");
+        assert_eq!(
+            a,
+            "-hide_banner -loglevel error -nostdin -ss 61.500 -i a.flac -vn -map 0:a:0 -ac 2 -ar 48000 -f f32le -"
+        );
+        let b = Ffmpeg::decode_args(Path::new("a.flac"), 0, 44_100).join(" ");
+        assert!(!b.contains("-ss"));
+    }
 
     #[test]
     fn flac_24bit_args() {

@@ -1,138 +1,453 @@
-// 右の欄: 選んだ機器。容量の内訳、設定、次の同期、同期のボタン。
+// 右半分：選んだ機器。名前と最終同期、容量、自動更新アルバム・アルバムの列、同期のボタン。
+// デザイン案の NewDevice / NewTwoDevices / NewSyncDone の板と同じ。
 import { useState } from "react";
-import { bytesParts, bytesText, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
-import { IconError, IconPlus } from "./icons";
-import { infoEncodingLabel, kindLabel, presetLabel, t, whenText } from "./text";
+import { api, type AlbumView, type DeviceStatus, type DeviceView, type PlaylistSummary, type SongRow } from "./api";
+import { bytesParts, bytesText, count, when } from "./format";
+import { Button, Icon, Message, RollNum, Seg } from "./ui";
+import { kindIcon, kindLabel, t } from "./text";
+import { useDropTarget } from "./drag";
 
-function Big({ bytes, size = 48 }: { bytes: number; size?: number }) {
-  const [n, u] = bytesParts(bytes);
+/** 容量の帯の CSS 変数。ほかのファイル · MTO の曲 · 次回の同期で追加 · 空き。 */
+export function barVars(total: number, other: number, mto: number, adding: number): React.CSSProperties {
+  const p = (b: number) => (total > 0 ? Math.min(100, Math.max(0, (b / total) * 100)) : 0);
+  const a = p(other);
+  const b = Math.min(100, a + p(mto));
+  const c = Math.min(100 - b, p(adding));
+  const cx = c >= 100 ? 0 : (b / (100 - c)) * 100;
+  return { "--a": `${a}%`, "--b": `${b}%`, "--c": `${c}%`, "--cx": `${cx}%` } as React.CSSProperties;
+}
+
+/** 機器名と、その下の状態の1行。右に機器の設定。 */
+export function DeviceHead({ device, state, disabled, onEdit }: { device: DeviceView; state?: React.ReactNode; disabled?: boolean; onEdit: () => void }) {
+  const s = device.settings;
+  const kind = s ? kindLabel[s.kind][0] : t.notSetUp;
+  const last = s?.last_sync ? t.lastSyncAt(when(s.last_sync.at)) : null;
+  const line = state ?? (!device.connected ? t.notConnected : last);
   return (
-    <span style={{ display: "inline-flex", alignItems: "baseline", gap: 6 }}>
-      <span className="n" style={{ fontSize: size, fontWeight: 200, lineHeight: 1 }}>{n}</span>
-      <span className="n sub">{u}</span>
-    </span>
+    <div className="dvh">
+      <span className="dim kd" role="img" aria-label={kind} title={kind}>
+        <Icon name={s ? kindIcon[s.kind] : "devices"} size={28} />
+      </span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <h2 className={device.connected ? "nm" : "nm dim"}>{s?.name ?? device.info?.device_name ?? ""}</h2>
+        {line && <div className="st"><span className="t-sub tnum">{line}</span></div>}
+      </div>
+      {s && (
+        <button type="button" className="c-btn icon dim2" aria-label={t.deviceSettings} title={t.deviceSettings} disabled={disabled} onClick={onEdit}>
+          <Icon name="tune" />
+        </button>
+      )}
+    </div>
   );
 }
 
-export function DevicePanel(props: {
-  device: DeviceView | null;
+export interface DevicePanelProps {
+  device: DeviceView;
   status: DeviceStatus | null;
   statusError: string | null;
-  library: LibraryView | null;
-  onSync: () => void;
+  busy: boolean;
+  albums: AlbumView[];
+  playlists: PlaylistSummary[] | null;
+  covers: Record<string, string | null>;
+  /** 同期が終わったときのカード（同期完了・うまくいかなかったとき）。機器名の下に差し込む。 */
+  result?: React.ReactNode;
+  /** 機器名の下の1行を差し替える（同期を止めました など）。 */
+  state?: string;
+  onLocateFfmpeg: () => void;
+  onSync: (skipEncode?: boolean) => void;
   onEdit: () => void;
-}) {
-  const { device, status } = props;
-  const [showDetails, setShowDetails] = useState(false);
-  if (!device) return <aside className="panel" />;
+  onSettings: () => void;
+  onOpenAlbum: (key: string) => void;
+  onAlbumMenu: (e: React.MouseEvent, key: string) => void;
+  onSeeAll: (keys: string[]) => void;
+  onAddAlbum: (key: string) => void;
+  onAddAuto: (e: React.MouseEvent) => void;
+  onAutoMenu: (e: React.MouseEvent, p: PlaylistSummary) => void;
+  onOpenAuto: (p: PlaylistSummary) => void;
+  /** ライブラリの曲（「楽曲」の列に出す曲を引く）。 */
+  songs: SongRow[] | null;
+  onAddSong: (id: string) => void;
+  onRemoveAlbum: (key: string) => void;
+  onRemoveSong: (id: string) => void;
+  onRemoveAuto: (id: string) => void;
+  /** 同期の内容を確認しているとき（同期の前に出す）。 */
+  preview?: boolean;
+  onCancelPreview?: () => void;
+}
 
+type ContentsTab = "albums" | "songs" | "autos";
+
+export function DevicePanel(props: DevicePanelProps) {
+  const { device, status } = props;
   const s = device.settings;
-  const name = s?.name ?? device.info?.device_name ?? "";
-  const seen = s?.last_seen;
-  const total = device.info?.total_bytes ?? seen?.total_bytes ?? 0;
-  const free = device.info?.free_bytes ?? seen?.free_bytes ?? 0;
-  const mto = status?.mto_bytes ?? seen?.mto_bytes ?? 0;
+  /** 機器の中身（すべて見る）を開いているとき。 */
+  const [contents, setContents] = useState<ContentsTab | null>(null);
+
+  // 登録していない機器
+  if (!s) {
+    return (
+      <div className="dv">
+        <DeviceHead device={device} onEdit={props.onEdit} />
+        <div className="c-state c-center">
+          <Icon name="devices" size={40} />
+          <span className="t-head">{t.notSetUp}</span>
+          <Button kind="primary" onClick={props.onEdit}>{t.setUp}</Button>
+        </div>
+      </div>
+    );
+  }
+
+  const total = device.info?.total_bytes ?? 0;
+  const free = device.info?.free_bytes ?? 0;
+  const mto = status?.mto_bytes ?? 0;
   const other = status?.other_bytes ?? Math.max(0, total - free - mto);
   const next = status?.next_bytes ?? 0;
-  const freeAfter = free - next;
-  const overflow = freeAfter < 0 ? -freeAfter : 0;
-  const pct = (b: number) => (total > 0 ? `${Math.min(100, (b / total) * 100)}%` : "0%");
-  const transport = device.info?.transport ?? seen?.transport;
-  const kind = s ? kindLabel[s.kind][0] : "";
-  const sub = [device.connected ? t.connected : t.disconnected, kind, transport === "mtp" ? "MTP" : transport === "drive" ? "USB" : null]
-    .filter(Boolean)
-    .join(" · ");
-  const scopeText = !s ? "" : s.scope.kind === "all" ? t.scopeAll : t.scopeAlbums(s.scope.albums.length);
-  const canSync = device.connected && !!s && !!status && status.next_tracks > 0 && overflow === 0;
+  const removeN = status?.remove_tracks ?? 0;
+  const freeAfter = free - next + (status?.remove_bytes ?? 0);
+  const overflow = device.connected && freeAfter < 0 ? -freeAfter : 0;
+  const [freeN, freeU] = bytesParts(free);
+  const noFfmpeg = !!status?.ffmpeg_missing && status.to_encode > 0;
+  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0) && overflow === 0 && !noFfmpeg;
+
+  if (contents && s) return <DeviceContents {...props} tab={contents} onTab={setContents} onBack={() => setContents(null)} />;
+
+  if (props.preview && status && device.connected) {
+    const adding = status.adding ?? [];
+    const removing = status.removing ?? [];
+    const album = (k: string) => props.albums.find((a) => a.key === k);
+    const sub = [removeN > 0 && t.removeN(count(removeN)), status.to_encode > 0 && t.convertN(count(status.to_encode)), next > 0 && bytesText(next)].filter(Boolean) as string[];
+    return (
+      <div className="dv" style={{ gap: 20 }}>
+        <DeviceHead device={device} state={t.syncPreview} disabled={props.busy} onEdit={props.onEdit} />
+        <div className="sum">
+          <span><span className="n-hero tnum">+{count(status.next_tracks)}</span><span className="t-sub">{t.songsUnit}</span></span>
+          {sub.length > 0 && <span className="t-sub tnum">{t.previewSub(sub)}</span>}
+        </div>
+        {total > 0 && (
+          <div className="cap">
+            <span className="l">
+              <span>
+                <RollNum className="n-hero" style={{ "--em": freeN.length * 0.6 } as React.CSSProperties}>{freeN}</RollNum>
+                <span className="t-sub"> {t.free(freeU)}</span>
+              </span>
+              <span className="t-sub">
+                {t.afterSyncL}{" "}
+                {overflow > 0 ? <span className="tnum err">−{bytesText(overflow)}</span> : <span className="tnum hi">{bytesText(freeAfter)}</span>}
+              </span>
+            </span>
+            <div className="c-bar" role="img" aria-label={t.barLabel(bytesText(other), bytesText(mto), bytesText(next), bytesText(Math.max(0, freeAfter)), bytesText(total))} style={barVars(total, other, mto, next)} />
+          </div>
+        )}
+        <div className="dvb">
+          {adding.length > 0 && (
+            <>
+              <p className="stl tnum">{t.addingAlbums(count(adding.length))}</p>
+              <div className="syl">
+                {adding.map((x) => {
+                  const a = album(x.album_key);
+                  const c = props.covers[x.album_key];
+                  return (
+                    <div key={x.album_key}>
+                      <i style={c ? { backgroundImage: `url(${c})` } : undefined} />
+                      <span style={{ minWidth: 0 }}>
+                        <span className="t">{a?.title ?? x.album_key}</span>
+                        <span className="a tnum">{[a?.artist, t.songsN(count(x.songs))].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      <span className="s">{x.convert && t.convertTo(x.convert)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          {removing.length > 0 && (
+            <>
+              <p className="stl tnum" style={adding.length > 0 ? { marginTop: 16 } : undefined}>{t.removingSongs(count(removeN))}</p>
+              <div className="syl">
+                {removing.map((x, i) => {
+                  const c = props.covers[x.album_key];
+                  return (
+                    <div key={i}>
+                      <i style={c ? { backgroundImage: `url(${c})` } : undefined} />
+                      <span style={{ minWidth: 0 }}>
+                        <span className="t">{x.title}</span>
+                        <span className="a">{x.artist}</span>
+                      </span>
+                      <span className="s" />
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="dfoot">
+          <Button kind="text" onClick={props.onCancelPreview}>{t.cancel}</Button>
+          <Button kind="primary" large icon="sync" className="w1" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <aside className="panel" aria-label={name}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <span style={{ fontSize: 24, fontWeight: 400 }}>{name}</span>
-        <span className="sub">{sub}</span>
-      </div>
+    <div className="dv">
+      <DeviceHead device={device} state={props.state} disabled={props.busy} onEdit={props.onEdit} />
+      {props.result}
 
-      {total > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <span className="label">STORAGE</span>
-          <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-            <Big bytes={free} />
-            <span className="sub">{t.free}</span>
-            <span style={{ flex: 1 }} />
-            {next > 0 && <span className="sub">{t.afterSync} <span className="n">{bytesText(Math.max(0, freeAfter))}</span></span>}
-          </span>
-          <div className="bar" role="img" aria-label={`${t.otherFiles} ${bytesText(other)}, ${t.mtoSongs} ${bytesText(mto)}, ${t.nextAdds} ${bytesText(next)}`}>
-            <div className="other-fill" style={{ width: pct(other) }} />
-            <div style={{ width: pct(mto), background: "var(--silver)" }} />
-            {next > 0 && <div className="holo" style={{ width: pct(Math.min(next, free)) }} />}
-            {overflow > 0 && <div style={{ width: 2, marginLeft: -2, background: "var(--error)" }} />}
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "12px 1fr max-content", gap: "8px 10px", alignItems: "center", fontSize: 12, color: "var(--text-2)" }}>
-            <span className="swatch other-fill" /><span>{t.otherFiles}</span><span className="n" style={{ color: "var(--text)" }}>{bytesText(other)}</span>
-            <span className="swatch" style={{ background: "var(--silver)" }} /><span>{t.mtoSongs}</span><span className="n" style={{ color: "var(--text)" }}>{bytesText(mto)}</span>
-            <span className="swatch holo-still" /><span>{t.nextAdds}</span><span className="n" style={{ color: "var(--text)" }}>{bytesText(next)}</span>
-            <span className="swatch" style={{ boxShadow: "inset 0 0 0 1px #4f535a" }} /><span>{t.freeAfter}</span><span className="n" style={{ color: "var(--text)" }}>{bytesText(Math.max(0, freeAfter))}</span>
-          </div>
-          {overflow > 0 && (
-            <span className="message" style={{ color: "var(--text)" }}>
-              <IconError />
-              {t.notEnough(bytesText(overflow))}
+      {device.connected && total > 0 && !props.result && (
+        <div className="cap">
+          <span className="l">
+            <span>
+              <RollNum className="n-hero" style={{ "--em": freeN.length * 0.6 } as React.CSSProperties}>{freeN}</RollNum>
+              <span className="t-sub"> {t.free(freeU)}</span>
             </span>
-          )}
-        </div>
-      )}
-
-      {s && (
-        <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "88px 1fr", gap: "14px 12px", fontSize: 13 }}>
-          <dt className="sub" style={{ fontSize: 13 }}>{t.preset}</dt><dd style={{ margin: 0 }}>{presetLabel[s.preset][0]}</dd>
-          <dt className="sub" style={{ fontSize: 13 }}>{t.scope}</dt><dd style={{ margin: 0 }}>{scopeText}</dd>
-          <dt className="sub" style={{ fontSize: 13 }}>{t.folder}</dt><dd style={{ margin: 0 }}>{s.music_dir || t.topLevel}</dd>
-          <dt className="sub" style={{ fontSize: 13 }}>{t.deleteRule}</dt><dd style={{ margin: 0 }}>{t.dontDelete}</dd>
-        </dl>
-      )}
-
-      {s && device.connected && status && (
-        <div style={{ borderTop: "1px solid var(--line)", paddingTop: 24, display: "flex", flexDirection: "column", gap: 10 }}>
-          <span style={{ fontSize: 14, fontWeight: 400 }}>{t.nextSync}</span>
-          <span style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-            <span className="n" style={{ fontSize: 40, fontWeight: 200, lineHeight: 1 }}>{status.next_tracks}</span>
-            <span className="sub" style={{ fontSize: 13 }}>{t.toSend}</span>
-            <span style={{ flex: 1 }} />
-            <span className="sub">{t.alreadyIn(status.mto_tracks)}</span>
+            {next > 0 && (
+              <span className="t-sub">
+                {t.afterSyncL}{" "}
+                {overflow > 0 ? <span className="tnum err">−{bytesText(overflow)}</span> : <span className="tnum hi">{bytesText(freeAfter)}</span>}
+              </span>
+            )}
           </span>
-          {showDetails && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12, lineHeight: 1.7, color: "var(--text-2)" }}>
-              {status.to_encode > 0 && <span>{t.willConvert(status.to_encode)}</span>}
-              {status.conflicts.length > 0 && <span>{t.conflicts(status.conflicts.length)}</span>}
-              {status.orphans > 0 && <span>{t.orphans(status.orphans)}</span>}
-              <span>{t.infoEncoding}: {infoEncodingLabel[s.info_encoding]}</span>
-            </div>
-          )}
-          {status.ffmpeg_missing && (
-            <span className="message"><IconError />{t.ffmpegMissing}</span>
-          )}
+          <div
+            className="c-bar"
+            role="img"
+            aria-label={t.barLabel(bytesText(other), bytesText(mto), bytesText(next), bytesText(Math.max(0, freeAfter)), bytesText(total))}
+            style={barVars(total, other, mto, next)}
+          />
         </div>
       )}
 
-      {props.statusError && <span className="message"><IconError />{props.statusError}</span>}
-      {s && !device.connected && <span className="sub" style={{ lineHeight: 1.7 }}>{t.notConnectedHint}</span>}
+      {overflow > 0 && <Message error>{t.notEnoughSpace}</Message>}
+      {noFfmpeg && !props.result && (
+        <div className="ebox" role="alert">
+          <span className="hd"><Icon name="error" className="err" />{t.noFfmpeg}</span>
+          <span className="t-sub tnum">{t.noFfmpegSub(status.to_encode)}</span>
+          <div className="bt">
+            <Button kind="primary" large onClick={props.onLocateFfmpeg}>{t.locateFfmpeg}</Button>
+            {status.next_tracks > status.to_encode && <Button kind="text" disabled={props.busy} onClick={() => props.onSync(true)}>{t.syncWithoutConvert}</Button>}
+          </div>
+          <Button kind="text" className="dim2 bare" onClick={() => void api.openDoc("ffmpeg")}>{t.getFfmpeg}</Button>
+        </div>
+      )}
+      {props.statusError && <Message error>{props.statusError}</Message>}
 
-      <div style={{ flex: 1 }} />
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {s ? (
-          <>
-            <button className="btn-primary" disabled={!canSync} onClick={props.onSync}>{t.sync}</button>
-            {device.connected && <button className="btn" onClick={() => setShowDetails((v) => !v)}>{t.checkSend}</button>}
-            <button className="btn-text" onClick={props.onEdit}>{t.edit}</button>
-          </>
+      <DeviceRows {...props} onSeeAllOf={setContents} />
+
+      <div className="dfoot">
+        <span className="t-sub tnum">
+          {device.connected && status && status.next_tracks > 0 && t.footAdd(count(status.next_tracks), bytesText(next))}
+          {device.connected && status && removeN > 0 && `${status.next_tracks > 0 ? " · " : ""}${t.footRemove(count(removeN))}`}
+        </span>
+        {overflow > 0 ? (
+          <Button kind="primary" large className="w1" onClick={props.onEdit}>{t.changeSyncItems}</Button>
         ) : (
-          <button className="btn-primary" onClick={props.onEdit} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
-            <IconPlus color="#0B0B0D" />
-            {t.register}
-          </button>
+          <Button kind="primary" large icon="sync" className="w1" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
         )}
       </div>
-      {s?.last_sync && <span className="sub">{t.lastSync(whenText(s.last_sync.at), s.last_sync.copied)}</span>}
-    </aside>
+    </div>
+  );
+}
+
+/** 自動更新アルバムとアルバムの列。アルバムはドラッグして入れられる。 */
+/** 機器に入れるもの（自動更新アルバム・アルバム・1曲ずつ入れた曲）。 */
+function deviceItems(p: DevicePanelProps) {
+  const s = p.device.settings!;
+  const autos = (s.playlists ?? []).map((id) => p.playlists?.find((x) => x.id === id)).filter((x): x is PlaylistSummary => !!x);
+  const albums = s.scope.kind === "all" ? p.albums : s.scope.albums.map((k) => p.albums.find((a) => a.key === k)).filter((a): a is AlbumView => !!a);
+  const songs = (s.songs ?? []).map((id) => p.songs?.find((x) => x.id === id)).filter((x): x is SongRow => !!x);
+  return { autos, albums, songs };
+}
+
+function SongLine({ s, cover, onRemove }: { s: SongRow; cover: string | null | undefined; onRemove?: () => void }) {
+  return (
+    <div className="dsong">
+      <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
+      <span className="t" title={s.title}>{s.title}</span>
+      <span className="a" title={s.artist}>{s.artist}</span>
+      {onRemove && (
+        <button type="button" className="c-btn icon dim2 xs" aria-label={t.removeFromSync} title={t.removeFromSync} onClick={onRemove}>
+          <Icon name="close" size={18} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: ContentsTab) => void; onBack: () => void }) {
+  const s = p.device.settings!;
+  const { autos, albums, songs } = deviceItems(p);
+  const title = p.tab === "albums" ? t.albumsHead : p.tab === "songs" ? t.songsHead : t.autoAlbums;
+  // アルバムを外せるのは「選んだアルバム」のときだけ（「全部」なら外すと選んだアルバムに変わる）。
+  const x = (label: string, onClick: () => void) => (
+    <button type="button" className="xb" aria-label={label} title={label} onClick={onClick}>
+      <Icon name="close" size={18} />
+    </button>
+  );
+  return (
+    <div className="dv" style={{ gap: 20 }}>
+      <div className="dvh">
+        <button type="button" className="c-btn icon dim2" aria-label={t.back} title={t.back} onClick={p.onBack}><Icon name="arrow_back" /></button>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <span className="t-cap">{s.name}</span>
+          <div className="nm" style={{ marginTop: 4 }}>{title}</div>
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <Seg<ContentsTab> value={p.tab} label={title} onChange={p.onTab} options={[["albums", t.albumsHead], ["songs", t.songsHead], ["autos", t.autoAlbums]]} />
+        {p.status && <span className="t-sub tnum" style={{ marginLeft: "auto" }}>{t.contentsValue(count(albums.length), count(p.status.mto_tracks), bytesText(p.status.mto_bytes))}</span>}
+      </div>
+      <div className="dvb scroll">
+        {p.tab === "albums" && (
+          <div className="dg4">
+            {albums.map((a) => {
+              const c = p.covers[a.key];
+              return (
+                <div key={a.key} className="alb" onClick={cardClick(() => p.onOpenAlbum(a.key))} onContextMenu={(e) => { e.preventDefault(); p.onAlbumMenu(e, a.key); }}>
+                  <div className="cvw">
+                    <button type="button" className="cv" aria-label={a.title} style={c ? { backgroundImage: `url(${c})` } : undefined} onClick={() => p.onOpenAlbum(a.key)}>
+                      {!c && <span className="cv-t">{a.title}</span>}
+                    </button>
+                    {x(t.removeFromSync, () => p.onRemoveAlbum(a.key))}
+                  </div>
+                  <span className="a1" title={a.title}>{a.title}</span>
+                  <span className="a2">{a.artist}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {p.tab === "songs" && (
+          <div className="dsongs">
+            {songs.map((x2) => <SongLine key={x2.id} s={x2} cover={p.covers[x2.album_key]} onRemove={() => p.onRemoveSong(x2.id)} />)}
+          </div>
+        )}
+        {p.tab === "autos" && (
+          <div className="dg4">
+            {autos.map((a) => (
+              <div key={a.id} className="alb" onClick={cardClick(() => p.onOpenAuto(a))}>
+                <div className="cvw">
+                  <button type="button" className="mx4" aria-label={a.name} onClick={() => p.onOpenAuto(a)}>
+                    {[0, 1, 2, 3].map((i) => {
+                      const c = p.covers[a.album_keys[i] ?? ""];
+                      return <i key={i} style={c ? { backgroundImage: `url(${c})` } : undefined} />;
+                    })}
+                  </button>
+                  {x(t.removeFromSync, () => p.onRemoveAuto(a.id))}
+                </div>
+                <span className="a1" title={a.name}>{a.name}</span>
+                <span className="a2 tnum">{t.songsN(count(a.tracks))}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** カードの名前や補足を押しても開く（キーボードでは中のジャケットのボタンで開く）。中の「外す」ボタンは除く。 */
+function cardClick(open: () => void) {
+  return (e: React.MouseEvent) => {
+    if ((e.target as Element).closest("button")) return;
+    open();
+  };
+}
+
+function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void }) {
+  const s = p.device.settings!;
+  const { autos, albums, songs } = deviceItems(p);
+  const canDrop = s.scope.kind === "albums";
+  const [dropRef, over] = useDropTarget<HTMLDivElement>(
+    (d) => (d.kind === "album" && canDrop) || d.kind === "song",
+    (d) => {
+      if (d.kind === "album") p.onAddAlbum(d.key);
+      else if (d.kind === "song") p.onAddSong(d.id);
+    },
+  );
+
+  return (
+    <div ref={dropRef} className={over ? "dvb over" : "dvb"}>
+      <div className="dvr">
+        <div className="lh">
+          <h3>{t.autoAlbums}</h3>
+          {autos.length > 0 && <span className="t-sub tnum">{t.autoAlbumsN(count(autos.length))}</span>}
+          <button type="button" className="c-btn text" onClick={p.onAddAuto}>{t.addAuto}</button>
+        </div>
+        {autos.length > 0 && (
+          <div className="dstrip dgrid">
+            {autos.map((a) => (
+              <div
+                key={a.id}
+                className="alb"
+                onClick={cardClick(() => p.onOpenAuto(a))}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  p.onAutoMenu(e, a);
+                }}
+              >
+                <button type="button" className="mx4" aria-label={a.name} onClick={() => p.onOpenAuto(a)}>
+                  {[0, 1, 2, 3].map((i) => {
+                    const c = p.covers[a.album_keys[i] ?? ""];
+                    return <i key={i} style={c ? { backgroundImage: `url(${c})` } : undefined} />;
+                  })}
+                </button>
+                <span className="a1" title={a.name}>{a.name}</span>
+                <span className="a2 tnum">{t.songsN(count(a.tracks))}{a.refresh ? ` · ${t.refreshShort[a.refresh]}` : ""}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="dvr">
+        <div className="lh">
+          <h3>{t.albumsHead}</h3>
+          <span className="t-sub tnum">{t.albumsN2(count(albums.length))}</span>
+          {albums.length > 0 && <button type="button" className="c-btn text" onClick={() => p.onSeeAllOf("albums")}>{t.seeAll}</button>}
+        </div>
+        <div className="dstrip">
+          {canDrop && (
+            <div className="alb slot">
+              <div className="drop" title={t.dropAlbum} aria-label={t.dropAlbum} role="img">
+                <Icon name="add" />
+              </div>
+            </div>
+          )}
+          {albums.slice(0, 24).map((a) => {
+            const c = p.covers[a.key];
+            return (
+              <div
+                key={a.key}
+                className="alb"
+                onClick={cardClick(() => p.onOpenAlbum(a.key))}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  p.onAlbumMenu(e, a.key);
+                }}
+              >
+                <button type="button" className="cv" aria-label={a.title} style={c ? { backgroundImage: `url(${c})` } : undefined} onClick={() => p.onOpenAlbum(a.key)}>
+                  {!c && <span className="cv-t">{a.title}</span>}
+                </button>
+                <span className="a1" title={a.title}>{a.title}</span>
+                <span className="a2">{a.artist}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {songs.length > 0 && (
+        <div className="dvr">
+          <div className="lh">
+            <h3>{t.songsHead}</h3>
+            <span className="t-sub tnum">{t.songsN(count(songs.length))}</span>
+            <button type="button" className="c-btn text" onClick={() => p.onSeeAllOf("songs")}>{t.seeAll}</button>
+          </div>
+          <div className="dsongs">
+            {songs.slice(0, 5).map((x) => <SongLine key={x.id} s={x} cover={p.covers[x.album_key]} />)}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

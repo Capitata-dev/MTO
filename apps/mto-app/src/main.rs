@@ -4,14 +4,27 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cd;
+mod lists;
+mod newsongs;
+mod player;
+mod props;
+mod resample;
+mod toast;
+
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
 use mto_core::layout::LayoutOptions;
 use mto_core::library::{self, AlbumInfo, Library};
+use mto_core::library_cache;
 use mto_core::marker;
+use mto_core::overrides::Overrides;
+use mto_core::pc_manifest::PcManifest;
+use mto_core::playlist::{self, Playlist, PlaylistStore};
 use mto_core::register::{self, MusicDirCandidate};
 use mto_core::settings::{
-    DeviceKind, DeviceSettings, LastSync, PresetName, Scope, SeenInfo, Settings,
+    CacheSettings, CdSettings, DeviceKind, DeviceSettings, LastSync, NotifySettings, PresetName,
+    Scope, SeenInfo, Settings,
 };
 use mto_core::storage::{DeviceStorage, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
@@ -43,6 +56,19 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn mtime_secs(t: &library::Track) -> Option<u64> {
+    t.modified
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+}
+
 /// 読み込んだライブラリ（同じフォルダなら使い回す）。
 struct LoadedLibrary {
     root: String,
@@ -51,6 +77,10 @@ struct LoadedLibrary {
 }
 
 struct AppState {
+    /// 読み直したときに増えていた曲（`rel_key`）。「増えた曲の確認」で片付けるまで残す。
+    added: Mutex<Vec<String>>,
+    /// このアプリで書いた曲（曲名の分かった CD の取り込み）。増えた曲に数えない。
+    own_files: Arc<Mutex<HashSet<PathBuf>>>,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     library: Mutex<Option<LoadedLibrary>>,
@@ -59,6 +89,11 @@ struct AppState {
     syncing: AtomicBool,
     /// 中断の合図。
     cancel: Arc<AtomicBool>,
+    playlists_path: PathBuf,
+    /// プレイリストと再生の記録（`playlists.json`）。
+    playlists: Mutex<PlaylistStore>,
+    /// 今つながっている登録済みの機器の ID（つながったばかりの機器を見分けるため）。
+    connected: Mutex<HashSet<String>>,
 }
 
 impl AppState {
@@ -71,6 +106,12 @@ impl AppState {
         f(&mut s);
         s.save_to(&self.settings_path).map_err(err)?;
         Ok(s.clone())
+    }
+
+    fn update_playlists(&self, f: impl FnOnce(&mut PlaylistStore)) -> Res<()> {
+        let mut s = self.playlists.lock().unwrap();
+        f(&mut s);
+        s.save_to(&self.playlists_path).map_err(err)
     }
 
     fn cached_library(&self) -> Option<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
@@ -89,20 +130,121 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
 
 /// ライブラリを読む（読み込み済みならそれを返す）。
 async fn ensure_library(state: &AppState, force: bool) -> Res<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
+    ensure_library_with(state, force, None).await
+}
+
+/// 読み込みの進み具合（ホームの「読み込み中」のカード）。
+#[derive(Clone, Serialize)]
+struct ScanProgress {
+    done: usize,
+    total: usize,
+    albums: usize,
+}
+
+/// `ensure_library` と同じ。`app` があれば、読み込みの進み具合を `library-scan` で知らせる。
+async fn ensure_library_with(
+    state: &AppState,
+    force: bool,
+    app: Option<AppHandle>,
+) -> Res<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
     if !force && let Some(l) = state.cached_library() {
         return Ok(l);
     }
-    let root = state
-        .snapshot()
+    let settings = state.snapshot();
+    let root = settings
         .library
+        .clone()
         .ok_or("ライブラリのフォルダを選んでください")?;
+    let extras = settings.library_extra.clone();
+    // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
+    let prev = state.cached_library().map(|(l, _)| l);
+    let own = state.own_files.clone();
     let r = root.clone();
-    let (lib, albums) = blocking(move || {
-        let lib = library::scan(Path::new(&r));
+    let (lib, albums, added) = blocking(move || {
+        let root_path = Path::new(&r);
+        let cache_path = library_cache::default_path();
+        // 控えはファイルのタグのまま（アプリの中だけの情報を重ねる前）。読み直しで使い回すのはこちら。
+        let raw = library_cache::load(&cache_path, root_path).map(Arc::new);
+        let prev = prev.or_else(|| raw.clone());
+        let ov = Overrides::load_from(&Overrides::default_path());
+        let roots: Vec<PathBuf> = std::iter::once(PathBuf::from(&r))
+            .chain(extras.iter().map(PathBuf::from))
+            .collect();
+        // 起動したときは、控えがあればそれを使う（読み直しは画面から頼む）。外したフォルダーの曲は除く。
+        if !force && let Some(p) = &prev {
+            let mut l = (**p).clone();
+            l.tracks
+                .retain(|t| roots.iter().any(|x| t.path.starts_with(x)));
+            ov.apply(&mut l);
+            let albums = l.albums();
+            return Ok((Arc::new(l), Arc::new(albums), Vec::new()));
+        }
+        if !root_path.is_dir() {
+            return Err(format!("フォルダーが見つかりません: {r}"));
+        }
+        let reuse = raw.as_deref().or(prev.as_deref());
+        let mut keys = std::collections::HashSet::new();
+        let mut last = std::time::Instant::now();
+        let base = std::cell::Cell::new(0usize);
+        let mut progress = |done: usize, total: usize, t: &library::Track| {
+            keys.insert(library::album_key(t));
+            if let Some(app) = &app
+                && (done == total || last.elapsed().as_millis() >= 150)
+            {
+                last = std::time::Instant::now();
+                let p = ScanProgress {
+                    done: base.get() + done,
+                    total: base.get() + total,
+                    albums: keys.len(),
+                };
+                let _ = app.emit("library-scan", p);
+            }
+        };
+        let mut lib = library::scan_reuse(root_path, reuse, &mut progress);
+        // 追加したフォルダー。曲の ID（相対パス）の頭にフォルダー名を付けて足す。
+        for x in &extras {
+            let x = Path::new(x);
+            if !x.is_dir() {
+                lib.errors
+                    .push((x.to_path_buf(), "フォルダーが見つかりません".to_string()));
+                continue;
+            }
+            base.set(lib.tracks.len());
+            let other = library::scan_reuse(x, reuse, &mut progress);
+            let prefix = library::folder_prefix(x, &lib.top_names());
+            lib.add_folder(other, &prefix);
+        }
+        // 前に読んだときになかった曲（増えた曲の確認に使う）。初めて読むときは数えない。
+        let added: Vec<String> = match &prev {
+            Some(p) => {
+                let old: std::collections::HashSet<&Path> =
+                    p.tracks.iter().map(|t| t.path.as_path()).collect();
+                let own = own.lock().unwrap();
+                lib.tracks
+                    .iter()
+                    .filter(|t| !old.contains(t.path.as_path()) && !own.contains(&t.path))
+                    .map(rel_key)
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        if let Err(e) = library_cache::save(&lib, &cache_path) {
+            eprintln!("ライブラリの控えを書けません: {e}");
+        }
+        // アプリの中だけの情報は、控えを書いたあとで重ねる（控えはファイルのタグのまま）。
+        ov.apply(&mut lib);
         let albums = lib.albums();
-        Ok((Arc::new(lib), Arc::new(albums)))
+        Ok((Arc::new(lib), Arc::new(albums), added))
     })
     .await?;
+    if !added.is_empty() {
+        let mut a = state.added.lock().unwrap();
+        for id in added {
+            if !a.contains(&id) {
+                a.push(id);
+            }
+        }
+    }
     *state.library.lock().unwrap() = Some(LoadedLibrary {
         root,
         lib: lib.clone(),
@@ -121,12 +263,103 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 fn set_library(state: State<'_, AppState>, path: String) -> Res<Settings> {
     *state.library.lock().unwrap() = None;
-    state.update(|s| s.library = Some(path))
+    state.update(|s| {
+        s.library_extra.retain(|x| x != &path);
+        s.library = Some(path)
+    })
+}
+
+/// 追加したライブラリのフォルダーを決める（読み直しは画面から頼む）。
+#[tauri::command]
+fn set_library_extra(state: State<'_, AppState>, paths: Vec<String>) -> Res<Settings> {
+    *state.library.lock().unwrap() = None;
+    state.update(|s| {
+        let main = s.library.clone();
+        let mut out: Vec<String> = Vec::new();
+        for p in paths {
+            if Some(&p) != main.as_ref() && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        s.library_extra = out;
+    })
 }
 
 #[tauri::command]
 fn set_ffmpeg(state: State<'_, AppState>, path: Option<String>) -> Res<Settings> {
     state.update(|s| s.ffmpeg = path)
+}
+
+#[tauri::command]
+fn set_cd_settings(state: State<'_, AppState>, cd: CdSettings) -> Res<Settings> {
+    state.update(|s| s.cd = cd)
+}
+
+#[tauri::command]
+fn set_scan(state: State<'_, AppState>, scan: mto_core::settings::ScanSettings) -> Res<Settings> {
+    state.update(|s| s.scan = scan)
+}
+
+/// 再生の設定（アップサンプリング・変換の品質・排他モード）。鳴っている曲にもすぐ効かせる。
+#[tauri::command]
+fn set_playback(
+    state: State<'_, AppState>,
+    player: State<'_, player::PlayerState>,
+    playback: mto_core::settings::PlaybackSettings,
+) -> Res<Settings> {
+    let s = state.update(|s| s.playback = playback.clone())?;
+    player::apply_playback(&player, &playback);
+    Ok(s)
+}
+
+#[tauri::command]
+fn set_notify(state: State<'_, AppState>, notify: NotifySettings) -> Res<Settings> {
+    state.update(|s| s.notify = notify)
+}
+
+#[tauri::command]
+fn set_cache(state: State<'_, AppState>, cache: CacheSettings) -> Res<Settings> {
+    let max = cache.max_gb as u64 * 1_000_000_000;
+    let on = cache.enabled;
+    let s = state.update(|s| s.cache = cache)?;
+    let dir = TranscodeCache::default_dir();
+    if on {
+        TranscodeCache::prune_dir(&dir, max);
+    } else {
+        TranscodeCache::clear_dir(&dir);
+    }
+    Ok(s)
+}
+
+/// 「このアプリについて」の文書をブラウザーで開く。開ける先は決まったものだけ。
+#[tauri::command]
+fn open_doc(which: String) -> Res<()> {
+    const REPO: &str = "https://github.com/Capitata-dev/MTO";
+    let url = match which.as_str() {
+        "license" => format!("{REPO}/blob/main/LICENSE.md"),
+        "third-party" => format!("{REPO}/blob/main/THIRD_PARTY_NOTICES.md"),
+        "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
+        "github" => REPO.to_string(),
+        "ffmpeg" => "https://ffmpeg.org/download.html".to_string(),
+        _ => return Err("開けない文書です".into()),
+    };
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .map_err(err)?;
+    Ok(())
+}
+
+/// 保存してある変換結果の合計（バイト）。
+#[tauri::command]
+async fn cache_size() -> Res<u64> {
+    blocking(|| Ok(TranscodeCache::size_of_dir(&TranscodeCache::default_dir()))).await
+}
+
+/// 保存してある変換結果を消す。
+#[tauri::command]
+async fn cache_clear() -> Res<u64> {
+    blocking(|| Ok(TranscodeCache::clear_dir(&TranscodeCache::default_dir()))).await
 }
 
 // ---- ライブラリ ----
@@ -139,6 +372,10 @@ struct AlbumView {
     year: Option<String>,
     tracks: usize,
     bytes: u64,
+    /// ライブラリに入った日（曲のファイルの更新日時のうち、いちばん新しいもの。UNIX 秒）。
+    added: Option<u64>,
+    genre: Option<String>,
+    duration_ms: u64,
 }
 
 #[derive(Serialize)]
@@ -150,21 +387,27 @@ struct LibraryView {
 }
 
 #[tauri::command]
-async fn load_library(state: State<'_, AppState>, force: bool) -> Res<LibraryView> {
-    let (lib, albums) = ensure_library(&state, force).await?;
+async fn load_library(app: AppHandle, state: State<'_, AppState>, force: bool) -> Res<LibraryView> {
+    let (lib, albums) = ensure_library_with(&state, force, Some(app)).await?;
     Ok(LibraryView {
         root: lib.root.to_string_lossy().into_owned(),
         songs: lib.tracks.len(),
         unreadable: lib.errors.len(),
         albums: albums
             .iter()
-            .map(|a| AlbumView {
-                key: a.key.clone(),
-                title: a.title.clone(),
-                artist: a.artist.clone(),
-                year: a.year.clone(),
-                tracks: a.tracks,
-                bytes: a.bytes,
+            .map(|a| {
+                let ts = a.track_indexes.iter().map(|&i| &lib.tracks[i]);
+                AlbumView {
+                    key: a.key.clone(),
+                    title: a.title.clone(),
+                    artist: a.artist.clone(),
+                    year: a.year.clone(),
+                    tracks: a.tracks,
+                    bytes: a.bytes,
+                    added: ts.clone().filter_map(mtime_secs).max(),
+                    genre: ts.clone().find_map(|t| t.extra.genre.clone()),
+                    duration_ms: ts.map(|t| t.duration_ms).sum(),
+                }
             })
             .collect(),
     })
@@ -207,6 +450,165 @@ async fn album_cover(state: State<'_, AppState>, key: String) -> Res<Option<Stri
     .await
 }
 
+#[derive(Serialize)]
+struct TrackView {
+    /// 機器ごとの状態を引く鍵（ライブラリからの相対パス）。
+    id: String,
+    no: Option<u32>,
+    disc: Option<u32>,
+    title: String,
+    /// アルバムのアーティストと違うときだけ。
+    artist: Option<String>,
+    duration_ms: u64,
+    format: String,
+}
+
+#[derive(Serialize)]
+struct AlbumDetail {
+    /// 形式の一覧（`FLAC · 96 kHz / 24 bit` など。再生中の画面と同じ順。混ざっていれば複数）。
+    formats: Vec<String>,
+    location: String,
+    tracks: Vec<TrackView>,
+}
+
+fn format_text(t: &library::Track) -> String {
+    let name = format!("{:?}", t.format).to_uppercase();
+    match (t.bit_depth, t.sample_rate) {
+        (Some(b), Some(r)) => format!("{name} · {} kHz / {b} bit", khz(r)),
+        (None, Some(r)) => format!("{name} · {} kHz", khz(r)),
+        _ => name,
+    }
+}
+
+fn khz(r: u32) -> String {
+    let k = r as f64 / 1000.0;
+    if k.fract() == 0.0 {
+        format!("{k:.0}")
+    } else {
+        format!("{k:.1}")
+    }
+}
+
+fn rel_key(t: &library::Track) -> String {
+    t.rel_path.to_string_lossy().replace('\\', "/")
+}
+
+/// アルバムの詳細（曲の一覧、形式、場所）。
+#[tauri::command]
+async fn album_detail(state: State<'_, AppState>, key: String) -> Res<AlbumDetail> {
+    let (lib, albums) = ensure_library(&state, false).await?;
+    let album = albums
+        .iter()
+        .find(|a| a.key == key)
+        .ok_or("アルバムが見つかりません")?;
+    let mut ts: Vec<&library::Track> = album
+        .track_indexes
+        .iter()
+        .map(|&i| &lib.tracks[i])
+        .collect();
+    ts.sort_by_key(|t| {
+        (
+            t.tags.disc.unwrap_or(1),
+            t.tags.track.unwrap_or(u32::MAX),
+            t.stem(),
+        )
+    });
+    let mut formats: Vec<String> = Vec::new();
+    for t in &ts {
+        let f = format_text(t);
+        if !formats.contains(&f) {
+            formats.push(f);
+        }
+    }
+    let location = ts
+        .first()
+        .and_then(|t| t.path.parent())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(AlbumDetail {
+        formats,
+        location,
+        tracks: ts
+            .iter()
+            .map(|t| {
+                let artist = t.tags.artist.clone().filter(|a| *a != album.artist);
+                TrackView {
+                    id: rel_key(t),
+                    no: t.tags.track,
+                    disc: t.tags.disc,
+                    title: t.tags.title.clone().unwrap_or_else(|| t.stem()),
+                    artist,
+                    duration_ms: t.duration_ms,
+                    format: format_text(t),
+                }
+            })
+            .collect(),
+    })
+}
+
+#[derive(Serialize)]
+struct TrackPlan {
+    /// `in`（入っている）/ `add`（次回の同期で追加）/ `conflict`（同じ名前のファイルがあって入れない）
+    state: &'static str,
+    /// 変換して入れるなら、変換後の形（`24/48`、`MP3 320` など）。
+    convert: Option<String>,
+}
+
+fn convert_short(d: &Decision) -> Option<String> {
+    match d {
+        Decision::Encode(e) => Some(
+            match (e.codec, e.bit_depth, e.sample_rate, e.bitrate_kbps) {
+                (format::Codec::Flac, Some(b), Some(r), _) => format!("{b}/{}", khz(r)),
+                (c, _, _, Some(k)) => format!("{} {k}", format!("{c:?}").to_uppercase()),
+                (c, _, _, _) => format!("{c:?}").to_uppercase(),
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// つながっている機器で、アルバムの曲ごとの状態（同期の対象に入っている曲だけ）。
+#[tauri::command]
+async fn album_plan(
+    state: State<'_, AppState>,
+    key: String,
+    target: String,
+    id: String,
+) -> Res<BTreeMap<String, TrackPlan>> {
+    let dev = state
+        .snapshot()
+        .devices
+        .get(&id)
+        .cloned()
+        .ok_or("この機器はまだ登録されていません")?;
+    let (full, _) = ensure_library(&state, false).await?;
+    check_route(&state.snapshot(), &target, &id)?;
+    let extra = lists::device_extra_tracks(&state, &dev);
+    blocking(move || {
+        let p = prepare(&full, &dev, &id, &target, &extra)?;
+        let mut out = BTreeMap::new();
+        for i in &p.plan.items {
+            let t = &p.lib.tracks[i.track];
+            if library::album_key(t) != key {
+                continue;
+            }
+            let state = match i.action {
+                Action::Skip | Action::Adopt => "in",
+                Action::Copy | Action::Update => "add",
+                Action::Conflict => "conflict",
+            };
+            let convert = if state == "add" {
+                convert_short(&i.decision)
+            } else {
+                None
+            };
+            out.insert(rel_key(t), TrackPlan { state, convert });
+        }
+        Ok(out)
+    })
+    .await
+}
+
 // ---- 機器 ----
 
 #[derive(Serialize)]
@@ -225,10 +627,14 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
     let found = blocking(move || {
         let mut out = Vec::new();
         for info in targets::list_targets() {
-            let id = targets::open(&info.target)
-                .ok()
-                .and_then(|s| marker::read_marker(s.as_ref()).ok().flatten())
-                .map(|m| m.id);
+            let read = targets::open(&info.target).and_then(|s| marker::read_marker(s.as_ref()));
+            let id = match read {
+                Ok(m) => m.map(|m| m.id),
+                // つないだ直後のドライブは、中を読めないことがある。登録していない機器と
+                // 取り違えて登録の画面を出さないよう、読めるようになるまで一覧に出さない。
+                Err(_) if info.transport == "drive" => continue,
+                Err(_) => None,
+            };
             out.push((info, id));
         }
         Ok(out)
@@ -264,6 +670,24 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
             });
         }
     }
+    // つながったばかりの機器に入れる自動プレイリストを選び直す（「機器を接続するたび」）。
+    let newly: Vec<String> = {
+        let mut c = state.connected.lock().unwrap();
+        let newly = seen_ids
+            .iter()
+            .filter(|i| !c.contains(*i))
+            .cloned()
+            .collect();
+        *c = seen_ids.clone();
+        newly
+    };
+    for id in newly {
+        if let Some(d) = settings.devices.get(&id)
+            && !d.playlists.is_empty()
+        {
+            lists::refresh_on_connect(&state, &d.playlists);
+        }
+    }
     // つながっている登録済みの機器は、見えた様子を覚えておく（つないでいないときの表示用）。
     if !updates.is_empty() {
         let _ = state.update(|s| {
@@ -277,6 +701,8 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
                         free_bytes: info.free_bytes,
                         mto_tracks: prev.as_ref().map(|p| p.mto_tracks).unwrap_or(0),
                         mto_bytes: prev.as_ref().map(|p| p.mto_bytes).unwrap_or(0),
+                        at: now_secs(),
+                        synced_albums: prev.map(|p| p.synced_albums).unwrap_or_default(),
                     });
                 }
             }
@@ -317,6 +743,12 @@ async fn register_device(
                     .last_sync
                     .clone()
                     .or(keep.as_ref().and_then(|k| k.last_sync.clone())),
+                // プレイリストとアップサンプリングは別の命令で変える（今の登録画面は送ってこない）。
+                playlists: keep
+                    .as_ref()
+                    .map(|k| k.playlists.clone())
+                    .unwrap_or_default(),
+                upsample: keep.as_ref().and_then(|k| k.upsample),
                 last_seen: keep.and_then(|k| k.last_seen),
                 ..settings
             },
@@ -336,19 +768,191 @@ fn update_device(
         if let Some(d) = s.devices.get_mut(&id) {
             let keep_sync = d.last_sync.clone();
             let keep_seen = d.last_seen.clone();
+            let keep_playlists = std::mem::take(&mut d.playlists);
+            let keep_upsample = d.upsample;
+            // 「すべてのアルバム」から「ドラッグして入れたアルバム」に戻すときは、機器に入っているアルバムを残す
+            // （空のままだと、次の同期で機器の曲が全部消える）。画面の情報は古いことがあるので、ここで最新の記録を足す。
+            let mut settings = settings;
+            if matches!(d.scope, Scope::All)
+                && let Scope::Albums { albums } = &mut settings.scope
+                && let Some(seen) = &d.last_seen
+            {
+                for k in &seen.synced_albums {
+                    if !albums.contains(k) {
+                        albums.push(k.clone());
+                    }
+                }
+            }
             *d = DeviceSettings {
                 last_sync: keep_sync,
                 last_seen: keep_seen,
+                playlists: keep_playlists,
+                upsample: keep_upsample,
                 ..settings
             };
         }
     })
 }
 
+/// 機器の登録を解除する（設定から消すだけ。機器の中の曲と目印には触れない）。
+/// 目印が残るので、もう一度登録すれば同じ機器として扱える。
+#[tauri::command]
+fn remove_device(state: State<'_, AppState>, id: String) -> Res<Settings> {
+    if state.syncing.load(Ordering::SeqCst) {
+        return Err("同期中は登録を解除できません".into());
+    }
+    state.update(|s| {
+        s.devices.remove(&id);
+        s.links.retain(|_, v| *v != id);
+    })
+}
+
+/// モバイル連携と AOA の送り先の一覧（スマホには触れない）。
+#[derive(Serialize)]
+struct RouteView {
+    #[serde(flatten)]
+    info: targets::RouteInfo,
+    /// 結び付けてある機器の ID（モバイル連携だけ。AOA はつなぐまで分からない）。
+    id: Option<String>,
+}
+
+#[tauri::command]
+async fn list_routes(state: State<'_, AppState>) -> Res<Vec<RouteView>> {
+    let settings = state.snapshot();
+    let routes = blocking(|| Ok(targets::list_routes())).await?;
+    Ok(routes
+        .into_iter()
+        .map(|info| RouteView {
+            id: info
+                .link_key
+                .as_ref()
+                .and_then(|k| settings.links.get(k))
+                .filter(|id| settings.devices.contains_key(*id))
+                .cloned(),
+            info,
+        })
+        .collect())
+}
+
+/// Windows の通知を出す（アプリが前に出ていないとき、画面から呼ぶ）。
+#[tauri::command]
+fn os_notify(
+    app: AppHandle,
+    tag: String,
+    title: String,
+    body: String,
+    buttons: Vec<toast::ToastButton>,
+) -> Res<()> {
+    toast::show(&app, &tag, &title, &body, &buttons).map_err(err)
+}
+
+#[tauri::command]
+fn os_notify_hide(tag: String) {
+    toast::hide(&tag);
+}
+
+/// 充電のためだけにつないだスマホ（上のバーの札）。「この機器を表示しない」にしたものは除く。
+#[derive(Serialize)]
+struct ChargingPhone {
+    /// 「表示しない」に使う ID（`usb:<シリアル番号>`）。
+    stable_id: String,
+    name: String,
+}
+
+#[tauri::command]
+async fn charging_phones(state: State<'_, AppState>) -> Res<Vec<ChargingPhone>> {
+    let ignored = state.snapshot().ignored;
+    // テストのときは本物の USB 機器を見ない。
+    if targets::test_root().is_some() {
+        return Ok(Vec::new());
+    }
+    let phones = blocking(|| Ok(mto_device::aoa::list_charging_phones())).await?;
+    Ok(phones
+        .into_iter()
+        .map(|p| ChargingPhone {
+            stable_id: format!("usb:{}", p.serial),
+            name: p.product,
+        })
+        .filter(|p| !ignored.contains(&p.stable_id))
+        .collect())
+}
+
+/// モバイル連携のフォルダを、USB で登録した機器と結び付ける（`.mto` が見えないので、どの機器かはこれで決める）。
+/// その機器を USB で一度同期して、PC に記録の控えがあることが要る。
+#[tauri::command]
+fn link_phone_link(state: State<'_, AppState>, target: String, id: String) -> Res<Settings> {
+    let folder = target
+        .strip_prefix("phonelink:")
+        .ok_or("モバイル連携の送り先を指定してください")?;
+    if !state.snapshot().devices.contains_key(&id) {
+        return Err("この機器はまだ登録されていません".into());
+    }
+    if PcManifest::load(&PcManifest::path_for(&id))
+        .map_err(err)?
+        .is_none()
+    {
+        return Err(
+            "この PC にこの機器の同期の記録がありません。先に USB で一度同期してください".into(),
+        );
+    }
+    let key = mto_core::settings::phone_link_key(Path::new(folder));
+    state.update(|s| {
+        s.links.insert(key, id);
+    })
+}
+
+/// MTP で登録した機器の目印と同期の記録を、AOA のスマホ側アプリに写す。
+/// こうすると AOA でも同じ機器として扱い、MTP で入れた曲を MTO の曲として扱える。返り値は機器の ID。
+#[tauri::command]
+async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String) -> Res<String> {
+    if state.syncing.load(Ordering::SeqCst) {
+        return Err("同期中は結び付けられません".into());
+    }
+    if !mtp_target.starts_with("mtp:") {
+        return Err("MTP の送り先を指定してください".into());
+    }
+    let id = blocking(move || {
+        // MTP と AOA は同時に使えないので、先に MTP から読んで閉じる。
+        let (m, manifest) = {
+            let storage = targets::open(&mtp_target).map_err(err)?;
+            let m = marker::read_marker(storage.as_ref())
+                .map_err(err)?
+                .ok_or("この機器はまだ登録されていません。先に MTP で一度同期してください")?;
+            (m, Manifest::load(storage.as_ref()).map_err(err)?)
+        };
+        let aoa = targets::open(&format!("aoa:{serial}")).map_err(err)?;
+        marker::write_marker(aoa.as_ref(), &m).map_err(err)?;
+        manifest.save(aoa.as_ref()).map_err(err)?;
+        Ok(m.id)
+    })
+    .await?;
+    if !state.snapshot().devices.contains_key(&id) {
+        return Err("目印は写しましたが、この PC ではこの機器が登録されていません".into());
+    }
+    Ok(id)
+}
+
+/// AOA でつないだスマホの目印を読む（登録済みの機器なら、その ID）。スマホは AOA に切り替わる。
+#[tauri::command]
+async fn read_aoa_marker(serial: String) -> Res<Option<String>> {
+    blocking(move || {
+        let s = targets::open(&format!("aoa:{serial}")).map_err(err)?;
+        Ok(marker::read_marker(s.as_ref()).map_err(err)?.map(|m| m.id))
+    })
+    .await
+}
+
 /// 「今後聞かない」。
 #[tauri::command]
-fn ignore_device(state: State<'_, AppState>, stable_id: String) -> Res<Settings> {
+fn ignore_device(
+    state: State<'_, AppState>,
+    stable_id: String,
+    name: Option<String>,
+) -> Res<Settings> {
     state.update(|s| {
+        if let Some(n) = name.filter(|n| !n.is_empty()) {
+            s.ignored_names.insert(stable_id.clone(), n);
+        }
         if !s.ignored.contains(&stable_id) {
             s.ignored.push(stable_id);
         }
@@ -368,6 +972,37 @@ async fn set_album_included(
     state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id) {
             d.scope.set(&key, include, &keys);
+        }
+    })
+}
+
+/// 1曲ずつ機器に入れる／外す（機器の欄の「楽曲」）。
+#[tauri::command]
+fn set_song_included(
+    state: State<'_, AppState>,
+    id: String,
+    song: String,
+    include: bool,
+) -> Res<Settings> {
+    state.update(|s| {
+        if let Some(d) = s.devices.get_mut(&id) {
+            d.songs.retain(|x| x != &song);
+            if include {
+                d.songs.push(song);
+            }
+        }
+    })
+}
+
+/// アップサンプリングの上限のサンプルレートを決める（None で上げない）。
+#[tauri::command]
+fn set_device_upsample(state: State<'_, AppState>, id: String, rate: Option<u32>) -> Res<Settings> {
+    if rate.is_some_and(|r| !(44_100..=768_000).contains(&r)) {
+        return Err("サンプルレートは 44100 から 768000 の間で選んでください".into());
+    }
+    state.update(|s| {
+        if let Some(d) = s.devices.get_mut(&id) {
+            d.upsample = rate;
         }
     })
 }
@@ -398,9 +1033,30 @@ struct DeviceStatus {
     to_encode: usize,
     conflicts: Vec<String>,
     orphans: usize,
+    /// 次の同期で消す曲（対象から外した曲）。`removing` は最大 200 曲。
+    remove_tracks: usize,
+    remove_bytes: u64,
+    removing: Vec<RemovingView>,
+    /// 次の同期で送るアルバム（同期の内容の「追加」）。
+    adding: Vec<AddingView>,
     /// アルバムの鍵 → `in`（入っている）/ `add`（次の同期で入れる）/ `kept`（範囲外だが入っている）/ `out`
     album_states: BTreeMap<String, &'static str>,
     ffmpeg_missing: Option<String>,
+}
+
+#[derive(Serialize)]
+struct RemovingView {
+    title: String,
+    artist: String,
+    album_key: String,
+}
+
+#[derive(Serialize)]
+struct AddingView {
+    album_key: String,
+    songs: usize,
+    /// 変換するときの形式（短い名前）。
+    convert: Option<String>,
 }
 
 struct Prepared {
@@ -408,29 +1064,110 @@ struct Prepared {
     storage: Box<dyn DeviceStorage>,
     manifest: Manifest,
     plan: sync::Plan,
+    /// PC 側の記録の控え（モバイル連携ではこれが正）。
+    pc: PcManifest,
+    pc_path: PathBuf,
+    /// モバイル連携（機器の `.mto` を読み書きできない）。
+    wireless: bool,
 }
 
-fn prepare(full: &Library, dev: &DeviceSettings, target: &str) -> Res<Prepared> {
-    let lib = full.subset(|t| dev.scope.includes(&library::album_key(t)));
-    let storage = targets::open(target).map_err(err)?;
-    let manifest = Manifest::load(storage.as_ref()).map_err(err)?;
+/// 同期の記録を書く。有線は機器と PC の控えの両方に、モバイル連携は PC の控えだけに書く。
+fn save_manifest(
+    storage: &dyn DeviceStorage,
+    wireless: bool,
+    pc: &mut PcManifest,
+    pc_path: &Path,
+    m: &Manifest,
+) -> std::io::Result<()> {
+    if wireless {
+        pc.current = m.clone();
+    } else {
+        m.save(storage)?;
+        *pc = PcManifest::wired(m);
+    }
+    pc.save(pc_path)
+}
+
+/// モバイル連携の送り先が、この機器と結び付けてあるか確かめる（`.mto` が見えないので、結び付けで決める）。
+fn check_route(settings: &Settings, target: &str, id: &str) -> Res<()> {
+    if let Some(folder) = target.strip_prefix("phonelink:") {
+        let key = mto_core::settings::phone_link_key(Path::new(folder));
+        if settings.links.get(&key).map(String::as_str) != Some(id) {
+            return Err(
+                "このスマホのモバイル連携は、まだこの機器と結び付けていません。USB でつないで一度同期してから結び付けてください"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn plan_for(
+    lib: &Library,
+    storage: &dyn DeviceStorage,
+    manifest: &Manifest,
+    dev: &DeviceSettings,
+) -> Res<sync::Plan> {
     let cap = dev.kind.capability();
     let preset = dev.preset.preset();
     let info = dev.info_encoding;
-    let plan = sync::plan(
-        &lib,
-        storage.as_ref(),
-        &manifest,
+    sync::plan(
+        lib,
+        storage,
+        manifest,
         &split_path(&dev.music_dir),
-        &LayoutOptions::default(),
-        |t| format::decide_with(t, preset, &cap, info),
+        &LayoutOptions {
+            folders: dev.layout,
+            ..Default::default()
+        },
+        |t| format::decide_full(t, preset, &cap, info, dev.upsample),
     )
-    .map_err(err)?;
+    .map_err(err)
+}
+
+/// 同期の計画を立てる。`extra` は範囲の外でも入れる曲（機器に入れるプレイリストの曲）。
+///
+/// 同期の記録は、有線なら機器の `.mto` から読み、モバイル連携で足した分（PC の控え）があれば当てる。
+/// モバイル連携なら PC の控えだけを使う（docs/device-connections.md）。
+fn prepare(
+    full: &Library,
+    dev: &DeviceSettings,
+    id: &str,
+    target: &str,
+    extra: &HashSet<String>,
+) -> Res<Prepared> {
+    let lib =
+        full.subset(|t| dev.scope.includes(&library::album_key(t)) || extra.contains(&rel_key(t)));
+    let storage = targets::open(target).map_err(err)?;
+    let wireless = target.starts_with("phonelink:");
+    let pc_path = PcManifest::path_for(id);
+    let (manifest, pc) = if wireless {
+        let p = PcManifest::load(&pc_path)
+            .map_err(err)?
+            .ok_or("この PC にこの機器の同期の記録がありません。先に USB で一度同期してください")?;
+        (p.current.clone(), p)
+    } else {
+        let m = Manifest::load(storage.as_ref()).map_err(err)?;
+        // 控えが壊れていたら作り直す（機器の記録が正）。
+        let p = PcManifest::load(&pc_path).ok().flatten();
+        let m = match &p {
+            Some(p) if p.has_pending() => p.apply_to(&m),
+            _ => m,
+        };
+        (m, p.unwrap_or_default())
+    };
+    let mut plan = plan_for(&lib, storage.as_ref(), &manifest, dev)?;
+    // 対象から外した曲（元の曲はライブラリにある）は、同期のときに消す。
+    let sources: HashSet<String> = full.tracks.iter().map(rel_key).collect();
+    plan.mark_removals(|src| sources.contains(src));
     Ok(Prepared {
         lib,
         storage,
         manifest,
         plan,
+        pc,
+        pc_path,
+        wireless,
     })
 }
 
@@ -453,8 +1190,11 @@ async fn device_status(
         .cloned()
         .ok_or("この機器はまだ登録されていません")?;
     let (full, albums) = ensure_library(&state, false).await?;
+    check_route(&settings, &target, &id)?;
+    let extra = lists::device_extra_tracks(&state, &dev);
+    let dev_id = id.clone();
     let st = blocking(move || {
-        let p = prepare(&full, &dev, &target)?;
+        let p = prepare(&full, &dev, &dev_id, &target, &extra)?;
         let mto_bytes: u64 = p.manifest.files.values().map(|e| e.size).sum();
         let mto_tracks = p.manifest.files.len();
         let used = total.saturating_sub(free);
@@ -504,6 +1244,30 @@ async fn device_status(
             album_states.insert(a.key.clone(), s);
         }
 
+        // 送るアルバム（並びは計画の順）と、変換するときの形式。
+        let mut adding: Vec<AddingView> = Vec::new();
+        for i in p
+            .plan
+            .items
+            .iter()
+            .filter(|i| matches!(i.action, Action::Copy | Action::Update))
+        {
+            let key = library::album_key(&p.lib.tracks[i.track]);
+            match adding.iter_mut().find(|a| a.album_key == key) {
+                Some(a) => {
+                    a.songs += 1;
+                    if a.convert.is_none() {
+                        a.convert = convert_short(&i.decision);
+                    }
+                }
+                None => adding.push(AddingView {
+                    album_key: key,
+                    songs: 1,
+                    convert: convert_short(&i.decision),
+                }),
+            }
+        }
+
         let to_encode = p.plan.to_encode();
         Ok(DeviceStatus {
             total_bytes: total,
@@ -523,6 +1287,27 @@ async fn device_status(
                 .map(|i| i.dest.join("/"))
                 .collect(),
             orphans: p.plan.orphans.len(),
+            remove_tracks: p.plan.remove.len(),
+            remove_bytes: p.plan.bytes_to_remove(),
+            removing: p
+                .plan
+                .remove
+                .iter()
+                .take(200)
+                .map(|e| {
+                    let t = full.tracks.iter().find(|t| rel_key(t) == e.source);
+                    RemovingView {
+                        title: t
+                            .and_then(|t| t.tags.title.clone())
+                            .unwrap_or_else(|| e.path.rsplit('/').next().unwrap_or("").to_string()),
+                        artist: t
+                            .and_then(|t| t.tags.artist.clone().or(t.tags.album_artist.clone()))
+                            .unwrap_or_default(),
+                        album_key: t.map(library::album_key).unwrap_or_default(),
+                    }
+                })
+                .collect(),
+            adding,
             album_states,
             ffmpeg_missing: if to_encode > 0 {
                 find_ffmpeg(&settings).err()
@@ -533,12 +1318,19 @@ async fn device_status(
     })
     .await?;
     let (mb, mt) = (st.mto_bytes, st.mto_tracks);
+    let synced: Vec<String> = st
+        .album_states
+        .iter()
+        .filter(|(_, s)| matches!(**s, "in" | "kept"))
+        .map(|(k, _)| k.clone())
+        .collect();
     let _ = state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id)
             && let Some(seen) = d.last_seen.as_mut()
         {
             seen.mto_bytes = mb;
             seen.mto_tracks = mt;
+            seen.synced_albums = synced;
         }
     });
     Ok(st)
@@ -604,6 +1396,8 @@ enum SyncEvent {
     },
     /// 変換を始めた。
     Encoding { tag: String },
+    /// 送っている曲の、書き進めた量（その曲の頭からのバイト数）。
+    Bytes { done: u64 },
     /// 1曲を送り終えた（失敗も含む）。
     Finished {
         index: usize,
@@ -615,14 +1409,45 @@ enum SyncEvent {
 }
 
 #[derive(Serialize)]
+struct FailedView {
+    album: String,
+    title: String,
+    /// `encode`（変換に失敗）/ `read`（元のファイルを読めない）/ `other`
+    reason: &'static str,
+    detail: String,
+}
+
+#[derive(Serialize)]
 struct OutcomeView {
     copied: usize,
     adopted: usize,
     encoded: usize,
     replaced: usize,
+    /// 対象から外して消した曲。
+    removed: usize,
     bytes: u64,
-    failed: Vec<(String, String)>,
+    failed: Vec<FailedView>,
     cancelled: bool,
+    /// 途中で機器が外れた。
+    disconnected: bool,
+    /// 同期を終えたあとの機器の空き。読めなければ None。
+    free_bytes: Option<u64>,
+    /// 機器に置いたプレイリストの数。
+    playlists: usize,
+    /// 置けなかったプレイリスト（同じ名前の、MTO が置いていないファイルがあった、など）。
+    playlist_problems: Vec<String>,
+}
+
+fn still_connected(target: &str) -> bool {
+    if target.starts_with("phonelink:") || target.starts_with("aoa:") {
+        return targets::list_routes().iter().any(|r| r.target == target);
+    }
+    // ドライブはそのドライブだけを時間切れなしで調べる。書き込み中は応えが遅く、
+    // 一覧の時間切れにかかると、つながっているのに外れたと見なして同期を止めてしまう。
+    if let Some(letter) = target.strip_prefix("drive:") {
+        return mto_device::msc::volume(letter).is_some();
+    }
+    targets::list_targets().iter().any(|t| t.target == target)
 }
 
 fn convert_label(d: &Decision) -> Option<String> {
@@ -640,7 +1465,44 @@ fn convert_label(d: &Decision) -> Option<String> {
     }
 }
 
+#[derive(Serialize)]
+struct FfmpegInfo {
+    path: String,
+    version: String,
+    is_gpl: bool,
+}
+
+/// 使う FFmpeg（見つからなければエラーの文）。
 #[tauri::command]
+async fn ffmpeg_info(state: State<'_, AppState>) -> Res<FfmpegInfo> {
+    let settings = state.snapshot();
+    blocking(move || {
+        let f = find_ffmpeg(&settings)?;
+        Ok(FfmpegInfo {
+            path: f.path.to_string_lossy().into_owned(),
+            version: f.version,
+            is_gpl: f.is_gpl,
+        })
+    })
+    .await
+}
+
+/// 「登録しない機器」を元に戻す（つないだときにまた知らせる）。
+#[tauri::command]
+fn unignore_device(state: State<'_, AppState>, stable_id: String) -> Res<Settings> {
+    state.update(|s| {
+        s.ignored.retain(|i| *i != stable_id);
+        s.ignored_names.remove(&stable_id);
+    })
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// 主スレッドは同期中の知らせで混むので、そこを通さずにすぐ受け付ける。
+#[tauri::command(async)]
 fn cancel_sync(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
@@ -651,22 +1513,52 @@ async fn start_sync(
     state: State<'_, AppState>,
     target: String,
     id: String,
+    skip_encode: Option<bool>,
 ) -> Res<OutcomeView> {
+    let skip_encode = skip_encode.unwrap_or(false);
     if state.syncing.swap(true, Ordering::SeqCst) {
         return Err("ほかの同期が動いています".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
     let settings = state.snapshot();
-    let result: Res<sync::Outcome> = async {
+    let tgt = target.clone();
+    type Done = (
+        sync::Outcome,
+        Vec<FailedView>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        Option<u64>,
+    );
+    let result: Res<Done> = async {
         let dev = settings
             .devices
             .get(&id)
             .cloned()
             .ok_or("この機器はまだ登録されていません")?;
+        check_route(&settings, &target, &id)?;
         let (full, _) = ensure_library(&state, false).await?;
         let cancel = state.cancel.clone();
+        let dev_id = id.clone();
+        let extra = lists::device_extra_tracks(&state, &dev);
+        let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
+            let store = state.playlists.lock().unwrap();
+            (
+                dev.playlists
+                    .iter()
+                    .filter_map(|i| store.get(i).cloned())
+                    .collect(),
+                store.written.get(&id).cloned().unwrap_or_default(),
+            )
+        };
         blocking(move || {
-            let mut p = prepare(&full, &dev, &target)?;
+            let mut p = prepare(&full, &dev, &dev_id, &target, &extra)?;
+            // 「変換しない曲だけ同期」：変換が要る曲を今回は外す。
+            if skip_encode {
+                p.plan
+                    .items
+                    .retain(|i| !matches!(i.decision, Decision::Encode(_)));
+            }
             let cache = if p.plan.to_encode() > 0 {
                 Some(
                     TranscodeCache::new(TranscodeCache::default_dir(), find_ffmpeg(&settings)?)
@@ -711,69 +1603,234 @@ async fn start_sync(
             );
 
             let tracks = p.lib.tracks.clone();
+            // 新しく入れる曲（「同期で追加した曲」の自動プレイリストに使う）。
+            let new_tracks: HashSet<usize> = p
+                .plan
+                .items
+                .iter()
+                .filter(|i| i.action == Action::Copy)
+                .map(|i| i.track)
+                .collect();
+            let mut added: Vec<String> = Vec::new();
+            let mut current_track = usize::MAX;
             let mut current_album = String::new();
-            let out = sync::execute_cancellable(
-                &p.lib,
-                p.storage.as_ref(),
-                &mut p.manifest,
-                &p.plan,
-                cache.as_ref(),
-                &|| cancel.load(Ordering::SeqCst),
-                |ev| {
-                    let e = match ev {
-                        Progress::Start {
+            // 書き進めた量の知らせは、画面が追いつく程度（0.1 秒に 1 回）に間引く。
+            let mut last_bytes = std::time::Instant::now();
+            // 曲の転送に失敗したら、機器が外れていないかを見る。外れていたら残りの曲を
+            // 1曲ずつ失敗させず（画面に曲名が次々に流れてしまう）、その場で止める。
+            let lost = AtomicBool::new(false);
+            let mut on_progress = |ev: Progress<'_>| {
+                let e = match ev {
+                    Progress::Start {
+                        index,
+                        total,
+                        track,
+                        bytes,
+                        ..
+                    } => {
+                        let t = &tracks[track];
+                        current_track = track;
+                        current_album = library::album_key(t);
+                        SyncEvent::Track {
                             index,
                             total,
-                            track,
+                            album: current_album.clone(),
+                            title: t.tags.title.clone().unwrap_or_else(|| t.stem()),
                             bytes,
-                            ..
-                        } => {
-                            let t = &tracks[track];
-                            current_album = library::album_key(t);
-                            SyncEvent::Track {
-                                index,
-                                total,
-                                album: current_album.clone(),
-                                title: t.tags.title.clone().unwrap_or_else(|| t.stem()),
-                                bytes,
-                            }
                         }
-                        Progress::Encoding { tag, .. } => SyncEvent::Encoding { tag },
-                        Progress::Done { index, total } => SyncEvent::Finished {
+                    }
+                    Progress::Encoding { tag, .. } => SyncEvent::Encoding { tag },
+                    Progress::Bytes { done, .. } => {
+                        if last_bytes.elapsed() < std::time::Duration::from_millis(100) {
+                            return;
+                        }
+                        last_bytes = std::time::Instant::now();
+                        SyncEvent::Bytes { done }
+                    }
+                    Progress::Done { index, total } => {
+                        if new_tracks.contains(&current_track) {
+                            added.push(rel_key(&tracks[current_track]));
+                        }
+                        SyncEvent::Finished {
                             index,
                             total,
                             album: current_album.clone(),
                             ok: true,
                             error: None,
-                        },
-                        Progress::Failed {
-                            index,
-                            total,
-                            error,
-                        } => SyncEvent::Finished {
+                        }
+                    }
+                    Progress::Failed {
+                        index,
+                        total,
+                        error,
+                    } => {
+                        if !still_connected(&target) {
+                            lost.store(true, Ordering::SeqCst);
+                        }
+                        SyncEvent::Finished {
                             index,
                             total,
                             album: current_album.clone(),
                             ok: false,
                             error: Some(error),
-                        },
-                    };
-                    let _ = app.emit("sync", e);
-                },
+                        }
+                    }
+                };
+                let _ = app.emit("sync", e);
+            };
+            let stop = || cancel.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst);
+            let Prepared {
+                lib,
+                storage,
+                mut manifest,
+                mut plan,
+                mut pc,
+                pc_path,
+                wireless,
+            } = p;
+            let mut save =
+                |m: &Manifest| save_manifest(storage.as_ref(), wireless, &mut pc, &pc_path, m);
+            let mut out = sync::execute_with(
+                &lib,
+                storage.as_ref(),
+                &mut manifest,
+                &plan,
+                cache.as_ref(),
+                &stop,
+                &mut save,
+                &mut on_progress,
             )
             .map_err(err)?;
-            Ok(out)
+            // AOA: ほかの経路で入れた曲は、置き換えや削除にスマホでの確認が要る。まとめて 1 回確かめ、
+            // 許可されたら（消えたので）もう一度計画して送る。
+            if !out.failed.is_empty()
+                && !out.cancelled
+                && let Ok(Some((asked, true))) = storage.ask_pending_consent()
+                && asked > 0
+            {
+                plan = plan_for(&lib, storage.as_ref(), &manifest, &dev)?;
+                if skip_encode {
+                    plan.items
+                        .retain(|i| !matches!(i.decision, Decision::Encode(_)));
+                }
+                let again = sync::execute_with(
+                    &lib,
+                    storage.as_ref(),
+                    &mut manifest,
+                    &plan,
+                    cache.as_ref(),
+                    &stop,
+                    &mut save,
+                    &mut on_progress,
+                )
+                .map_err(err)?;
+                out.copied += again.copied;
+                out.adopted += again.adopted;
+                out.encoded += again.encoded;
+                out.replaced += again.replaced;
+                out.bytes += again.bytes;
+                out.failed = again.failed;
+                out.cancelled = again.cancelled;
+            }
+            drop(on_progress);
+            // 失敗した曲を、アルバム・曲名と理由の種類にする。
+            let failed = out
+                .failed
+                .iter()
+                .map(|(dest, e)| {
+                    let item = plan.items.iter().find(|i| &i.dest == dest);
+                    let t = item.map(|i| &lib.tracks[i.track]);
+                    let reason = match (item, t) {
+                        (_, Some(t)) if !t.path.is_file() => "read",
+                        (Some(i), _) if matches!(i.decision, Decision::Encode(_)) => "encode",
+                        _ => "other",
+                    };
+                    FailedView {
+                        album: t.and_then(|t| t.tags.album.clone()).unwrap_or_default(),
+                        title: t
+                            .map(|t| t.tags.title.clone().unwrap_or_else(|| t.stem()))
+                            .unwrap_or_else(|| dest.join("/")),
+                        reason,
+                        detail: e.clone(),
+                    }
+                })
+                .collect();
+            // 選んだプレイリストを機器に置く（中断したときと、機器が外れたときは置かない）。
+            let (written, problems) = if out.cancelled || !still_connected(&target) {
+                (pl_old.clone(), Vec::new())
+            } else {
+                write_playlists(
+                    storage.as_ref(),
+                    &split_path(&dev.music_dir),
+                    &manifest,
+                    &full,
+                    &pl_lists,
+                    &pl_old,
+                )
+            };
+            // 空きは、開いている送り先から読む（AOA を開き直すと、もう一度切り替えになるため）。
+            let free = storage.free_bytes();
+            Ok((out, failed, added, written, problems, free))
         })
         .await
     }
     .await;
     state.syncing.store(false, Ordering::SeqCst);
-    let out = result?;
+    // 変換したファイルの保存：オフなら消し、オンなら上限まで減らす。
+    let cache = state.snapshot().cache;
+    let _ = blocking(move || {
+        let dir = TranscodeCache::default_dir();
+        if cache.enabled {
+            TranscodeCache::prune_dir(&dir, cache.max_gb as u64 * 1_000_000_000);
+        } else {
+            TranscodeCache::clear_dir(&dir);
+        }
+        Ok(())
+    })
+    .await;
+    let (out, failed, added, pl_written, pl_problems, free_after) = match result {
+        Ok(r) => r,
+        // 途中で機器が外れたら、エラーではなく「接続が切れました」として返す。
+        Err(e) => {
+            let t = tgt.clone();
+            if blocking(move || Ok(still_connected(&t)))
+                .await
+                .unwrap_or(true)
+            {
+                return Err(e);
+            }
+            return Ok(OutcomeView {
+                copied: 0,
+                adopted: 0,
+                encoded: 0,
+                replaced: 0,
+                removed: 0,
+                bytes: 0,
+                failed: Vec::new(),
+                cancelled: false,
+                disconnected: true,
+                free_bytes: None,
+                playlists: 0,
+                playlist_problems: Vec::new(),
+            });
+        }
+    };
+    let disconnected = if failed.is_empty() {
+        false
+    } else {
+        let t = tgt.clone();
+        !blocking(move || Ok(still_connected(&t)))
+            .await
+            .unwrap_or(true)
+    };
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let free_bytes = if disconnected { None } else { free_after };
+
+    let now = now_secs();
+    let _ = state.update_playlists(|s| {
+        s.record_sync(&id, now, added);
+        s.written.insert(id.clone(), pl_written.clone());
+    });
     let _ = state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id) {
             d.last_sync = Some(LastSync {
@@ -788,56 +1845,248 @@ async fn start_sync(
         adopted: out.adopted,
         encoded: out.encoded,
         replaced: out.replaced,
+        removed: out.removed,
         bytes: out.bytes,
-        failed: out
-            .failed
-            .into_iter()
-            .map(|(p, e)| (p.join("/"), e))
-            .collect(),
+        failed,
         cancelled: out.cancelled,
+        disconnected,
+        free_bytes,
+        playlists: pl_written.len(),
+        playlist_problems: pl_problems,
     })
+}
+
+/// 選んだプレイリストを、機器の音楽フォルダのいちばん上に `<名前>.m3u8` として置く。
+/// 中の曲は、機器に MTO が入れた曲（記録にある曲）だけ。前に置いて今は選んでいないものは消す。
+/// MTO が置いていない同じ名前のファイルがあれば、上書きせずに飛ばす。
+/// 返り値は（今置いているファイル名, 置けなかったものの説明）。
+fn write_playlists(
+    storage: &dyn DeviceStorage,
+    music_dir: &[String],
+    manifest: &Manifest,
+    full: &Library,
+    lists: &[Playlist],
+    old: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let on_device: HashMap<&str, &str> = manifest
+        .files
+        .values()
+        .map(|e| (e.source.as_str(), e.path.as_str()))
+        .collect();
+    let by_id: HashMap<String, &library::Track> =
+        full.tracks.iter().map(|t| (rel_key(t), t)).collect();
+    let mut written: Vec<String> = Vec::new();
+    let mut problems = Vec::new();
+    for p in lists {
+        let entries: Vec<(Vec<String>, &library::Track)> = p
+            .tracks()
+            .iter()
+            .filter_map(|id| {
+                let t = by_id.get(id)?;
+                let path = split_path(on_device.get(id.as_str())?);
+                // 音楽フォルダからの相対パスにする。
+                let under = path.len() > music_dir.len()
+                    && path
+                        .iter()
+                        .zip(music_dir)
+                        .all(|(a, b)| a.eq_ignore_ascii_case(b));
+                under.then(|| (path[music_dir.len()..].to_vec(), *t))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let name = playlist::file_name(&p.name);
+        if written.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+            problems.push(format!(
+                "{}: 同じ名前のプレイリストがほかにあります",
+                p.name
+            ));
+            continue;
+        }
+        let mut path = music_dir.to_vec();
+        path.push(name.clone());
+        let ours = old.iter().any(|o| o.eq_ignore_ascii_case(&name));
+        if !ours && storage.exists(&path).unwrap_or(false) {
+            problems.push(format!("{}: 同じ名前のファイルが機器にあります", p.name));
+            continue;
+        }
+        match storage.write_bytes(&path, &playlist::m3u8(&entries)) {
+            Ok(()) => written.push(name),
+            Err(e) => {
+                problems.push(format!("{}: {e}", p.name));
+                // 前に置いたものは残っているので、記録からも外さない。
+                if ours {
+                    written.push(name);
+                }
+            }
+        }
+    }
+    for o in old {
+        if written.iter().any(|w| w.eq_ignore_ascii_case(o)) {
+            continue;
+        }
+        let mut path = music_dir.to_vec();
+        path.push(o.clone());
+        match storage.remove(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // 消せなければ、次の同期でまた消す。
+            Err(_) => written.push(o.clone()),
+        }
+    }
+    (written, problems)
 }
 
 fn main() {
     let settings_path = Settings::default_path();
     let settings = Settings::load_from(&settings_path).unwrap_or_default();
+    let playlists_path = PlaylistStore::default_path();
+    let playlists = PlaylistStore::load_from(&playlists_path).unwrap_or_default();
     let covers = CoverCache::new(covers::default_dir(), 360)
         .ok()
         .map(Arc::new);
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // テスト（`MTO_TEST_DEVICES` があるとき。tools/e2e が起動する）は、ふだんのアプリと並べて動かす。
+    // 設定などは、起動する側が LOCALAPPDATA をテスト用のフォルダーに向けて分ける。
+    if targets::test_root().is_none() {
+        // 2つ目を開こうとしたら、開いている窓を前に出す（同じ設定ファイルを2つで書き合わないように）。
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            toast::register();
             if let Some(window) = app.get_webview_window("main") {
                 fit_to_screen(&window);
+                // テストのときは、使っている人の画面のじゃまにならないよう画面の外に置く（描画は止めない）。
+                // MTO_TEST_SHOW=1 なら、ふつうに出す。
+                if targets::test_root().is_some() && std::env::var_os("MTO_TEST_SHOW").is_none() {
+                    let _ = window.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+                    let _ = window.set_skip_taskbar(true);
+                }
                 let _ = window.show();
             }
             Ok(())
         })
         .manage(AppState {
+            added: Mutex::new(Vec::new()),
+            own_files: Default::default(),
             settings_path,
             settings: Mutex::new(settings),
             library: Mutex::new(None),
             covers,
             syncing: AtomicBool::new(false),
             cancel: Arc::new(AtomicBool::new(false)),
+            playlists_path,
+            playlists: Mutex::new(playlists),
+            connected: Mutex::new(HashSet::new()),
         })
+        .manage(cd::CdState::default())
+        .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
+            cd::cd_search,
+            set_song_included,
+            set_library_extra,
+            set_playback,
+            newsongs::new_songs,
+            newsongs::lookup_new_songs,
+            newsongs::review_candidates,
+            newsongs::candidate_cover,
+            newsongs::apply_candidate,
+            newsongs::dismiss_new_songs,
+            newsongs::set_album_image,
+            newsongs::album_candidates,
+            newsongs::set_album_cover_from,
             get_settings,
             set_library,
             set_ffmpeg,
+            set_cd_settings,
+            set_notify,
+            set_scan,
+            set_cache,
+            cache_size,
+            cache_clear,
+            open_doc,
             load_library,
             album_cover,
+            album_detail,
+            album_plan,
+            ffmpeg_info,
+            unignore_device,
+            app_version,
             list_devices,
             music_dirs,
             register_device,
             update_device,
             ignore_device,
+            remove_device,
             set_album_included,
             set_scope,
+            set_device_upsample,
             device_status,
             estimate_presets,
             cancel_sync,
-            start_sync
+            start_sync,
+            cd::cd_drives,
+            cd::cd_info,
+            cd::cd_cover,
+            cd::cd_cancel,
+            cd::cd_tray,
+            props::props_read,
+            props::props_save,
+            props::reveal,
+            cd::cd_toggle_tray,
+            cd::cd_rip,
+            player::player_play,
+            player::player_play_next,
+            player::player_toggle,
+            player::player_next,
+            player::player_prev,
+            player::player_seek,
+            player::player_set_shuffle,
+            player::player_set_repeat,
+            player::player_state,
+            player::player_set_volume,
+            player::player_stop,
+            player::player_queue,
+            player::player_queue_remove,
+            player::player_queue_move,
+            player::player_queue_jump,
+            player::player_autoplay_jump,
+            lists::library_groups,
+            lists::library_songs,
+            lists::library_recent,
+            lists::library_folder,
+            lists::playlists_list,
+            lists::playlist_tracks,
+            lists::playlist_create,
+            lists::playlist_set_tracks,
+            lists::playlist_add,
+            lists::favorites,
+            lists::set_favorite,
+            lists::most_played,
+            lists::playlist_rename,
+            lists::playlist_delete,
+            lists::playlist_create_auto,
+            lists::playlist_update_auto,
+            lists::playlist_refresh,
+            lists::playlist_preview,
+            lists::set_device_playlists,
+            lists::sync_additions,
+            list_routes,
+            charging_phones,
+            os_notify,
+            os_notify_hide,
+            link_phone_link,
+            link_aoa,
+            read_aoa_marker
         ])
         .run(tauri::generate_context!())
         .expect("Music Take-Out を起動できませんでした");

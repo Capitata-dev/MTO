@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// 音声の形式（ファイルの拡張子と中身から判断）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AudioFormat {
     Flac,
     Mp3,
@@ -98,6 +98,10 @@ pub struct ExtraTags {
     pub date: Option<String>,
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// テンポ（BPM）。自動プレイリストの「雰囲気」で使う。
+    pub bpm: Option<u32>,
+    /// ムードのタグ（`Calm` など、そのままの文字）。
+    pub mood: Option<String>,
     /// 元の WAV の RIFF INFO の文字コード（UTF-8 以外のとき。`Shift_JIS` など）。
     pub info_encoding: Option<&'static str>,
 }
@@ -113,7 +117,7 @@ impl Track {
 }
 
 /// 読み込みの結果。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Library {
     pub root: PathBuf,
     pub tracks: Vec<Track>,
@@ -123,6 +127,62 @@ pub struct Library {
 
 /// フォルダの下を全部たどって曲を集める。隠しフォルダ（名前が `.` で始まるもの）は飛ばす。
 pub fn scan(root: &Path) -> Library {
+    scan_with(root, |_, _, _| {})
+}
+
+/// `scan` と同じ。先に曲のファイルを数え、タグを1曲読むたびに
+/// `progress(読んだ曲数, 曲の総数, 読んだ曲)` を呼ぶ。
+pub fn scan_with(root: &Path, progress: impl FnMut(usize, usize, &Track)) -> Library {
+    scan_reuse(root, None, progress)
+}
+
+/// `scan_with` と同じ。`prev`（前に読んだライブラリ）に、大きさと更新時刻が同じファイルがあれば、
+/// タグを読み直さずにそれを使う。
+/// 追加したフォルダーの曲に付ける頭の名前。フォルダー名で、`taken`（使っている名前、小文字）と重なれば
+/// 「 (2)」などを付ける。
+pub fn folder_prefix(root: &Path, taken: &std::collections::HashSet<String>) -> String {
+    let base = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Music".to_string());
+    let mut name = base.clone();
+    let mut n = 2;
+    while taken.contains(&name.to_lowercase()) {
+        name = format!("{base} ({n})");
+        n += 1;
+    }
+    name
+}
+
+impl Library {
+    /// いちばん上の名前（相対パスの最初の部分、小文字）。
+    pub fn top_names(&self) -> std::collections::HashSet<String> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.rel_path.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    }
+
+    /// ほかのフォルダーで読んだ曲を足す。相対パス（曲の ID）の頭に `prefix` を付ける。
+    pub fn add_folder(&mut self, other: Library, prefix: &str) {
+        for mut t in other.tracks {
+            t.rel_path = Path::new(prefix).join(&t.rel_path);
+            self.tracks.push(t);
+        }
+        self.errors.extend(other.errors);
+    }
+}
+
+pub fn scan_reuse(
+    root: &Path,
+    prev: Option<&Library>,
+    mut progress: impl FnMut(usize, usize, &Track),
+) -> Library {
+    let known: std::collections::HashMap<&Path, &Track> = prev
+        .map(|l| l.tracks.iter().map(|t| (t.path.as_path(), t)).collect())
+        .unwrap_or_default();
     let mut lib = Library {
         root: root.to_path_buf(),
         ..Default::default()
@@ -131,6 +191,7 @@ pub fn scan(root: &Path) -> Library {
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+    let mut found = Vec::new();
     for entry in walker {
         let entry = match entry {
             Ok(e) => e,
@@ -161,6 +222,21 @@ pub fn scan(root: &Path) -> Library {
                 continue;
             }
         };
+        found.push((path.to_path_buf(), format, meta));
+    }
+    let total = found.len();
+    for (i, (path, format, meta)) in found.into_iter().enumerate() {
+        let path = path.as_path();
+        if let Some(old) = known.get(path)
+            && old.size == meta.len()
+            && old.modified == meta.modified().ok()
+        {
+            let mut t = (*old).clone();
+            t.rel_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+            progress(i + 1, total, &t);
+            lib.tracks.push(t);
+            continue;
+        }
         let mut track = Track {
             path: path.to_path_buf(),
             rel_path: path.strip_prefix(root).unwrap_or(path).to_path_buf(),
@@ -177,6 +253,7 @@ pub fn scan(root: &Path) -> Library {
             tags_repaired: false,
         };
         read_tags(&mut track);
+        progress(i + 1, total, &track);
         lib.tracks.push(track);
     }
     lib.tracks.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -238,6 +315,11 @@ fn read_tags(track: &mut Track) {
             ),
             genre: s(tag.genre()),
             composer: clean(tag.get_string(ItemKey::Composer).map(str::to_string)),
+            bpm: tag
+                .get_string(ItemKey::IntegerBpm)
+                .or_else(|| tag.get_string(ItemKey::Bpm))
+                .and_then(parse_bpm),
+            mood: clean(tag.get_string(ItemKey::Mood).map(str::to_string)),
             info_encoding: None,
         };
     }
@@ -262,6 +344,18 @@ fn read_tags(track: &mut Track) {
     ]) {
         track.tags_repaired = true;
     }
+}
+
+/// BPM のタグを数にする（`120`、`120.5`、`120 BPM` など）。0 や大きすぎる値は無いものとする。
+fn parse_bpm(v: &str) -> Option<u32> {
+    let n: String = v
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let f: f64 = n.parse().ok()?;
+    let r = f.round() as u32;
+    (20..=400).contains(&r).then_some(r)
 }
 
 /// RIFF INFO の値で、足りないところを埋める。
@@ -327,6 +421,28 @@ fn read_dsf_header(path: &Path) -> Option<(u32, u8)> {
 pub fn album_key(t: &Track) -> String {
     let p = layout::device_path(&t.tags, "", "", false, &LayoutOptions::default());
     format!("{}/{}", p[0], p[1])
+}
+
+/// 複数枚組の別の盤がもうライブラリにあれば、その盤のアルバムアーティストを返す。
+/// 盤ごとに別の日に取り込んで名前の付け方が食い違っても、1枚のアルバムにまとまるようにする。
+pub fn sibling_album_artist(
+    tracks: &[Track],
+    album: &str,
+    disc: u32,
+    disc_total: u32,
+) -> Option<String> {
+    if disc_total < 2 {
+        return None;
+    }
+    tracks
+        .iter()
+        .find(|t| {
+            t.tags.album.as_deref() == Some(album)
+                && t.tags.disc.is_some_and(|d| d != disc)
+                && t.extra.disc_total == Some(disc_total)
+                && t.tags.album_artist.is_some()
+        })
+        .and_then(|t| t.tags.album_artist.clone())
 }
 
 /// アルバム1枚分のまとめ。
@@ -399,8 +515,15 @@ pub fn device_paths_with(
     opts: &LayoutOptions,
     exts: &[&str],
 ) -> Vec<Vec<String>> {
+    if opts.folders == layout::FolderLayout::SameAsLibrary {
+        return tracks
+            .iter()
+            .zip(exts)
+            .map(|(t, ext)| same_as_library(t, ext))
+            .collect();
+    }
     let album_key = |t: &Track| {
-        let first = layout::device_path(&t.tags, "", "", false, opts);
+        let first = layout::device_path(&t.tags, "", "", false, &LayoutOptions::default());
         (first[0].clone(), first[1].clone())
     };
     let mut multi: HashMap<(String, String), bool> = HashMap::new();
@@ -416,6 +539,27 @@ pub fn device_paths_with(
             let m = multi.get(&album_key(t)).copied().unwrap_or(false);
             layout::device_path(&t.tags, &t.stem(), ext, m, opts)
         })
+        .collect()
+}
+
+/// ライブラリの中と同じ場所。フォルダー名は機器で使える形にし、拡張子だけ置き換える。
+fn same_as_library(t: &Track, ext: &str) -> Vec<String> {
+    let parts: Vec<String> = t
+        .rel_path
+        .parent()
+        .into_iter()
+        .flat_map(|p| p.components())
+        .filter_map(|c| match c {
+            std::path::Component::Normal(n) => {
+                Some(layout::sanitize_component(&n.to_string_lossy()))
+            }
+            _ => None,
+        })
+        .collect();
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    parts
+        .into_iter()
+        .chain(std::iter::once(layout::sanitize_file_name(&t.stem(), &ext)))
         .collect()
 }
 
@@ -447,6 +591,53 @@ mod tests {
         std::fs::write(path, b).unwrap();
     }
 
+    #[test]
+    fn second_disc_follows_the_first() {
+        let t = |aa: &str, album: &str, disc: u32, total: u32| Track {
+            path: PathBuf::new(),
+            rel_path: PathBuf::new(),
+            format: AudioFormat::Flac,
+            size: 0,
+            modified: None,
+            tags: LayoutTags {
+                album_artist: Some(aa.into()),
+                album: Some(album.into()),
+                disc: Some(disc),
+                ..Default::default()
+            },
+            duration_ms: 0,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            tag_error: None,
+            extra: ExtraTags {
+                disc_total: Some(total),
+                ..Default::default()
+            },
+            tags_repaired: false,
+        };
+        let lib = vec![t("A / B", "OST", 2, 2), t("C", "Other", 1, 2)];
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 2).as_deref(),
+            Some("A / B")
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 2, 2),
+            None,
+            "同じ盤は手本にしない"
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 1),
+            None,
+            "1枚ものは関係ない"
+        );
+        assert_eq!(
+            sibling_album_artist(&lib, "OST", 1, 3),
+            None,
+            "枚数が違えば別の組"
+        );
+    }
+
     fn tag_wav(path: &Path, aa: &str, album: &str, title: &str, track: u32, disc: u32) {
         let mut tag = Tag::new(TagType::Id3v2);
         tag.insert_text(ItemKey::AlbumArtist, aa.into());
@@ -463,6 +654,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn added_folders_get_a_unique_prefix() {
+        let a = temp_dir("lib-a");
+        let b = temp_dir("lib-b").join("Rock");
+        std::fs::create_dir_all(a.join("Rock")).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        write_wav(&a.join("Rock/one.wav"));
+        write_wav(&b.join("two.wav"));
+        let mut lib = scan(&a);
+        let other = scan(&b);
+        let prefix = folder_prefix(&b, &lib.top_names());
+        assert_eq!(prefix, "Rock (2)", "同じ名前のフォルダーと重ならない");
+        lib.add_folder(other, &prefix);
+        let rels: Vec<String> = lib
+            .tracks
+            .iter()
+            .map(|t| t.rel_path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert!(rels.contains(&"Rock/one.wav".to_string()));
+        assert!(rels.contains(&"Rock (2)/two.wav".to_string()));
+        assert!(lib.tracks.iter().all(|t| t.path.exists()));
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(b.parent().unwrap());
     }
 
     #[test]
@@ -499,6 +715,13 @@ mod tests {
         let paths = device_paths(&lib.tracks, &LayoutOptions::default());
         assert_eq!(paths[0].join("/"), "アーティスト/アルバム/01 曲その1.wav");
         assert_eq!(paths[1].join("/"), "Unknown Artist/Unknown Album/plain.wav");
+        let same = LayoutOptions {
+            folders: layout::FolderLayout::SameAsLibrary,
+            ..Default::default()
+        };
+        let paths = device_paths_with(&lib.tracks, &same, &["flac", "wav"]);
+        assert_eq!(paths[0].join("/"), "a/b/one.flac");
+        assert_eq!(paths[1].join("/"), "a/plain.wav");
         let _ = std::fs::remove_dir_all(&root);
     }
 

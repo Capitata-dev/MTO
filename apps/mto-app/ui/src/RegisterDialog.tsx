@@ -1,88 +1,87 @@
-// 機器の登録（新しい機器）と、設定の変更（登録済みの機器）。
-import { useEffect, useMemo, useState } from "react";
-import { api, bytesParts, type DeviceKind, type DeviceSettings, type DeviceView, type InfoEncoding, type MusicDirCandidate, type PresetName, type Scope } from "./api";
-import { IconError } from "./icons";
-import { infoEncodingLabel, kindLabel, presetLabel, t } from "./text";
+// 機器の登録（新しい機器）と、機器の設定（登録済みの機器）。同じ画面で、下のボタンだけが変わる。
+// 同期の対象は「ドラッグして入れたアルバム」か「すべてのアルバム」。新しい機器はドラッグしたアルバムだけで、空から始まる。
+import { useEffect, useState } from "react";
+import { api, type DeviceKind, type DeviceSettings, type DeviceView, type FolderLayout, type InfoEncoding, type MusicDirCandidate, type OnConnect, type PresetName, type Scope } from "./api";
+import { bytesText, count } from "./format";
+import { Button, Dialog, Disclosure, Field, Message, Radio, Select } from "./ui";
+import { folderLayoutExample, folderLayoutLabel, infoEncodingLabel, kindLabel, onConnectLabel, presetLabel, scopeLabel, t } from "./text";
 
 const KINDS: DeviceKind[] = ["android", "dap", "dap-dsd", "mp3-player"];
 const PRESETS: PresetName[] = ["original", "flac", "mp3", "opus"];
-const ENCODINGS: InfoEncoding[] = ["utf8", "source", "shift-jis", "none"];
+const ENCODINGS: InfoEncoding[] = ["utf8", "shift-jis", "source", "none"];
+const ON_CONNECT: OnConnect[] = ["nothing", "show", "auto"];
+const LAYOUTS: FolderLayout[] = ["artist-album", "album", "flat", "same-as-library"];
+const SCOPES: Scope["kind"][] = ["albums", "all"];
 
-function choiceBorder(i: number, cols: number): React.CSSProperties {
-  return { borderLeft: i % cols !== 0 ? "1px solid var(--line)" : undefined, borderTop: i >= cols ? "1px solid var(--line)" : undefined };
+/**
+ * 保存する同期の対象。種類が変わらなければ今のまま。
+ * 「すべて」から「ドラッグしたアルバム」に戻すときは、機器にもう入っているアルバムを残す（空にすると次の同期で全部消える）。
+ */
+function nextScope(cur: Scope | undefined, kind: Scope["kind"], onDevice: string[]): Scope {
+  if (cur && cur.kind === kind) return cur;
+  return kind === "all" ? { kind: "all" } : { kind: "albums", albums: onDevice };
 }
 
 export function RegisterDialog(props: {
   device: DeviceView;
   mode: "new" | "edit";
-  librarySongs: number;
   onClose: () => void;
-  onIgnore: (stableId: string) => void;
+  onIgnore: (stableId: string, name: string) => void;
   onSaved: (id: string | null) => void;
 }) {
   const { device, mode } = props;
   const existing = device.settings;
-  const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState(existing?.name ?? device.info?.device_name ?? "");
   const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" ? "android" : "dap"));
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
+  const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
+  const [layout, setLayout] = useState<FolderLayout>(existing?.layout ?? "artist-album");
   const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
-  const [candidates, setCandidates] = useState<MusicDirCandidate[] | null>(null);
-  const [folderChoice, setFolderChoice] = useState<string>("__other");
-  const [otherFolder, setOtherFolder] = useState(existing?.music_dir ?? "");
-  const [scopeAll, setScopeAll] = useState(existing ? existing.scope.kind === "all" : true);
-  const [estimates, setEstimates] = useState<Partial<Record<PresetName, number>>>({});
-  const [details, setDetails] = useState(false);
+  // ふだんはドラッグしたアルバムだけを送る。すべてを送るのはここで選んだときだけ。
+  const [scopeKind, setScopeKind] = useState<Scope["kind"]>(existing?.scope.kind ?? "albums");
+  const [candidates, setCandidates] = useState<MusicDirCandidate[]>([]);
+  const [folder, setFolder] = useState(existing?.music_dir ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 機器の中で曲が見つかったフォルダー。新しい機器では、いちばん合いそうなものを最初から入れておく。
   useEffect(() => {
-    if (!device.connected || !device.info) {
-      setCandidates([]);
-      setFolderChoice("__other");
-      return;
-    }
+    if (!device.connected || !device.info) return;
     api.musicDirs(device.info.target).then(
       (c) => {
         setCandidates(c);
-        const hit = existing ? c.find((x) => x.path === existing.music_dir) : c.find((x) => x.preferred);
-        setFolderChoice(hit ? hit.path : existing ? "__other" : c[0]?.path ?? "__other");
+        if (!existing) {
+          const best = c.find((x) => x.preferred) ?? c[0];
+          if (best) setFolder(best.path);
+        }
       },
-      (e) => {
-        setCandidates([]);
-        setError(String(e));
-      },
+      (e) => setError(String(e)),
     );
   }, [device, existing]);
 
-  useEffect(() => {
-    api.estimatePresets(kind).then(setEstimates, () => setEstimates({}));
-  }, [kind]);
+  const musicDir = folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
-  const musicDir = folderChoice === "__other" ? otherFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") : folderChoice;
-  const songsInside = useMemo(() => (candidates ?? []).reduce((n, c) => n + c.songs, 0), [candidates]);
-
-  const build = (scope: Scope): DeviceSettings => ({
-    name: name.trim() || device.info?.device_name || "",
-    kind,
-    preset,
-    music_dir: musicDir,
-    info_encoding: infoEncoding,
-    scope,
-    last_sync: existing?.last_sync ?? null,
-    last_seen: existing?.last_seen ?? null,
-  });
-
-  const save = async (scope: Scope) => {
+  const save = async () => {
     setBusy(true);
     setError(null);
+    const settings: DeviceSettings = {
+      name: name.trim() || device.info?.device_name || "",
+      kind,
+      preset,
+      music_dir: musicDir,
+      info_encoding: infoEncoding,
+      layout,
+      scope: nextScope(existing?.scope, scopeKind, existing?.last_seen?.synced_albums ?? []),
+      on_connect: onConnect,
+      last_sync: existing?.last_sync ?? null,
+      last_seen: existing?.last_seen ?? null,
+    };
     try {
       if (mode === "edit" && device.id) {
-        await api.updateDevice(device.id, build(scope));
+        await api.updateDevice(device.id, settings);
         props.onSaved(device.id);
       } else if (device.info) {
-        const id = await api.registerDevice(device.info.target, build(scope));
-        props.onSaved(id);
+        props.onSaved(await api.registerDevice(device.info.target, settings));
       }
     } catch (e) {
       setError(String(e));
@@ -90,156 +89,88 @@ export function RegisterDialog(props: {
     }
   };
 
-  const total = device.info?.total_bytes ?? existing?.last_seen?.total_bytes ?? 0;
-  const [capN, capU] = bytesParts(total);
+  const info = device.info;
+  const total = info?.total_bytes ?? existing?.last_seen?.total_bytes ?? 0;
+  const sub = [info?.device_name, info?.storage_name, total > 0 ? bytesText(total) : null].filter(Boolean).join(" · ");
+  const found = candidates.filter((c) => c.songs > 0).map((c) => `${c.path || t.topLevel}（${t.songsN(count(c.songs))}）`);
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && props.onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="reg-title">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 24, padding: "36px 44px 28px", borderBottom: "1px solid var(--line)" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <span className="label">DEVICES</span>
-            <span id="reg-title" style={{ fontSize: 24, fontWeight: 400 }}>{mode === "new" ? t.newDevice : t.editDevice}</span>
+    <Dialog
+      title={mode === "new" ? t.setUpNew : t.deviceSettings}
+      sub={sub}
+      width={1200}
+      busy={busy}
+      onClose={props.onClose}
+      foot={
+        <>
+          {mode === "new" && info ? <Button kind="text" onClick={() => props.onIgnore(info.stable_id, info.device_name)}>{t.dontSetUp}</Button> : <span />}
+          <div className="h8">
+            <Button large className="w1" onClick={props.onClose}>{mode === "new" ? t.notNow : t.cancel}</Button>
+            <Button kind="primary" large className="w1" disabled={busy || !name.trim()} onClick={save}>{mode === "new" ? t.setUpDone : t.save}</Button>
           </div>
-          <div style={{ display: "flex", gap: 32, alignItems: "flex-end" }}>
-            {total > 0 && (
-              <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-end" }}>
-                <span><span className="n" style={{ fontSize: 32, fontWeight: 200, lineHeight: 1 }}>{capN}</span><span className="n sub"> {capU}</span></span>
-                <span className="sub">{t.capacity}</span>
-              </span>
-            )}
-            {device.connected && (
-              <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-end" }}>
-                <span><span className="n" style={{ fontSize: 32, fontWeight: 200, lineHeight: 1 }}>{songsInside}</span><span className="sub">{t.songs}</span></span>
-                <span className="sub">{t.songsInside}</span>
-              </span>
-            )}
-            {device.info && (
-              <span className="sub" style={{ lineHeight: 1.7, textAlign: "right" }}>
-                {device.info.device_name}<br />
-                <span className="n">{device.info.transport === "mtp" ? `MTP · ${device.info.storage_name}` : `USB · ${device.info.storage_name}`}</span>
-              </span>
-            )}
+        </>
+      }
+    >
+      <div className="cols2">
+        <div>
+          <div className="f">
+            <span className="k">{t.name}</span>
+            <Field width="w2" value={name} label={t.name} onChange={setName} />
+          </div>
+          <div className="f">
+            <span className="k">{t.deviceType}</span>
+            <span className="v16" style={{ gap: 6 }}>
+              <Select<DeviceKind> width="w2" value={kind} label={t.deviceType} onChange={setKind} options={KINDS.map((k) => [k, kindLabel[k][0]])} />
+              <span className="t-sub mute">{kindLabel[kind][1]}</span>
+            </span>
+          </div>
+          <div className="f">
+            <span className="k">{t.saveTo}</span>
+            <span className="v16" style={{ gap: 6 }}>
+              <Field width="w2" icon="folder" value={folder} label={t.saveTo} placeholder={t.topLevel} onChange={setFolder} />
+              {found.length > 0 && <span className="t-sub mute">{t.foldersWithSongs(found.join("、"))}</span>}
+            </span>
+          </div>
+          <div className="f">
+            <span className="k">{t.folderLayout}</span>
+            <span className="v16" style={{ gap: 6 }}>
+              <Select<FolderLayout> width="w2" value={layout} label={t.folderLayout} onChange={setLayout} options={LAYOUTS.map((l) => [l, folderLayoutLabel[l]])} />
+              <span className="t-sub mute">{t.layoutExample(folderLayoutExample[layout])}</span>
+            </span>
+          </div>
+          <div className="f brk">
+            <span className="k">{t.syncWhat}</span>
+            <Select<Scope["kind"]> width="w2" value={scopeKind} label={t.syncWhat} onChange={setScopeKind} options={SCOPES.map((s) => [s, scopeLabel[s]])} />
+          </div>
+          <div className="f">
+            <span className="k">{t.whenConnected}</span>
+            <Select<OnConnect> width="w2" value={onConnect} label={t.whenConnected} onChange={setOnConnect} options={ON_CONNECT.map((o) => [o, onConnectLabel[o]])} />
+          </div>
+          <div className="f">
+            <span />
+            <Disclosure label={t.advanced}>
+              <div className="v16" style={{ gap: 6 }}>
+                <span className="t-sub">{t.wavEncoding}</span>
+                <Select<InfoEncoding> width="w2" value={infoEncoding} label={t.wavEncoding} onChange={setInfoEncoding} options={ENCODINGS.map((e) => [e, infoEncodingLabel[e]])} />
+                <span className="t-sub">{t.wavEncodingSub}</span>
+              </div>
+            </Disclosure>
           </div>
         </div>
-
-        {step === 1 ? (
-          <form style={{ padding: "32px 44px", display: "flex", flexDirection: "column", gap: 28 }} onSubmit={(e) => e.preventDefault()}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 24 }}>
-              <label style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <span className="sub" style={{ fontSize: 13 }}>{t.name}</span>
-                <input className="input" value={name} onChange={(e) => setName(e.target.value)} style={{ fontSize: 15 }} />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <span className="sub" style={{ fontSize: 13 }}>{t.folder}</span>
-                <select className="select" value={folderChoice} onChange={(e) => setFolderChoice(e.target.value)}>
-                  {(candidates ?? []).map((c) => (
-                    <option key={c.path || "__top"} value={c.path}>
-                      {(c.path || t.topLevel) + `（${c.songs}${t.songs}あり）`}
-                    </option>
-                  ))}
-                  <option value="__other">{t.otherFolder}</option>
-                </select>
-                {folderChoice === "__other" && (
-                  <input className="input" value={otherFolder} placeholder={t.otherFolderHint} onChange={(e) => setOtherFolder(e.target.value)} />
-                )}
-              </label>
-            </div>
-
-            <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
-              <legend className="sub" style={{ padding: "0 0 10px", fontSize: 13 }}>{t.kind}</legend>
-              <div className="choice-grid" role="radiogroup" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
-                {KINDS.map((k, i) => (
-                  <button key={k} type="button" role="radio" aria-checked={kind === k} className="choice" style={choiceBorder(i, 4)} onClick={() => setKind(k)}>
-                    <span style={{ fontSize: 14, fontWeight: 400 }}>{kindLabel[k][0]}</span>
-                    <span className="n sub" style={{ fontSize: 11 }}>{kindLabel[k][1]}</span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
-              <legend className="sub" style={{ padding: "0 0 10px", fontSize: 13 }}>{t.sound}</legend>
-              <div className="choice-grid" role="radiogroup" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-                {PRESETS.map((p, i) => {
-                  const est = estimates[p];
-                  const [n, u] = est !== undefined ? bytesParts(est) : ["–", ""];
-                  return (
-                    <button key={p} type="button" role="radio" aria-checked={preset === p} className="choice" style={choiceBorder(i, 2)} onClick={() => setPreset(p)}>
-                      <span style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                        <span style={{ fontSize: 14, fontWeight: 400 }}>{presetLabel[p][0]}</span>
-                        <span>
-                          <span className="sub">{t.about}</span>
-                          <span className="n" style={{ fontSize: 22, fontWeight: 300 }}> {n}</span>
-                          <span className="n sub"> {u}</span>
-                        </span>
-                      </span>
-                      <span className="sub" style={{ lineHeight: 1.6 }}>{presetLabel[p][1]}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            <div>
-              <button type="button" className="btn-text" onClick={() => setDetails((d) => !d)}>{t.details}</button>
-              {details && (
-                <label style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 420 }}>
-                  <span className="sub" style={{ fontSize: 13 }}>{t.infoEncoding}</span>
-                  <select className="select" value={infoEncoding} onChange={(e) => setInfoEncoding(e.target.value as InfoEncoding)}>
-                    {ENCODINGS.map((e) => <option key={e} value={e}>{infoEncodingLabel[e]}</option>)}
-                  </select>
-                  <span className="sub" style={{ lineHeight: 1.7 }}>{t.infoEncodingHint}</span>
-                </label>
-              )}
-            </div>
-
-            {error && <span className="message"><IconError />{error}</span>}
-
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderTop: "1px solid var(--line)", paddingTop: 24 }}>
-              {mode === "new" && device.info ? (
-                <button type="button" className="btn-text" onClick={() => props.onIgnore(device.info!.stable_id)}>{t.ignore}</button>
-              ) : <span />}
-              <div style={{ display: "flex", gap: 12 }}>
-                <button type="button" className="btn" onClick={props.onClose}>{mode === "new" ? t.later : t.close}</button>
-                {mode === "new" ? (
-                  <button type="button" className="btn-primary" style={{ height: 44, padding: "0 32px", fontSize: 13 }} disabled={folderChoice === "__other" && !musicDir} onClick={() => setStep(2)}>
-                    {t.nextScope}
-                  </button>
-                ) : (
-                  <button type="button" className="btn-primary" style={{ height: 44, padding: "0 32px", fontSize: 13 }} disabled={busy} onClick={() => save(existing!.scope)}>
-                    {t.save}
-                  </button>
-                )}
-              </div>
-            </div>
-          </form>
-        ) : (
-          <div style={{ padding: "32px 44px", display: "flex", flexDirection: "column", gap: 28 }}>
-            <span style={{ fontSize: 16, fontWeight: 400 }}>{t.scopeQuestion}</span>
-            <div className="choice-grid" role="radiogroup" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-              <button type="button" role="radio" aria-checked={scopeAll} className="choice" onClick={() => setScopeAll(true)}>
-                <span style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontSize: 14, fontWeight: 400 }}>{t.scopeAll}</span>
-                  <span><span className="n" style={{ fontSize: 22, fontWeight: 300 }}>{props.librarySongs}</span><span className="sub">{t.songs}</span></span>
-                </span>
-                <span className="sub" style={{ lineHeight: 1.6 }}>{t.scopeAllDesc}</span>
-              </button>
-              <button type="button" role="radio" aria-checked={!scopeAll} className="choice" style={choiceBorder(1, 2)} onClick={() => setScopeAll(false)}>
-                <span style={{ fontSize: 14, fontWeight: 400 }}>{t.scopePick}</span>
-                <span className="sub" style={{ lineHeight: 1.6 }}>{t.scopePickDesc}</span>
-              </button>
-            </div>
-            {error && <span className="message"><IconError />{error}</span>}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderTop: "1px solid var(--line)", paddingTop: 24 }}>
-              <button type="button" className="btn-text" onClick={() => setStep(1)}>{t.back}</button>
-              <button type="button" className="btn-primary" style={{ height: 44, padding: "0 32px", fontSize: 13 }} disabled={busy} onClick={() => save(scopeAll ? { kind: "all" } : { kind: "albums", albums: [] })}>
-                {t.done2}
-              </button>
+        <div>
+          <div className="f">
+            <span className="k">{t.quality}</span>
+            <div className="opts" role="radiogroup" aria-label={t.quality}>
+              {PRESETS.map((p) => (
+                <Radio key={p} checked={preset === p} sub={preset === p ? presetLabel[p][1] : undefined} onSelect={() => setPreset(p)}>
+                  {presetLabel[p][0]}
+                </Radio>
+              ))}
             </div>
           </div>
-        )}
+        </div>
       </div>
-    </div>
+      {error && <Message error>{error}</Message>}
+    </Dialog>
   );
 }

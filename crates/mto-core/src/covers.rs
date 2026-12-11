@@ -114,12 +114,50 @@ impl CoverCache {
             .unwrap_or_default();
         format!(
             "{:016x}",
-            fnv1a(format!("{path}|{mtime}|{}|{}", album.key, self.size).as_bytes())
+            // 曲数も入れる。取り込みの途中で「なし」と覚えても、曲が増えたら探し直す。
+            fnv1a(
+                format!(
+                    "{path}|{mtime}|{}|{}|{}",
+                    album.key,
+                    album.track_indexes.len(),
+                    self.size
+                )
+                .as_bytes()
+            )
         )
+    }
+
+    /// アプリの中だけで使うジャケット（MusicBrainz で見つけたもの・自分で選んだもの）の置き場所。
+    /// アルバムのフォルダーごとに1枚。
+    fn custom_path(&self, folder: &Path) -> PathBuf {
+        let k = fnv1a(folder.to_string_lossy().to_lowercase().as_bytes());
+        self.dir.join("custom").join(format!("{k:016x}.jpg"))
+    }
+
+    /// フォルダーのジャケットを差し替える（画像は 600px の JPEG にして持つ）。
+    pub fn set_custom(&self, folder: &Path, image: &[u8]) -> io::Result<()> {
+        let jpg = thumbnail_jpeg(image, 600).ok_or_else(|| io::Error::other("画像を読めません"))?;
+        let p = self.custom_path(folder);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(p, jpg)
+    }
+
+    /// 差し替えたジャケット（あれば）。
+    pub fn custom(&self, folder: &Path) -> Option<Vec<u8>> {
+        std::fs::read(self.custom_path(folder)).ok()
     }
 
     /// アルバムの小さなジャケット。なければ None。
     pub fn get(&self, lib: &Library, album: &AlbumInfo) -> Option<Vec<u8>> {
+        let folder = album
+            .track_indexes
+            .first()
+            .and_then(|&i| lib.tracks[i].path.parent());
+        if let Some(src) = folder.and_then(|f| self.custom(f)) {
+            return thumbnail_jpeg(&src, self.size);
+        }
         let key = self.key(lib, album);
         let jpg = self.dir.join(format!("{key}.jpg"));
         let none = self.dir.join(format!("{key}.none"));

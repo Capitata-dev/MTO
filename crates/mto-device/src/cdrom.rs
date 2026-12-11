@@ -3,6 +3,8 @@
 //! - 目次: IOCTL_CDROM_READ_TOC
 //! - 音: IOCTL_CDROM_RAW_READ（CDDA、1セクタ 2352 バイト）
 //! - ドライブの名前: IOCTL_STORAGE_QUERY_PROPERTY
+//! - トレーの開閉: IOCTL_STORAGE_EJECT_MEDIA / IOCTL_STORAGE_LOAD_MEDIA
+//! - トレーが開いているか: SCSI の GET EVENT STATUS NOTIFICATION（IOCTL_SCSI_PASS_THROUGH）
 
 use crate::wstr::to_wide;
 use mto_core::discid::{PREGAP, SECTOR_BYTES, Toc, TocEntry};
@@ -10,7 +12,7 @@ use mto_core::rip::SectorSource;
 use serde::Serialize;
 use std::ffi::c_void;
 use std::io;
-use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
     GetLogicalDrives, OPEN_EXISTING,
@@ -22,6 +24,10 @@ use windows::core::PCWSTR;
 const IOCTL_CDROM_READ_TOC: u32 = 0x0002_4000;
 const IOCTL_CDROM_RAW_READ: u32 = 0x0002_403E;
 const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+const IOCTL_STORAGE_EJECT_MEDIA: u32 = 0x002D_4808;
+const IOCTL_STORAGE_LOAD_MEDIA: u32 = 0x002D_480C;
+const IOCTL_SCSI_PASS_THROUGH: u32 = 0x0004_D004;
+const SCSI_IOCTL_DATA_IN: u8 = 1;
 const DRIVE_CDROM: u32 = 5;
 const TRACK_MODE_CDDA: u32 = 2;
 /// RAW_READ の位置は 2048 バイトのセクタで数えたバイト数で渡す。
@@ -52,6 +58,32 @@ struct RawReadInfo {
     disk_offset: i64,
     sector_count: u32,
     track_mode: u32,
+}
+
+/// ntddscsi.h の SCSI_PASS_THROUGH。
+#[repr(C)]
+struct ScsiPassThrough {
+    length: u16,
+    scsi_status: u8,
+    path_id: u8,
+    target_id: u8,
+    lun: u8,
+    cdb_length: u8,
+    sense_info_length: u8,
+    data_in: u8,
+    data_transfer_length: u32,
+    time_out_value: u32,
+    data_buffer_offset: usize,
+    sense_info_offset: u32,
+    cdb: [u8; 16],
+}
+
+/// 命令と、答えを受ける場所をひと続きにしたもの。
+#[repr(C)]
+struct ScsiRequest {
+    spt: ScsiPassThrough,
+    sense: [u8; 32],
+    data: [u8; 8],
 }
 
 #[repr(C)]
@@ -107,6 +139,15 @@ impl Drop for CdReader {
 impl CdReader {
     /// `A:` や `A` を開く。管理者の権限は要らない。
     pub fn open(drive: &str) -> io::Result<CdReader> {
+        Self::open_with(drive, GENERIC_READ.0)
+    }
+
+    /// SCSI の命令も送れるように、書き込みの権利もつけて開く。
+    fn open_rw(drive: &str) -> io::Result<CdReader> {
+        Self::open_with(drive, GENERIC_READ.0 | GENERIC_WRITE.0)
+    }
+
+    fn open_with(drive: &str, access: u32) -> io::Result<CdReader> {
         let letter = drive
             .trim()
             .chars()
@@ -117,7 +158,7 @@ impl CdReader {
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(path.as_ptr()),
-                GENERIC_READ.0,
+                access,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 OPEN_EXISTING,
@@ -174,6 +215,53 @@ impl CdReader {
         let lead_out = lba(&toc.tracks[count.min(99)]);
         Toc::from_entries(&entries, lead_out)
             .ok_or_else(|| io::Error::other("音楽の入っていない CD です"))
+    }
+
+    /// トレーを開く。
+    pub fn eject(&self) -> io::Result<()> {
+        self.ioctl(IOCTL_STORAGE_EJECT_MEDIA, &[], &mut [])
+            .map(|_| ())
+    }
+
+    /// トレーを閉じる。トレーを自分で閉じられないドライブではエラー。
+    pub fn load(&self) -> io::Result<()> {
+        self.ioctl(IOCTL_STORAGE_LOAD_MEDIA, &[], &mut [])
+            .map(|_| ())
+    }
+
+    /// トレーが開いているか。ドライブが答えなければ None。
+    pub fn tray_open(drive: &str) -> Option<bool> {
+        let me = Self::open_rw(drive).ok()?;
+        let mut req = ScsiRequest {
+            spt: ScsiPassThrough {
+                length: std::mem::size_of::<ScsiPassThrough>() as u16,
+                scsi_status: 0,
+                path_id: 0,
+                target_id: 0,
+                lun: 0,
+                cdb_length: 10,
+                sense_info_length: 32,
+                data_in: SCSI_IOCTL_DATA_IN,
+                data_transfer_length: 8,
+                time_out_value: 5,
+                data_buffer_offset: std::mem::offset_of!(ScsiRequest, data),
+                sense_info_offset: std::mem::offset_of!(ScsiRequest, sense) as u32,
+                // GET EVENT STATUS NOTIFICATION：すぐ答える（Polled）、盤の出入り（Media）だけ、8 バイト。
+                cdb: [0x4A, 0x01, 0, 0, 0x10, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0],
+            },
+            sense: [0; 32],
+            data: [0; 8],
+        };
+        let size = std::mem::size_of::<ScsiRequest>();
+        // SAFETY: repr(C) の構造体を、入力と出力の両方に使う。
+        let buf = unsafe { std::slice::from_raw_parts_mut(&mut req as *mut _ as *mut u8, size) };
+        let input = buf.to_vec();
+        me.ioctl(IOCTL_SCSI_PASS_THROUGH, &input, buf).ok()?;
+        // 答え：4 バイトの見出し（3 バイト目の下位 3 ビットが種類、4 が Media）、続く 2 バイト目の最下位ビットが「開いている」。
+        if req.spt.scsi_status != 0 || req.data[2] & 0x07 != 4 {
+            return None;
+        }
+        Some(req.data[5] & 0x01 != 0)
     }
 
     /// ドライブのメーカーと型番。

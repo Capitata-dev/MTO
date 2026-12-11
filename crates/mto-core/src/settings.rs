@@ -50,6 +50,19 @@ impl PresetName {
     }
 }
 
+/// 機器をつないだときの動き。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnConnect {
+    /// 何もしない。
+    Nothing,
+    /// 同期の内容を通知で見せる（同期は始めない）。
+    #[default]
+    Show,
+    /// そのまま同期を始める。
+    Auto,
+}
+
 /// 登録した機器（保存領域）1つの設定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceSettings {
@@ -62,9 +75,25 @@ pub struct DeviceSettings {
     /// WAV の RIFF INFO の文字コード（既定は UTF-8）。
     #[serde(default)]
     pub info_encoding: crate::retag::InfoEncoding,
+    /// アップサンプリングの上限のサンプルレート（例: 192000）。None なら上げない。
+    /// 可逆の曲を FLAC で送るときだけ使う（`format::decide_full`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upsample: Option<u32>,
+    /// 機器に入れるプレイリストの id（`playlist::PlaylistStore`）。選んだプレイリストの曲も同期の範囲に入る。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playlists: Vec<String>,
+    /// アルバムとは別に1曲ずつ入れた曲（ライブラリからの相対パス、`/` 区切り）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub songs: Vec<String>,
+    /// 機器の中でのフォルダーの分け方（既定はアーティスト › アルバム › 曲）。
+    #[serde(default)]
+    pub layout: crate::layout::FolderLayout,
     /// 入れる範囲（既定はライブラリ全部）。
     #[serde(default)]
     pub scope: Scope,
+    /// つないだときの動き（既定は同期の内容を見せる）。
+    #[serde(default)]
+    pub on_connect: OnConnect,
     /// 最後に同期した日時（UNIX 秒）と結果。
     #[serde(default)]
     pub last_sync: Option<LastSync>,
@@ -93,6 +122,12 @@ pub struct SeenInfo {
     pub mto_tracks: usize,
     #[serde(default)]
     pub mto_bytes: u64,
+    /// 最後につないだ時刻（UNIX 秒）。
+    #[serde(default)]
+    pub at: u64,
+    /// 最後に見たとき機器に入っていたアルバムの鍵（MTO が入れたもの）。つないでいないときの表示用。
+    #[serde(default)]
+    pub synced_albums: Vec<String>,
 }
 
 /// 入れる範囲。
@@ -135,6 +170,9 @@ pub struct Settings {
     /// 音楽ライブラリのフォルダ。
     #[serde(default)]
     pub library: Option<String>,
+    /// 追加したライブラリのフォルダー（`library` のほか）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_extra: Vec<String>,
     /// FFmpeg の場所。なければ探す。
     #[serde(default)]
     pub ffmpeg: Option<String>,
@@ -144,10 +182,125 @@ pub struct Settings {
     /// 「今後聞かない」にした機器（`TargetInfo::stable_id`）。
     #[serde(default)]
     pub ignored: Vec<String>,
+    /// 「今後聞かない」にした機器の名前（設定の画面で見分けるため）。
+    #[serde(default)]
+    pub ignored_names: BTreeMap<String, String>,
     /// 目印（`.mto`）が読めない経路 → 機器の ID。今はモバイル連携だけ（`phone_link_key`）。
     /// docs/device-connections.md: 経路を覚えておき、どの経路で現れても同じ機器として扱う。
     #[serde(default)]
     pub links: BTreeMap<String, String>,
+    /// CD の取り込み。
+    #[serde(default)]
+    pub cd: CdSettings,
+    /// 通知を出すとき。
+    #[serde(default)]
+    pub notify: NotifySettings,
+    /// 変換したファイルの保存（`transcode::TranscodeCache`）。
+    #[serde(default)]
+    pub cache: CacheSettings,
+    /// ライブラリの読み込み。
+    #[serde(default)]
+    pub scan: ScanSettings,
+    /// 再生。
+    #[serde(default)]
+    pub playback: PlaybackSettings,
+}
+
+/// ライブラリの読み込みの設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanSettings {
+    /// 起動したときに、控えを使ったあとフォルダーを読み直す。
+    pub on_start: bool,
+    /// 増えた曲の情報（曲名・ジャケット）を MusicBrainz で調べる。
+    pub lookup_new: bool,
+}
+
+impl Default for ScanSettings {
+    fn default() -> Self {
+        Self {
+            on_start: true,
+            lookup_new: true,
+        }
+    }
+}
+
+/// 再生の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PlaybackSettings {
+    /// 出力のサンプリング周波数（Hz）。None なら機器の周波数のまま。
+    pub upsample: Option<u32>,
+    /// 周波数の変換を、時間をかけて高い品質で行う。
+    pub best_quality: bool,
+    /// 排他モードで出す（ほかのアプリの音は止まる）。
+    pub exclusive: bool,
+}
+
+/// CD の取り込みの設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CdSettings {
+    /// 保存先。None ならライブラリのフォルダ。
+    pub dir: Option<String>,
+    pub format: crate::rip::RipFormat,
+    /// 曲名を MusicBrainz で調べるか。
+    pub lookup: bool,
+    /// ジャケットを Cover Art Archive から取るか。
+    pub covers: bool,
+    /// 取り込み済みの CD をもう一度取り込むか（false なら飛ばす）。連続取り込みのとき。
+    #[serde(default)]
+    pub reimport: bool,
+}
+
+impl Default for CdSettings {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            format: Default::default(),
+            lookup: true,
+            covers: true,
+            reimport: false,
+        }
+    }
+}
+
+/// 通知の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifySettings {
+    /// 機器を接続したとき。
+    pub connect: bool,
+    /// 同期が終わったとき。
+    pub sync_done: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        Self {
+            connect: true,
+            sync_done: true,
+        }
+    }
+}
+
+/// 変換したファイルの保存の設定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheSettings {
+    /// 取っておくか。オフなら同期のたびに消す。
+    pub enabled: bool,
+    /// 取っておく量の上限（GB）。超えたら古いものから消す。
+    pub max_gb: u32,
+}
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_gb: 20,
+        }
+    }
 }
 
 /// モバイル連携のフォルダ（`C:\Users\<名前>\CrossDevice\Pixel 7a`）を `links` のキーにする。
@@ -225,10 +378,11 @@ mod tests {
             },
             "二度入れても重ならない"
         );
-        // 古い設定ファイル（scope がない）は「全部」として読む。
+        // 古い設定ファイル（scope も on_connect もない）は「全部」「同期の内容を見せる」として読む。
         let old = r#"{"name":"x","kind":"dap","preset":"original","music_dir":""}"#;
         let d: DeviceSettings = serde_json::from_str(old).unwrap();
         assert_eq!(d.scope, Scope::All);
+        assert_eq!(d.on_connect, OnConnect::Show);
     }
 
     #[test]
@@ -250,7 +404,12 @@ mod tests {
                 preset: PresetName::Original,
                 music_dir: "Music".into(),
                 info_encoding: Default::default(),
+                upsample: Some(192_000),
+                playlists: vec!["p-1".into()],
+                songs: Vec::new(),
+                layout: crate::layout::FolderLayout::Album,
                 scope: Scope::default(),
+                on_connect: OnConnect::Auto,
                 last_sync: None,
                 last_seen: None,
             },
@@ -259,7 +418,9 @@ mod tests {
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("\"android\"") && text.contains("\"original\""),
+            text.contains("\"android\"")
+                && text.contains("\"original\"")
+                && text.contains("\"auto\""),
             "{text}"
         );
 

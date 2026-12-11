@@ -6,7 +6,7 @@ Only the packages bundled into the window are listed, not the tools that build i
 | Package | Version | License |
 | --- | --- | --- |
 | @fontsource/m-plus-1 | 5.3.1 | OFL-1.1 |
-| @fontsource/m-plus-1-code | 5.3.1 | OFL-1.1 |
+| @fontsource/poiret-one | 5.3.1 | OFL-1.1 |
 | @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT |
 | @tauri-apps/plugin-dialog | 2.8.4 | MIT OR Apache-2.0 |
 | react | 19.3.1 | MIT |

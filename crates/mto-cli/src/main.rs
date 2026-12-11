@@ -50,7 +50,7 @@ fn main() -> ExitCode {
         Some("dev-aoa-rm") => dev_aoa_rm(&args[1..]),
         _ => {
             eprintln!(
-                "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto link mtp:<機種名> aoa:<シリアル番号>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
+                "使い方:\n  mto devices\n  mto link <USB の送り先> phonelink:<機種名>\n  mto link mtp:<機種名> aoa:<シリアル番号>\n  mto sync <ライブラリ> <送り先> [--music-dir Music] [--dry-run] [--device android|dap|dap-dsd|mp3] [--preset original|flac|mp3|opus] [--info-encoding utf-8|source|shift-jis|none] [--upsample 192000] [--ffmpeg <パス>] [--list]\n  mto dev-make-library <フォルダ>\n  mto dev-cleanup <送り先> <音楽フォルダ>"
             );
             return ExitCode::from(2);
         }
@@ -349,6 +349,17 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             .ok_or("--info-encoding は utf-8 / source / shift-jis / none のどれかです")?,
     };
 
+    // アップサンプリングの上限（例: --upsample 192000）。可逆の曲を FLAC で送るときだけ上げる。
+    let upsample = match flag_value(args, "--upsample") {
+        None => None,
+        Some(s) => Some(
+            s.parse::<u32>()
+                .ok()
+                .filter(|r| *r >= 44_100)
+                .ok_or("--upsample はサンプルレートの数字です（例: 192000）")?,
+        ),
+    };
+
     let t = Instant::now();
     let lib = library::scan(Path::new(library_dir));
     println!(
@@ -447,7 +458,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         &manifest,
         &music_dir,
         &LayoutOptions::default(),
-        |t| format::decide_with(t, preset, &cap, info),
+        |t| format::decide_full(t, preset, &cap, info, upsample),
     )?;
     println!(
         "計画: 送る {} / 送り直す {} / 記録だけ足す {} / 入っている {} / 手で入れたファイルがあるので飛ばす {}  （{:.1} 秒）",
@@ -580,7 +591,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             }
             Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
             Progress::Failed { error, .. } => println!("    失敗: {error}"),
-            Progress::Done { .. } => {}
+            Progress::Done { .. } | Progress::Bytes { .. } => {}
         },
     )?;
     let mut out = out;
@@ -615,7 +626,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
                 &manifest,
                 &music_dir,
                 &LayoutOptions::default(),
-                |t| format::decide_with(t, preset, &cap, info),
+                |t| format::decide_full(t, preset, &cap, info, upsample),
             )?;
             let again = sync::execute_with(
                 &lib,

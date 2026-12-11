@@ -1,32 +1,47 @@
-// 中央: ライブラリのグリッド。選んだ機器に入っているかを、ジャケットの角の印（形）で見せる。
-import { useEffect, useMemo, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+// ライブラリのフォルダーをまだ選んでいないとき・見つからないとき・読み込みを始める前の画面。
+// アルバムの一覧はホーム（Home.tsx）と「すべて見る」（ListView）が受け持つ。
+import { useEffect, useRef, useState } from "react";
+import { openDialog } from "./host";
 import { api, type AlbumState, type AlbumView, type DeviceStatus, type DeviceView, type LibraryView } from "./api";
-import { IconCheck, IconMinus, IconPlus } from "./icons";
+import { Button, Icon } from "./ui";
 import { t } from "./text";
 
-type Filter = "all" | "in" | "out";
+export type Sort = "artist" | "album" | "added" | "year";
 
-export function Library(props: {
-  library: LibraryView | null;
-  libState: "idle" | "loading" | "error";
-  libError: string | null;
-  query: string;
-  device: DeviceView | null;
-  status: DeviceStatus | null;
-  hasLibraryFolder: boolean;
-  onChooseLibrary: (path: string) => void;
-  onToggle: (key: string, include: boolean) => void;
-}) {
-  const { library, device, status } = props;
-  const [filter, setFilter] = useState<Filter>("all");
+/** 機器ごとのアルバムの状態。つながっていれば機器を調べた結果、つながっていなければ最後に見たときの記録と同期の対象から。 */
+export function albumState(key: string, device: DeviceView | null, status: DeviceStatus | null): AlbumState | null {
+  const s = device?.settings;
+  if (!s) return null;
+  if (status && device?.connected) return status.album_states[key] ?? "out";
+  const inScope = s.scope.kind === "all" || s.scope.albums.includes(key);
+  const synced = s.last_seen?.synced_albums?.includes(key) ?? false;
+  if (inScope) return synced ? "in" : "add";
+  return synced ? "kept" : "out";
+}
+
+/** ジャケットを少しずつ読む（同時に 3 つまで）。読んだものは覚えておく。 */
+/** ジャケットを差し替えたときに知らせる（detail はアルバムの鍵）。 */
+export const coverChanged = new EventTarget();
+
+export function useCovers(library: LibraryView | null): Record<string, string | null> {
   const [covers, setCovers] = useState<Record<string, string | null>>({});
-
-  // ジャケットを少しずつ読む（同時に3つまで）。
+  // 読んだときのアルバムの中身（曲数と大きさ）。中身が変わったアルバムは読み直す
+  // （CD の取り込み中は、ジャケットの入った曲がまだないことがある）。
+  const seen = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const on = (e: Event) => {
+      const key = (e as CustomEvent<string>).detail;
+      void api.albumCover(key).then((url) => setCovers((c) => ({ ...c, [key]: url })), console.error);
+    };
+    coverChanged.addEventListener("change", on);
+    return () => coverChanged.removeEventListener("change", on);
+  }, []);
   useEffect(() => {
     if (!library) return;
     let stop = false;
-    const queue = library.albums.map((a) => a.key).filter((k) => !(k in covers));
+    const sig = (a: AlbumView) => `${a.tracks}:${a.bytes}`;
+    const queue = library.albums.filter((a) => !(a.key in covers) || seen.current[a.key] !== sig(a)).map((a) => a.key);
+    for (const a of library.albums) seen.current[a.key] = sig(a);
     const worker = async () => {
       while (!stop && queue.length) {
         const key = queue.shift()!;
@@ -39,117 +54,62 @@ export function Library(props: {
       stop = true;
     };
   }, [library]); // eslint-disable-line react-hooks/exhaustive-deps
+  return covers;
+}
 
-  const stateOf = (a: AlbumView): AlbumState | null => {
-    if (!device?.settings) return null;
-    if (status) return status.album_states[a.key] ?? "out";
-    const scope = device.settings.scope;
-    return scope.kind === "all" || scope.albums.includes(a.key) ? "add" : "out";
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function sortAlbums(list: AlbumView[], sort: Sort): AlbumView[] {
+  const by = (a: AlbumView, b: AlbumView) => collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
+  const out = [...list];
+  if (sort === "artist") out.sort(by);
+  if (sort === "album") out.sort((a, b) => collator.compare(a.title, b.title) || by(a, b));
+  if (sort === "added") out.sort((a, b) => (b.added ?? 0) - (a.added ?? 0) || by(a, b));
+  if (sort === "year") out.sort((a, b) => (b.year ?? "").localeCompare(a.year ?? "") || by(a, b));
+  return out;
+}
+
+export function Cover({ url, title, out, size }: { url: string | null | undefined; title: string; out?: boolean; size?: number }) {
+  const style = size ? { width: size, height: size } : undefined;
+  return url ? (
+    <img className={out ? "cover out" : "cover"} src={url} alt="" draggable={false} style={style} />
+  ) : (
+    <div className={out ? "cover empty out" : "cover empty"} style={style}>{url === null ? title : ""}</div>
+  );
+}
+
+export function Library(props: {
+  libState: "idle" | "loading" | "error";
+  hasLibraryFolder: boolean;
+  libraryPath: string | null;
+  onChooseLibrary: (path: string) => void;
+  onReload: () => void;
+}) {
+  const chooseFolder = async () => {
+    const dir = await openDialog({ directory: true, multiple: false });
+    if (typeof dir === "string") props.onChooseLibrary(dir);
   };
 
-  const albums = useMemo(() => {
-    const q = props.query.trim().toLowerCase();
-    return (library?.albums ?? []).filter((a) => {
-      if (q && !`${a.title} ${a.artist}`.toLowerCase().includes(q)) return false;
-      const s = stateOf(a);
-      if (filter === "in") return s === "in" || s === "kept";
-      if (filter === "out") return s === "out" || s === "add";
-      return true;
-    });
-  }, [library, props.query, filter, status, device]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!props.hasLibraryFolder) {
+  if (!props.hasLibraryFolder || props.libState === "error") {
+    const missing = props.hasLibraryFolder;
     return (
-      <main className="main" style={{ alignItems: "flex-start" }}>
-        <span className="label">LIBRARY</span>
-        <span style={{ fontSize: 24, fontWeight: 400 }}>{t.noLibrary}</span>
-        <button
-          className="btn-primary"
-          style={{ padding: "0 32px" }}
-          onClick={async () => {
-            const dir = await open({ directory: true, multiple: false });
-            if (typeof dir === "string") props.onChooseLibrary(dir);
-          }}
-        >
-          {t.chooseFolder}
-        </button>
+      <main className="main" style={{ position: "relative" }}>
+        <div className="c-state c-center">
+          <Icon name={missing ? "folder_off" : "library_music"} size={40} className={missing ? "err" : undefined} />
+          <h1 className="t-head">{missing ? t.folderNotFound : t.chooseLibrary}</h1>
+          {missing && <p className="t-sub">{t.folderNotFoundSub(props.libraryPath ?? "")}</p>}
+          <div className="h8" style={{ marginTop: 8 }}>
+            {missing && <Button onClick={props.onReload}>{t.reloadShort}</Button>}
+            <Button kind={missing ? undefined : "primary"} onClick={chooseFolder}>{missing ? t.changeFolder : t.chooseFolder}</Button>
+          </div>
+        </div>
       </main>
     );
   }
 
-  const name = device?.settings?.name ?? "";
   return (
     <main className="main">
-      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "16px 24px", flexWrap: "wrap" }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <span className="label">LIBRARY</span>
-          {library ? (
-            <span style={{ display: "flex", alignItems: "baseline", gap: 20 }}>
-              <span>
-                <span className="n" style={{ fontSize: "clamp(40px, 4.2vw, 56px)", fontWeight: 200, lineHeight: 1 }}>{library.songs}</span>
-                <span style={{ fontSize: 16, color: "var(--text-2)" }}>{t.songs}</span>
-              </span>
-              <span>
-                <span className="n" style={{ fontSize: "clamp(40px, 4.2vw, 56px)", fontWeight: 200, lineHeight: 1 }}>{library.albums.length}</span>
-                <span style={{ fontSize: 16, color: "var(--text-2)" }}>{t.discs}</span>
-              </span>
-            </span>
-          ) : (
-            <span className="sub">{props.libState === "error" ? props.libError : t.loadingLibrary}</span>
-          )}
-        </div>
-        {device?.settings && (
-          <div role="group" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="chip" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{t.all}</button>
-            <button className="chip" aria-pressed={filter === "in"} onClick={() => setFilter("in")}>{t.onDevice(name)}</button>
-            <button className="chip" aria-pressed={filter === "out"} onClick={() => setFilter("out")}>{t.notOnDevice}</button>
-          </div>
-        )}
-      </div>
-
-      {props.libState === "loading" && library && <span className="sub">{t.loadingLibrary}</span>}
-      {device?.settings && library && library.albums.length > 0 && <span className="sub" style={{ marginTop: -12 }}>{t.toggleHint(name)}</span>}
-
-      <div className="grid">
-        {albums.map((a) => {
-          const s = stateOf(a);
-          const included = s === "in" || s === "add";
-          const label = s === "in" ? t.stateIn : s === "add" ? t.stateAdd : s === "kept" ? t.stateKept : t.stateOut;
-          const cover = covers[a.key] ? (
-            <img className="cover" src={covers[a.key]!} alt="" draggable={false} />
-          ) : (
-            <div className="cover cover-empty">{covers[a.key] === null ? a.title : ""}</div>
-          );
-          return (
-            <div key={a.key} style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-              {s === null ? (
-                <div style={{ position: "relative" }}>{cover}</div>
-              ) : (
-                <button
-                  className="album-btn"
-                  data-out={!included && s !== "kept"}
-                  aria-pressed={included}
-                  aria-label={`${a.title}: ${label}。${included ? t.exclude : t.include}`}
-                  onClick={() => props.onToggle(a.key, !included)}
-                >
-                  {cover}
-                  <span className="album-hover">{included ? t.exclude : t.include}</span>
-                  <span className="badge">
-                    {s === "in" || s === "kept" ? <IconCheck /> : s === "add" ? <IconPlus /> : <IconMinus color="#8A8E96" />}
-                  </span>
-                </button>
-              )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: 13, fontWeight: 400, lineHeight: 1.5, overflowWrap: "anywhere" }}>{a.title}</span>
-                <span className="sub" style={{ overflowWrap: "anywhere" }}>
-                  {a.artist} · <span className="n">{a.tracks}</span>{t.songs}
-                </span>
-                {s !== null && <span className="album-state" data-on={included || s === "kept"}>{label}</span>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <span className="t-sub">{t.readingLibrary}</span>
     </main>
   );
 }

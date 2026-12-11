@@ -4,6 +4,24 @@
 
 use std::io::{self, Read};
 
+/// 読んだ量を数えて知らせる読み元。
+struct Counting<'a, R> {
+    inner: R,
+    done: u64,
+    tick: &'a mut dyn FnMut(u64),
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.done += n as u64;
+            (self.tick)(self.done);
+        }
+        Ok(n)
+    }
+}
+
 /// フォルダの中の1項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -52,6 +70,30 @@ pub trait DeviceStorage {
     fn write_from_file(&self, path: &[String], src: &std::path::Path, size: u64) -> io::Result<()> {
         let mut f = std::fs::File::open(src)?;
         self.write_file(path, &mut f, size)
+    }
+
+    /// `write_from_file` と同じだが、読み進めた量（そのファイルの頭からのバイト数）を `tick` で知らせる。
+    /// 進み具合の表示のため。`write_from_file` を上書きした経路は、これも上書きして知らせなしで書く。
+    fn write_from_file_with(
+        &self,
+        path: &[String],
+        src: &std::path::Path,
+        size: u64,
+        tick: &mut dyn FnMut(u64),
+    ) -> io::Result<()> {
+        let f = std::fs::File::open(src)?;
+        let mut r = Counting {
+            inner: f,
+            done: 0,
+            tick,
+        };
+        self.write_file(path, &mut r, size)
+    }
+
+    /// 書きかけのファイル（`<名前>.mto-part`）を作る経路か。作る経路では、同期の初めに、
+    /// 前に途中で切れて残ったものを片付ける。フォルダの一覧が遅い経路（MTP など）は false にする。
+    fn leaves_partial_files(&self) -> bool {
+        true
     }
 
     /// 利用者の確認が要るため止めた操作（AOA では、ほかの経路で入れたファイルの置き換えや削除）を、

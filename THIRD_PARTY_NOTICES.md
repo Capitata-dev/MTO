@@ -62,6 +62,16 @@ Foundation, BSD 3-Clause License), built from source through the
 `libflac-sys` crate (BSD 3-Clause License). Only the library is built; the
 FLAC command-line programs, which are under the GPL, are not.
 
+## Playback: cpal, ringbuf and rubato
+
+Songs are played through cpal (Copyright the cpal contributors, Apache
+License 2.0), which sends the sound to Windows' default output, and ringbuf
+(Copyright Alexey Gerasev, MIT License or Apache License 2.0). The songs are
+decoded by FFmpeg, run as a separate program as described below, at their own
+sample rate. When it differs from the output's, rubato (Copyright Henrik
+Enquist, MIT License or Apache License 2.0) converts it, with RustFFT and
+realfft (MIT License or Apache License 2.0).
+
 ## CD lookups: ureq, native-tls, sha1, base64
 
 The CD's song titles and cover are looked up over HTTPS with ureq (MIT
@@ -81,11 +91,12 @@ and affiliates, MIT License) and `@tauri-apps/api` and
 `@tauri-apps/plugin-dialog` (MIT License or Apache License 2.0). Vite,
 TypeScript and the Tauri CLI are used only to build it and are not shipped.
 
-The page uses the M PLUS 1 and M PLUS 1 Code fonts (Copyright The M+ FONTS
-Project Authors, SIL Open Font License 1.1), packaged by Fontsource
-(`@fontsource/m-plus-1`, `@fontsource/m-plus-1-code`).
+The page uses the M PLUS 1 font (Copyright The M+ FONTS Project Authors, SIL
+Open Font License 1.1) and, for the name in the top bar, the Poiret One font
+(Copyright 2011 The Poiret One Project Authors, SIL Open Font License 1.1). Both are packaged by
+Fontsource (`@fontsource/m-plus-1`, `@fontsource/poiret-one`).
 
-Its icons are shapes from Material Symbols (Copyright Google LLC, Apache
+Its icons are shapes from Material Symbols Sharp (Copyright Google LLC, Apache
 License 2.0, https://fonts.google.com/icons), kept in
 `apps/mto-app/ui/src/symbols.ts`.
 

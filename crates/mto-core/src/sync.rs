@@ -114,9 +114,26 @@ pub struct Plan {
     pub items: Vec<PlannedTrack>,
     /// MTO が入れたが、今のライブラリには無い曲（消さない）。
     pub orphans: Vec<ManifestEntry>,
+    /// MTO が入れたが、同期の対象から外した曲（同期のときに消す）。`mark_removals` で分ける。
+    pub remove: Vec<ManifestEntry>,
 }
 
 impl Plan {
+    /// 対象に入っていない曲のうち、元の曲がまだライブラリにあるもの（＝対象から外した曲）を、
+    /// 消すものに移す。ライブラリから無くなった曲は消さずに残す。
+    pub fn mark_removals(&mut self, in_library: impl Fn(&str) -> bool) {
+        let (remove, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.orphans)
+            .into_iter()
+            .partition(|e| in_library(&e.source));
+        self.orphans = keep;
+        self.remove = remove;
+    }
+
+    /// 消す曲の大きさ（機器の上の）。
+    pub fn bytes_to_remove(&self) -> u64 {
+        self.remove.iter().map(|e| e.size).sum()
+    }
+
     pub fn count(&self, a: &Action) -> usize {
         self.items.iter().filter(|i| &i.action == a).count()
     }
@@ -293,6 +310,7 @@ pub enum Progress<'a> {
         /// `Library::tracks` の番号（どのアルバムの曲かを画面で引くため）。
         track: usize,
         dest: &'a [String],
+        /// 送る量の見込み（Plan::bytes_to_send と同じ数え方。機器にもうある曲は 0）。
         bytes: u64,
     },
     /// 変換を始める（キャッシュになかったとき）。
@@ -300,6 +318,12 @@ pub enum Progress<'a> {
         index: usize,
         total: usize,
         tag: String,
+    },
+    /// 送っている曲の、書き進めた量（その曲の頭からのバイト数）。
+    Bytes {
+        index: usize,
+        total: usize,
+        done: u64,
     },
     Done {
         index: usize,
@@ -322,6 +346,8 @@ pub struct Outcome {
     pub encoded: usize,
     /// 形式や並べ方が変わって、古いファイルを消した数。
     pub replaced: usize,
+    /// 同期の対象から外して消した曲の数。
+    pub removed: usize,
     /// 途中で中断したか。
     pub cancelled: bool,
 }
@@ -386,6 +412,7 @@ pub fn execute_with(
         .collect();
     let total = work.len();
     let mut since_save = 0;
+    remove_partial_files(storage, plan);
 
     for (index, item) in work.into_iter().enumerate() {
         if cancel() {
@@ -398,21 +425,31 @@ pub fn execute_with(
             total,
             track: item.track,
             dest: &item.dest,
-            bytes: track.size,
+            // 全体の量（`bytes_to_send`）と同じ数え方にする。元の大きさで足すと、変換して小さくなる曲や
+            // 機器にもうある曲（Adopt）の分だけ全体を超え、曲が残っているのに 100% になる。
+            bytes: if item.action == Action::Adopt {
+                0
+            } else {
+                format::estimate_size(track, &item.decision)
+            },
         });
         let result: io::Result<u64> = if item.action == Action::Adopt {
             Ok(track.size)
         } else {
             match &item.decision {
-                Decision::Copy => {
-                    send(storage, &track.path, track.size, &item.dest).map(|()| track.size)
-                }
+                Decision::Copy => send(storage, &track.path, track.size, &item.dest, &mut |done| {
+                    on_progress(Progress::Bytes { index, total, done })
+                })
+                .map(|()| track.size),
                 Decision::Retag(info) => {
                     let work = std::env::temp_dir().join("MusicTakeOut-retag");
                     crate::retag::retagged_copy(track, &work, *info).and_then(|tmp| {
-                        let r = std::fs::metadata(&tmp)
-                            .map(|m| m.len())
-                            .and_then(|size| send(storage, &tmp, size, &item.dest).map(|()| size));
+                        let r = std::fs::metadata(&tmp).map(|m| m.len()).and_then(|size| {
+                            send(storage, &tmp, size, &item.dest, &mut |done| {
+                                on_progress(Progress::Bytes { index, total, done })
+                            })
+                            .map(|()| size)
+                        });
                         let _ = std::fs::remove_file(&tmp);
                         r
                     })
@@ -436,7 +473,10 @@ pub fn execute_with(
                                     out.encoded += 1;
                                 }
                                 std::fs::metadata(&path).map(|m| m.len()).and_then(|size| {
-                                    send(storage, &path, size, &item.dest).map(|()| size)
+                                    send(storage, &path, size, &item.dest, &mut |done| {
+                                        on_progress(Progress::Bytes { index, total, done })
+                                    })
+                                    .map(|()| size)
                                 })
                             }
                             Err(err) => Err(err),
@@ -494,8 +534,53 @@ pub fn execute_with(
             }
         }
     }
+    // 対象から外した曲を消す（MTO が入れたものだけ）。中断したときは消さない。
+    if !out.cancelled {
+        for e in &plan.remove {
+            if cancel() {
+                out.cancelled = true;
+                break;
+            }
+            let p = crate::storage::split_path(&e.path);
+            match storage.remove(&p) {
+                Ok(()) => out.removed += 1,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    out.failed
+                        .push((p.clone(), format!("消せませんでした: {err}")));
+                    continue;
+                }
+            }
+            manifest.files.remove(&e.path.to_lowercase());
+        }
+    }
     save(manifest)?;
     Ok(out)
+}
+
+/// 前の同期が途中で切れて残った書きかけのファイル（`.mto-part`）を、同期の対象のフォルダから消す。
+/// 消せなくても同期は続ける。
+fn remove_partial_files(storage: &dyn DeviceStorage, plan: &Plan) {
+    if !storage.leaves_partial_files() {
+        return;
+    }
+    let dirs: std::collections::BTreeSet<&[String]> = plan
+        .items
+        .iter()
+        .filter_map(|i| i.dest.split_last().map(|(_, dir)| dir))
+        .collect();
+    for dir in dirs {
+        let Ok(entries) = storage.list(dir) else {
+            continue;
+        };
+        for e in entries {
+            if !e.is_dir && e.name.ends_with(".mto-part") {
+                let mut p = dir.to_vec();
+                p.push(e.name);
+                let _ = storage.remove(&p);
+            }
+        }
+    }
 }
 
 fn send(
@@ -503,10 +588,11 @@ fn send(
     src: &std::path::Path,
     size: u64,
     dest: &[String],
+    tick: &mut dyn FnMut(u64),
 ) -> io::Result<()> {
     let (_, dir) = dest.split_last().ok_or(io::ErrorKind::InvalidInput)?;
     storage.create_dir_all(dir)?;
-    storage.write_from_file(dest, src, size)
+    storage.write_from_file_with(dest, src, size, tick)
 }
 
 #[cfg(test)]
@@ -590,6 +676,49 @@ mod tests {
         })
         .unwrap();
         assert_eq!(p2.count(&Action::Skip), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn songs_taken_out_of_sync_are_removed_but_missing_ones_kept() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"aaaa"),
+            ("b.mp3", "B", "Y", 1, b"bb"),
+            ("c.mp3", "C", "Z", 1, b"c"),
+        ]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+
+        // b を対象から外し、c はライブラリから無くなったとする。
+        let sub = Library {
+            root: lib.root.clone(),
+            tracks: vec![lib.tracks[0].clone()],
+            errors: vec![],
+        };
+        let mut p2 = plan(&sub, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        assert_eq!(p2.orphans.len(), 2);
+        p2.mark_removals(|src| src == "a.mp3" || src == "b.mp3");
+        assert_eq!(p2.remove.len(), 1);
+        assert_eq!(p2.orphans.len(), 1);
+        assert_eq!(p2.bytes_to_remove(), 2);
+        let out = execute(&sub, &s, &mut m, &p2, None, |_| {}).unwrap();
+        assert_eq!(out.removed, 1);
+        assert!(s.read_file(&split_path("Music/B/Y/01 b.mp3")).is_err());
+        assert!(
+            s.read_file(&split_path("Music/C/Z/01 c.mp3")).is_ok(),
+            "無くなった曲は残す"
+        );
+        assert!(s.read_file(&split_path("Music/A/X/01 a.mp3")).is_ok());
+        assert_eq!(m.files.len(), 2);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -727,6 +856,64 @@ mod tests {
         assert!(!s.exists(&split_path("Music/A/X/01 a.mp3")).unwrap());
         assert!(s.exists(&split_path("Music/A/X/01 renamed.mp3")).unwrap());
         assert_eq!(m.files.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removes_partial_files_left_by_an_interrupted_sync() {
+        let (lib, root) = lib_with(&[("a.mp3", "A", "X", 1, b"1"), ("b.mp3", "A", "X", 2, b"2")]);
+        let s = MemoryStorage::new();
+        let music = split_path("Music");
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        // 前の同期が、別の名前の曲を書いている途中で切れたとする。
+        let (_, dir) = p.items[0].dest.split_last().unwrap();
+        let mut left = dir.to_vec();
+        s.create_dir_all(dir).unwrap();
+        left.push("09 gone.mp3.mto-part".into());
+        s.write_bytes(&left, b"").unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+        assert!(!s.exists(&left).unwrap());
+        assert_eq!(s.list(dir).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reports_bytes_written_up_to_each_file_size() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"12345"),
+            ("b.mp3", "A", "X", 2, b"123"),
+        ]);
+        let s = MemoryStorage::new();
+        let mut m = Manifest::default();
+        let p = plan(
+            &lib,
+            &s,
+            &m,
+            &split_path("Music"),
+            &LayoutOptions::default(),
+            |_| Decision::Copy,
+        )
+        .unwrap();
+        let mut last: Vec<(usize, u64)> = Vec::new();
+        execute(&lib, &s, &mut m, &p, None, |e| {
+            if let Progress::Bytes { index, done, .. } = e {
+                match last.last_mut() {
+                    Some((i, d)) if *i == index => {
+                        assert!(done >= *d);
+                        *d = done;
+                    }
+                    _ => last.push((index, done)),
+                }
+            }
+        })
+        .unwrap();
+        let mut sizes: Vec<u64> = last.iter().map(|(_, d)| *d).collect();
+        sizes.sort();
+        assert_eq!(sizes, [3, 5]);
         let _ = std::fs::remove_dir_all(root);
     }
 
