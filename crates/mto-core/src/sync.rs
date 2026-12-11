@@ -9,10 +9,10 @@ use crate::format::{self, Decision};
 use crate::layout::LayoutOptions;
 use crate::library::{self, Library, Track};
 use crate::marker::MARKER_DIR;
-use crate::storage::DeviceStorage;
+use crate::storage::{AlbumReport, DeviceStorage, SyncReport};
 use crate::transcode::TranscodeCache;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::time::UNIX_EPOCH;
 
@@ -350,6 +350,106 @@ pub struct Outcome {
     pub removed: usize,
     /// 途中で中断したか。
     pub cancelled: bool,
+}
+
+/// 同期の進み具合を、機器に知らせる形（`SyncReport`）にまとめる。`execute_with` の知らせを渡していく。
+pub struct Reporter {
+    albums: Vec<AlbumReport>,
+    /// `Library::tracks` の番号 → `albums` の番号。
+    album_of: HashMap<usize, usize>,
+    current: Option<usize>,
+    done: usize,
+    total: usize,
+    started: std::time::Instant,
+}
+
+impl Reporter {
+    /// 計画のうち、送る曲（`execute_with` が扱う曲）からアルバムの一覧を作る。
+    pub fn new(lib: &Library, plan: &Plan) -> Self {
+        let mut albums: Vec<AlbumReport> = Vec::new();
+        let mut keys: Vec<String> = Vec::new();
+        let mut album_of = HashMap::new();
+        let mut total = 0;
+        for i in plan
+            .items
+            .iter()
+            .filter(|i| matches!(i.action, Action::Copy | Action::Update | Action::Adopt))
+        {
+            total += 1;
+            let key = library::album_key(&lib.tracks[i.track]);
+            let n = match keys.iter().position(|k| *k == key) {
+                Some(n) => n,
+                None => {
+                    let (artist, title) = key.split_once('/').unwrap_or((&key, ""));
+                    albums.push(AlbumReport {
+                        title: title.to_string(),
+                        artist: artist.to_string(),
+                        songs: 0,
+                        sent: 0,
+                    });
+                    keys.push(key);
+                    albums.len() - 1
+                }
+            };
+            albums[n].songs += 1;
+            album_of.insert(i.track, n);
+        }
+        Self {
+            albums,
+            album_of,
+            current: None,
+            done: 0,
+            total,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// 知らせを 1 つ受け取る。機器に知らせるときだけ（曲の始まりと終わり）返す。
+    pub fn on(&mut self, p: &Progress<'_>) -> Option<SyncReport> {
+        match p {
+            Progress::Start { track, .. } => self.current = self.album_of.get(track).copied(),
+            Progress::Done { .. } => {
+                if let Some(n) = self.current {
+                    self.albums[n].sent += 1;
+                }
+                self.done += 1;
+            }
+            Progress::Failed { .. } => self.done += 1,
+            Progress::Encoding { .. } | Progress::Bytes { .. } => return None,
+        }
+        Some(self.syncing())
+    }
+
+    /// 今の進み具合。
+    pub fn syncing(&self) -> SyncReport {
+        // 残りは、ここまでの 1 曲あたりの時間から見込む。2 曲送るまでは出さない。
+        let left_secs = (self.done >= 2).then(|| {
+            let per = self.started.elapsed().as_secs_f64() / self.done as f64;
+            (per * (self.total - self.done.min(self.total)) as f64).round() as u64
+        });
+        SyncReport::Syncing {
+            done: self.done,
+            total: self.total,
+            left_secs,
+            albums: self.albums.clone(),
+        }
+    }
+
+    /// 終わったときの知らせ。
+    pub fn finish(&self, out: &Outcome) -> SyncReport {
+        if out.cancelled {
+            return SyncReport::Canceled {
+                done: self.done,
+                total: self.total,
+            };
+        }
+        SyncReport::Done {
+            added: out.copied,
+            removed: out.removed,
+            bytes: out.bytes,
+            albums: self.albums.iter().filter(|a| a.sent > 0).cloned().collect(),
+        }
+    }
 }
 
 /// 何曲ごとに記録を書き出すか。途中で抜かれても、書き出した分までは覚えている。

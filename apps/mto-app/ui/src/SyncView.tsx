@@ -1,6 +1,6 @@
 // 同期中と同期の結果。アルバムの一覧はそのまま残し、右のパネルだけを進み具合に切り替える。
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import type { DeviceView, Outcome, SyncAlbumRow } from "./api";
+import type { DeviceView, Outcome, SyncAlbumRow, SyncWait } from "./api";
 import { DeviceHead } from "./DevicePanel";
 import { bytesText, count } from "./format";
 import { Button, Icon, StateIcon, type IconName } from "./ui";
@@ -122,6 +122,41 @@ export interface SyncState {
   /** 今回の同期で転送を始めた時刻（ミリ秒）と、そのときの転送済みの量。残り時間の見積もりに使う。 */
   startedAt?: number;
   startedBytes?: number;
+  /** MTO Link：同期の前にスマホで待っている（まだ始めていない）。 */
+  wait?: SyncWait;
+}
+
+/** MTO Link のスマホが同期の前に待っているところ（送り始める前）。 */
+export function syncWaiting(s: SyncState): boolean {
+  return !!s.wait && !s.outcome && !s.error && !s.startedAt;
+}
+
+/**
+ * MTO Link：同期の前の待ち（スマホと同じ秒数）と、「今回は同期しない」のカード（LinkPc の板）。
+ * スマホで押しても PC で押しても同じ。
+ */
+export function WaitCard({ wait, onGo, onSkip }: { wait: SyncWait | "skipped"; onGo: () => void; onSkip?: () => void }) {
+  if (wait === "skipped" || wait.state === "skipped") {
+    return (
+      <div className="ebox" role="status">
+        <span className="hd"><Icon name="pause" className="dim3" />{t.linkSkip}</span>
+        <span className="t-sub">{t.linkUntilUnplug}</span>
+        <div className="bt">
+          <Button kind="primary" large onClick={onGo}>{t.linkSyncNow}</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ebox" role="status">
+      <span className="hd"><Icon name="usb" className="hi" />{t.linkJoined}</span>
+      <span className="t-sub tnum" aria-live="polite">{t.linkSyncIn(String(Math.ceil(wait.left_ms / 1000)))}</span>
+      <div className="bt">
+        <Button kind="primary" large onClick={onGo}>{t.linkSyncNow}</Button>
+        {onSkip && <Button kind="text" onClick={onSkip}>{t.linkSkip}</Button>}
+      </div>
+    </div>
+  );
 }
 
 /** 残り時間（分）。始めて 10 秒たつまでは、速さが落ち着かないので出さない。 */
@@ -137,7 +172,7 @@ function minutesLeft(sync: SyncState): number | null {
 /** 何事もなく終わった同期。結果はいつもの機器の欄の上にカードで出す（NewSyncDone の板）。 */
 export function syncCleanDone(s: SyncState): boolean {
   const o = s.outcome;
-  return !!o && !s.error && !o.cancelled && !o.disconnected && o.failed.length === 0;
+  return !!o && !s.error && !o.cancelled && !o.skipped && !o.disconnected && o.failed.length === 0;
 }
 
 /** 同期完了のカード。右上の × で閉じる。 */
@@ -346,7 +381,7 @@ export function ResultCard({ sync, device, onClose, onResume, onDecline, onChang
       <div className="ebox" role="status">
         <button type="button" className="c-btn icon dim2 x" aria-label={t.close} title={t.close} onClick={onClose}><Icon name="close" /></button>
         {head("stop_circle", "dim3", t.syncCanceled)}
-        {sent}
+        {o.cancelled_on_phone && sync.totalTracks > 0 ? <span className="t-sub tnum">{t.linkCanceledOnPhone(count(sync.okCount), count(sync.totalTracks))}</span> : sent}
         <div className="bt">
           <Button kind="primary" large onClick={onResume}>{t.resumeSync}</Button>
         </div>

@@ -100,6 +100,18 @@ Its icons are shapes from Material Symbols Sharp (Copyright Google LLC, Apache
 License 2.0, https://fonts.google.com/icons), kept in
 `apps/mto-app/ui/src/symbols.ts`.
 
+## MTO Link (the phone app)
+
+The phone app (`apps/mto-android`) bundles the M PLUS 1 variable font
+(`MPLUS1[wght].ttf`, Copyright 2021 The M+ FONTS Project Authors) and the Poiret One
+font (`PoiretOne-Regular.ttf`, Copyright 2011 The Poiret One Project Authors), both
+under the SIL Open Font License 1.1 and taken from github.com/google/fonts. Their
+license texts ship with the app in `assets/licenses/`.
+
+Its icons are shapes from Material Symbols Sharp (Copyright Google LLC, Apache
+License 2.0), kept as vector drawables in `app/src/main/res/drawable/`. It talks to
+the PC with aoa-link (`third_party/aoa-link`, Apache License 2.0).
+
 ## FFmpeg
 
 Music Take-Out converts audio by running FFmpeg (https://ffmpeg.org) as a

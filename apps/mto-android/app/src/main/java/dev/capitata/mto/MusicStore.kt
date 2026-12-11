@@ -20,7 +20,10 @@ import java.io.OutputStream
  *   complete and checked.
  *
  * Paths here start below `Music/`; [dir] and [path] arguments include the leading `Music`.
+ *
+ * Android 11 and later. Up to Android 10, MTO Link Retro uses [LegacyMusicStore].
  */
+@android.annotation.TargetApi(30)
 class MusicStore(private val resolver: ContentResolver, private val ownPackage: String) : Store {
     private val files: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     private val audio: Uri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -98,7 +101,7 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
                 out += Entry(r.name, false, r.size, r.own)
             } else {
                 val sub = r.relativePath.substring(rel.length).substringBefore('/')
-                if (sub.isNotEmpty()) dirs.putIfAbsent(sub.lowercase(), sub)
+                if (sub.isNotEmpty() && sub.lowercase() !in dirs) dirs[sub.lowercase()] = sub
             }
         }
         dirs.values.forEach { out += Entry(it, true, 0, false) }

@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cd;
+mod link;
 mod lists;
 mod newsongs;
 mod player;
@@ -26,14 +27,14 @@ use mto_core::settings::{
     CacheSettings, CdSettings, DeviceKind, DeviceSettings, LastSync, NotifySettings, PresetName,
     Scope, SeenInfo, Settings,
 };
-use mto_core::storage::{DeviceStorage, split_path};
+use mto_core::storage::{DeviceStorage, SyncWait, WaitReply, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
 use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_device::targets::{self, TargetInfo};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
 
@@ -89,6 +90,8 @@ struct AppState {
     syncing: AtomicBool,
     /// 中断の合図。
     cancel: Arc<AtomicBool>,
+    /// 同期の前の待ちで、PC の側で押したボタン（0: なし、1: 今すぐ同期、2: 今回は同期しない）。
+    aoa_decide: Arc<AtomicU8>,
     playlists_path: PathBuf,
     /// プレイリストと再生の記録（`playlists.json`）。
     playlists: Mutex<PlaylistStore>,
@@ -340,6 +343,7 @@ fn open_doc(which: String) -> Res<()> {
         "third-party" => format!("{REPO}/blob/main/THIRD_PARTY_NOTICES.md"),
         "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
         "github" => REPO.to_string(),
+        "capitata" => "https://capitata.dev".to_string(),
         "ffmpeg" => "https://ffmpeg.org/download.html".to_string(),
         _ => return Err("開けない文書です".into()),
     };
@@ -627,7 +631,7 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
     let found = blocking(move || {
         let mut out = Vec::new();
         for info in targets::list_targets() {
-            let read = targets::open(&info.target).and_then(|s| marker::read_marker(s.as_ref()));
+            let read = link::open(&info.target).and_then(|s| marker::read_marker(s.as_ref()));
             let id = match read {
                 Ok(m) => m.map(|m| m.id),
                 // つないだ直後のドライブは、中を読めないことがある。登録していない機器と
@@ -637,6 +641,8 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
             };
             out.push((info, id));
         }
+        // MTO Link でつないでいるスマホ。
+        out.extend(link::links().targets());
         Ok(out)
     })
     .await?;
@@ -714,7 +720,7 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
 #[tauri::command]
 async fn music_dirs(target: String) -> Res<Vec<MusicDirCandidate>> {
     blocking(move || {
-        let s = targets::open(&target).map_err(err)?;
+        let s = link::open(&target).map_err(err)?;
         register::music_dir_candidates(s.as_ref()).map_err(err)
     })
     .await
@@ -727,13 +733,15 @@ async fn register_device(
     target: String,
     settings: DeviceSettings,
 ) -> Res<String> {
+    let t = target.clone();
     let id = blocking(move || {
-        let s = targets::open(&target).map_err(err)?;
+        let s = link::open(&t).map_err(err)?;
         marker::ensure_marker(s.as_ref())
             .map(|(m, _)| m.id)
             .map_err(err)
     })
     .await?;
+    link::links().set_marker(&target, &id);
     let keep = state.snapshot().devices.get(&id).cloned();
     state.update(|s| {
         s.devices.insert(
@@ -857,6 +865,11 @@ struct ChargingPhone {
     /// 「表示しない」に使う ID（`usb:<シリアル番号>`）。
     stable_id: String,
     name: String,
+    serial: String,
+    /// MTO Link とつなぐ様子。
+    link: link::LinkState,
+    /// つなげなかったときの理由。
+    error: Option<String>,
 }
 
 #[tauri::command]
@@ -867,14 +880,129 @@ async fn charging_phones(state: State<'_, AppState>) -> Res<Vec<ChargingPhone>> 
         return Ok(Vec::new());
     }
     let phones = blocking(|| Ok(mto_device::aoa::list_charging_phones())).await?;
+    let links = link::links();
     Ok(phones
         .into_iter()
-        .map(|p| ChargingPhone {
-            stable_id: format!("usb:{}", p.serial),
-            name: p.product,
+        .filter_map(|p| {
+            // MTO Link でつないでいるスマホは、機器の一覧に出る。
+            let state = links.state_of(&p.serial)?;
+            Some(ChargingPhone {
+                stable_id: format!("usb:{}", p.serial),
+                name: p.product,
+                error: links.failure(&p.serial),
+                link: state,
+                serial: p.serial,
+            })
         })
         .filter(|p| !ignored.contains(&p.stable_id))
         .collect())
+}
+
+/// MTO Link が入ったスマホとして覚える。`now` なら今すぐ AOA でつなぎ（USB の準備のあと）、
+/// そうでなければケーブルを挿し直したときにつなぐ（「MTO Link を入れる…」）。
+#[tauri::command]
+async fn aoa_remember(state: State<'_, AppState>, serial: String, now: bool) -> Res<()> {
+    state.update(|s| {
+        if !s.aoa_phones.iter().any(|k| k.eq_ignore_ascii_case(&serial)) {
+            s.aoa_phones.push(serial.clone());
+        }
+    })?;
+    let links = link::links();
+    if !now {
+        links.wait_replug(&serial);
+        return Ok(());
+    }
+    links.forget_failure(&serial);
+    blocking(move || {
+        links
+            .open(&format!("aoa:{serial}"))
+            .map(|_| ())
+            .map_err(err)
+    })
+    .await
+}
+
+/// MTP でつないだ Android（新しい機器の登録の「MTO Link を入れる…」）を、MTO Link を入れるスマホとして覚える。
+/// ケーブルを挿し直したらつなぐ。`retro`（「Android 5.0〜10」を選んだ）なら、MTP でつながっても切り替える
+/// （つないで Android 6 以降と分かったら外す）。
+#[tauri::command]
+async fn aoa_remember_mtp(state: State<'_, AppState>, target: String, retro: bool) -> Res<()> {
+    let pnp = target
+        .strip_prefix("mtp:")
+        .and_then(|t| t.split('|').next())
+        .ok_or_else(|| err("MTP の機器ではありません"))?
+        .to_owned();
+    let serial = blocking(move || {
+        mto_device::aoa::serial_of_mtp(&pnp)
+            .ok_or_else(|| err("スマートフォンを見つけられませんでした"))
+    })
+    .await?;
+    state.update(|s| {
+        if !s.aoa_phones.iter().any(|k| k.eq_ignore_ascii_case(&serial)) {
+            s.aoa_phones.push(serial.clone());
+        }
+        if retro
+            && !s
+                .aoa_mtp_phones
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(&serial))
+        {
+            s.aoa_mtp_phones.push(serial.clone());
+        }
+    })?;
+    link::links().wait_replug(&serial);
+    Ok(())
+}
+
+/// ペアにするダイアログの「キャンセル」。
+#[tauri::command(async)]
+fn aoa_pair_cancel(serial: String) {
+    link::links().cancel_pair(&serial);
+}
+
+/// 同期の前の待ちで、PC の「今すぐ同期」（true）と「今回は同期しない」（false）。
+#[tauri::command(async)]
+fn aoa_decide(state: State<'_, AppState>, go: bool) {
+    state
+        .aoa_decide
+        .store(if go { 1 } else { 2 }, Ordering::SeqCst);
+}
+
+/// USB の準備：winusb-swap のサービスを入れる（管理者の確認が出る）。インストーラーが済ませるので、
+/// ふつうは要らない。アプリが Program Files にないと、サービスは入れるのを断る。
+#[tauri::command]
+async fn aoa_setup(app: AppHandle) -> Res<()> {
+    let tool = app
+        .path()
+        .resource_dir()
+        .map_err(err)?
+        .join("winusb-swap")
+        .join("winusb-swap.exe");
+    if !tool.is_file() {
+        return Err("winusb-swap.exe が見つかりません。インストーラーで入れ直してください".into());
+    }
+    let me = std::env::current_exe().map_err(err)?;
+    let q = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$p = Start-Process -FilePath '{}' -ArgumentList @('install','--app','{}','--allow','\"{}\"') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
+        q(&tool),
+        mto_device::aoa::SWAP_APP,
+        q(&me)
+    );
+    blocking(move || {
+        use std::os::windows::process::CommandExt;
+        let st = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(err)?;
+        if mto_device::aoa::service_installed() {
+            Ok(())
+        } else {
+            Err(format!("USB の準備ができませんでした（{st}）"))
+        }
+    })
+    .await
 }
 
 /// モバイル連携のフォルダを、USB で登録した機器と結び付ける（`.mto` が見えないので、どの機器かはこれで決める）。
@@ -914,13 +1042,13 @@ async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String
     let id = blocking(move || {
         // MTP と AOA は同時に使えないので、先に MTP から読んで閉じる。
         let (m, manifest) = {
-            let storage = targets::open(&mtp_target).map_err(err)?;
+            let storage = link::open(&mtp_target).map_err(err)?;
             let m = marker::read_marker(storage.as_ref())
                 .map_err(err)?
                 .ok_or("この機器はまだ登録されていません。先に MTP で一度同期してください")?;
             (m, Manifest::load(storage.as_ref()).map_err(err)?)
         };
-        let aoa = targets::open(&format!("aoa:{serial}")).map_err(err)?;
+        let aoa = link::open(&format!("aoa:{serial}")).map_err(err)?;
         marker::write_marker(aoa.as_ref(), &m).map_err(err)?;
         manifest.save(aoa.as_ref()).map_err(err)?;
         Ok(m.id)
@@ -936,7 +1064,7 @@ async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String
 #[tauri::command]
 async fn read_aoa_marker(serial: String) -> Res<Option<String>> {
     blocking(move || {
-        let s = targets::open(&format!("aoa:{serial}")).map_err(err)?;
+        let s = link::open(&format!("aoa:{serial}")).map_err(err)?;
         Ok(marker::read_marker(s.as_ref()).map_err(err)?.map(|m| m.id))
     })
     .await
@@ -1036,6 +1164,8 @@ struct DeviceStatus {
     /// 次の同期で消す曲（対象から外した曲）。`removing` は最大 200 曲。
     remove_tracks: usize,
     remove_bytes: u64,
+    /// 次の同期で書き直す・消すプレイリストのファイル（曲を送るときは 0）。
+    playlists_pending: usize,
     removing: Vec<RemovingView>,
     /// 次の同期で送るアルバム（同期の内容の「追加」）。
     adding: Vec<AddingView>,
@@ -1138,7 +1268,7 @@ fn prepare(
 ) -> Res<Prepared> {
     let lib =
         full.subset(|t| dev.scope.includes(&library::album_key(t)) || extra.contains(&rel_key(t)));
-    let storage = targets::open(target).map_err(err)?;
+    let storage = link::open(target).map_err(err)?;
     let wireless = target.starts_with("phonelink:");
     let pc_path = PcManifest::path_for(id);
     let (manifest, pc) = if wireless {
@@ -1192,6 +1322,16 @@ async fn device_status(
     let (full, albums) = ensure_library(&state, false).await?;
     check_route(&settings, &target, &id)?;
     let extra = lists::device_extra_tracks(&state, &dev);
+    let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
+        let store = state.playlists.lock().unwrap();
+        (
+            dev.playlists
+                .iter()
+                .filter_map(|i| store.get(i).cloned())
+                .collect(),
+            store.written.get(&id).cloned().unwrap_or_default(),
+        )
+    };
     let dev_id = id.clone();
     let st = blocking(move || {
         let p = prepare(&full, &dev, &dev_id, &target, &extra)?;
@@ -1269,7 +1409,22 @@ async fn device_status(
         }
 
         let to_encode = p.plan.to_encode();
+        // 曲を送らないときも、プレイリストを書き直すなら同期できるようにする。曲を送るときは、
+        // 送ったあとの記録で中身が変わるので数えない（同期はどのみちできる）。
+        let playlists_pending = if next_tracks == 0 {
+            playlists_pending(
+                p.storage.as_ref(),
+                &split_path(&dev.music_dir),
+                &p.manifest,
+                &full,
+                &pl_lists,
+                &pl_old,
+            )
+        } else {
+            0
+        };
         Ok(DeviceStatus {
+            playlists_pending,
             total_bytes: total,
             free_bytes: free,
             mto_bytes,
@@ -1380,6 +1535,8 @@ struct SyncAlbumRow {
 #[derive(Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum SyncEvent {
+    /// MTO Link のスマホが同期の前に待っている（スマホの画面と同じ秒数を出す）。
+    Waiting { wait: SyncWait },
     /// 同期を始めた。送るアルバムの一覧。
     Started {
         albums: Vec<SyncAlbumRow>,
@@ -1428,6 +1585,10 @@ struct OutcomeView {
     bytes: u64,
     failed: Vec<FailedView>,
     cancelled: bool,
+    /// スマホで「中止」が押された。
+    cancelled_on_phone: bool,
+    /// スマホか PC で「今回は同期しない」が選ばれた（何も送っていない）。
+    skipped: bool,
     /// 途中で機器が外れた。
     disconnected: bool,
     /// 同期を終えたあとの機器の空き。読めなければ None。
@@ -1439,7 +1600,10 @@ struct OutcomeView {
 }
 
 fn still_connected(target: &str) -> bool {
-    if target.starts_with("phonelink:") || target.starts_with("aoa:") {
+    if target.starts_with("aoa:") {
+        return link::links().is_connected(target);
+    }
+    if target.starts_with("phonelink:") {
         return targets::list_routes().iter().any(|r| r.target == target);
     }
     // ドライブはそのドライブだけを時間切れなしで調べる。書き込み中は応えが遅く、
@@ -1514,6 +1678,7 @@ async fn start_sync(
     target: String,
     id: String,
     skip_encode: Option<bool>,
+    now: Option<bool>,
 ) -> Res<OutcomeView> {
     let skip_encode = skip_encode.unwrap_or(false);
     if state.syncing.swap(true, Ordering::SeqCst) {
@@ -1529,6 +1694,8 @@ async fn start_sync(
         Vec<String>,
         Vec<String>,
         Option<u64>,
+        // スマホで中止 / 今回は同期しない
+        (bool, bool),
     );
     let result: Res<Done> = async {
         let dev = settings
@@ -1539,6 +1706,9 @@ async fn start_sync(
         check_route(&settings, &target, &id)?;
         let (full, _) = ensure_library(&state, false).await?;
         let cancel = state.cancel.clone();
+        let decide = state.aoa_decide.clone();
+        // `now`（PC で押した同期）は `hello` でスマホに伝え、スマホは数えずに始める。
+        decide.store(0, Ordering::SeqCst);
         let dev_id = id.clone();
         let extra = lists::device_extra_tracks(&state, &dev);
         let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
@@ -1567,6 +1737,41 @@ async fn start_sync(
             } else {
                 None
             };
+
+            // MTO Link：スマホに「{n}秒後に同期」を出して待つ。PC の画面にも同じ秒数を出し、
+            // PC の「今すぐ同期」「今回は同期しない」を伝える。「今回は同期しない」なら何も送らずに終える。
+            let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+            let go = p
+                .storage
+                .begin_sync(&pc_name, now.unwrap_or(false), &mut |w| {
+                    let _ = app.emit("sync", SyncEvent::Waiting { wait: *w });
+                    if cancel.load(Ordering::SeqCst) {
+                        return WaitReply::GiveUp;
+                    }
+                    match decide.swap(0, Ordering::SeqCst) {
+                        1 => WaitReply::Go,
+                        2 => WaitReply::Skip,
+                        _ if *w == SyncWait::Skipped => WaitReply::GiveUp,
+                        _ => WaitReply::Keep,
+                    }
+                })
+                .map_err(err)?;
+            if !go {
+                let cancelled = cancel.load(Ordering::SeqCst);
+                let out = sync::Outcome {
+                    cancelled,
+                    ..Default::default()
+                };
+                return Ok((
+                    out,
+                    Vec::new(),
+                    Vec::new(),
+                    pl_old.clone(),
+                    Vec::new(),
+                    None,
+                    (false, !cancelled),
+                ));
+            }
 
             // 送るアルバムの一覧（画面の表のため）。
             let mut rows: Vec<SyncAlbumRow> = Vec::new();
@@ -1611,6 +1816,18 @@ async fn start_sync(
                 .filter(|i| i.action == Action::Copy)
                 .map(|i| i.track)
                 .collect();
+            let Prepared {
+                lib,
+                storage,
+                mut manifest,
+                mut plan,
+                mut pc,
+                pc_path,
+                wireless,
+            } = p;
+            // スマホ（MTO Link）に進み具合を知らせ、スマホの「中止」を受け取る。
+            let mut reporter = sync::Reporter::new(&lib, &plan);
+            let phone_cancel = AtomicBool::new(false);
             let mut added: Vec<String> = Vec::new();
             let mut current_track = usize::MAX;
             let mut current_album = String::new();
@@ -1620,6 +1837,11 @@ async fn start_sync(
             // 1曲ずつ失敗させず（画面に曲名が次々に流れてしまう）、その場で止める。
             let lost = AtomicBool::new(false);
             let mut on_progress = |ev: Progress<'_>| {
+                if let Some(r) = reporter.on(&ev)
+                    && storage.report_sync(&r)
+                {
+                    phone_cancel.store(true, Ordering::SeqCst);
+                }
                 let e = match ev {
                     Progress::Start {
                         index,
@@ -1678,16 +1900,11 @@ async fn start_sync(
                 };
                 let _ = app.emit("sync", e);
             };
-            let stop = || cancel.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst);
-            let Prepared {
-                lib,
-                storage,
-                mut manifest,
-                mut plan,
-                mut pc,
-                pc_path,
-                wireless,
-            } = p;
+            let stop = || {
+                cancel.load(Ordering::SeqCst)
+                    || lost.load(Ordering::SeqCst)
+                    || phone_cancel.load(Ordering::SeqCst)
+            };
             let mut save =
                 |m: &Manifest| save_manifest(storage.as_ref(), wireless, &mut pc, &pc_path, m);
             let mut out = sync::execute_with(
@@ -1733,6 +1950,8 @@ async fn start_sync(
                 out.cancelled = again.cancelled;
             }
             drop(on_progress);
+            storage.report_sync(&reporter.finish(&out));
+            let on_phone = phone_cancel.load(Ordering::SeqCst);
             // 失敗した曲を、アルバム・曲名と理由の種類にする。
             let failed = out
                 .failed
@@ -1770,7 +1989,15 @@ async fn start_sync(
             };
             // 空きは、開いている送り先から読む（AOA を開き直すと、もう一度切り替えになるため）。
             let free = storage.free_bytes();
-            Ok((out, failed, added, written, problems, free))
+            Ok((
+                out,
+                failed,
+                added,
+                written,
+                problems,
+                free,
+                (on_phone, false),
+            ))
         })
         .await
     }
@@ -1788,33 +2015,54 @@ async fn start_sync(
         Ok(())
     })
     .await;
-    let (out, failed, added, pl_written, pl_problems, free_after) = match result {
-        Ok(r) => r,
-        // 途中で機器が外れたら、エラーではなく「接続が切れました」として返す。
-        Err(e) => {
-            let t = tgt.clone();
-            if blocking(move || Ok(still_connected(&t)))
-                .await
-                .unwrap_or(true)
-            {
-                return Err(e);
+    let (out, failed, added, pl_written, pl_problems, free_after, (on_phone, skipped)) =
+        match result {
+            Ok(r) => r,
+            // 途中で機器が外れたら、エラーではなく「接続が切れました」として返す。
+            Err(e) => {
+                let t = tgt.clone();
+                if blocking(move || Ok(still_connected(&t)))
+                    .await
+                    .unwrap_or(true)
+                {
+                    return Err(e);
+                }
+                return Ok(OutcomeView {
+                    copied: 0,
+                    adopted: 0,
+                    encoded: 0,
+                    replaced: 0,
+                    removed: 0,
+                    bytes: 0,
+                    failed: Vec::new(),
+                    cancelled: false,
+                    cancelled_on_phone: false,
+                    skipped: false,
+                    disconnected: true,
+                    free_bytes: None,
+                    playlists: 0,
+                    playlist_problems: Vec::new(),
+                });
             }
-            return Ok(OutcomeView {
-                copied: 0,
-                adopted: 0,
-                encoded: 0,
-                replaced: 0,
-                removed: 0,
-                bytes: 0,
-                failed: Vec::new(),
-                cancelled: false,
-                disconnected: true,
-                free_bytes: None,
-                playlists: 0,
-                playlist_problems: Vec::new(),
-            });
-        }
-    };
+        };
+    if skipped {
+        return Ok(OutcomeView {
+            copied: 0,
+            adopted: 0,
+            encoded: 0,
+            replaced: 0,
+            removed: 0,
+            bytes: 0,
+            failed: Vec::new(),
+            cancelled: false,
+            cancelled_on_phone: false,
+            skipped: true,
+            disconnected: false,
+            free_bytes: None,
+            playlists: 0,
+            playlist_problems: Vec::new(),
+        });
+    }
     let disconnected = if failed.is_empty() {
         false
     } else {
@@ -1849,6 +2097,8 @@ async fn start_sync(
         bytes: out.bytes,
         failed,
         cancelled: out.cancelled,
+        cancelled_on_phone: on_phone,
+        skipped,
         disconnected,
         free_bytes,
         playlists: pl_written.len(),
@@ -1856,18 +2106,15 @@ async fn start_sync(
     })
 }
 
-/// 選んだプレイリストを、機器の音楽フォルダのいちばん上に `<名前>.m3u8` として置く。
-/// 中の曲は、機器に MTO が入れた曲（記録にある曲）だけ。前に置いて今は選んでいないものは消す。
-/// MTO が置いていない同じ名前のファイルがあれば、上書きせずに飛ばす。
-/// 返り値は（今置いているファイル名, 置けなかったものの説明）。
-fn write_playlists(
-    storage: &dyn DeviceStorage,
+/// 選んだプレイリストを置くときの中身：（ファイル名, m3u8 の中身）。中の曲は、機器に MTO が入れた曲
+/// （記録にある曲）だけ。入っている曲がないものと、同じ名前が先にあるもの（説明を `problems` に足す）は外す。
+fn playlist_files(
     music_dir: &[String],
     manifest: &Manifest,
     full: &Library,
     lists: &[Playlist],
-    old: &[String],
-) -> (Vec<String>, Vec<String>) {
+    problems: &mut Vec<String>,
+) -> Vec<(String, Vec<u8>)> {
     let on_device: HashMap<&str, &str> = manifest
         .files
         .values()
@@ -1875,8 +2122,7 @@ fn write_playlists(
         .collect();
     let by_id: HashMap<String, &library::Track> =
         full.tracks.iter().map(|t| (rel_key(t), t)).collect();
-    let mut written: Vec<String> = Vec::new();
-    let mut problems = Vec::new();
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     for p in lists {
         let entries: Vec<(Vec<String>, &library::Track)> = p
             .tracks()
@@ -1897,24 +2143,76 @@ fn write_playlists(
             continue;
         }
         let name = playlist::file_name(&p.name);
-        if written.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+        if out.iter().any(|(w, _)| w.eq_ignore_ascii_case(&name)) {
             problems.push(format!(
                 "{}: 同じ名前のプレイリストがほかにあります",
                 p.name
             ));
             continue;
         }
+        out.push((name, playlist::m3u8(&entries)));
+    }
+    out
+}
+
+/// 次の同期で書き直す・消すプレイリストのファイルの数（曲を送らなくても同期できるように）。
+/// 機器のファイルを読んで、中身が同じなら数えない。MTO が置いていない同じ名前のファイルは数えない。
+fn playlists_pending(
+    storage: &dyn DeviceStorage,
+    music_dir: &[String],
+    manifest: &Manifest,
+    full: &Library,
+    lists: &[Playlist],
+    old: &[String],
+) -> usize {
+    let want = playlist_files(music_dir, manifest, full, lists, &mut Vec::new());
+    let path = |name: &str| {
+        let mut p = music_dir.to_vec();
+        p.push(name.to_owned());
+        p
+    };
+    let ours = |name: &str| old.iter().any(|o| o.eq_ignore_ascii_case(name));
+    let changed = want
+        .iter()
+        .filter(|(name, data)| match storage.read_file(&path(name)) {
+            Ok(have) => ours(name) && have != *data,
+            Err(_) => true,
+        })
+        .count();
+    let gone = old
+        .iter()
+        .filter(|o| !want.iter().any(|(w, _)| w.eq_ignore_ascii_case(o)))
+        .count();
+    changed + gone
+}
+
+/// 選んだプレイリストを、機器の音楽フォルダのいちばん上に `<名前>.m3u8` として置く。
+/// 中の曲は、機器に MTO が入れた曲（記録にある曲）だけ。前に置いて今は選んでいないものは消す。
+/// MTO が置いていない同じ名前のファイルがあれば、上書きせずに飛ばす。
+/// 返り値は（今置いているファイル名, 置けなかったものの説明）。
+fn write_playlists(
+    storage: &dyn DeviceStorage,
+    music_dir: &[String],
+    manifest: &Manifest,
+    full: &Library,
+    lists: &[Playlist],
+    old: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut problems = Vec::new();
+    let want = playlist_files(music_dir, manifest, full, lists, &mut problems);
+    let mut written: Vec<String> = Vec::new();
+    for (name, data) in want {
         let mut path = music_dir.to_vec();
         path.push(name.clone());
         let ours = old.iter().any(|o| o.eq_ignore_ascii_case(&name));
         if !ours && storage.exists(&path).unwrap_or(false) {
-            problems.push(format!("{}: 同じ名前のファイルが機器にあります", p.name));
+            problems.push(format!("{name}: 同じ名前のファイルが機器にあります"));
             continue;
         }
-        match storage.write_bytes(&path, &playlist::m3u8(&entries)) {
+        match storage.write_bytes(&path, &data) {
             Ok(()) => written.push(name),
             Err(e) => {
-                problems.push(format!("{}: {e}", p.name));
+                problems.push(format!("{name}: {e}"));
                 // 前に置いたものは残っているので、記録からも外さない。
                 if ours {
                     written.push(name);
@@ -1973,6 +2271,7 @@ fn main() {
                 }
                 let _ = window.show();
             }
+            link::start(app.handle().clone());
             Ok(())
         })
         .manage(AppState {
@@ -1984,6 +2283,7 @@ fn main() {
             covers,
             syncing: AtomicBool::new(false),
             cancel: Arc::new(AtomicBool::new(false)),
+            aoa_decide: Arc::new(AtomicU8::new(0)),
             playlists_path,
             playlists: Mutex::new(playlists),
             connected: Mutex::new(HashSet::new()),
@@ -2082,14 +2382,25 @@ fn main() {
             lists::sync_additions,
             list_routes,
             charging_phones,
+            aoa_remember,
+            aoa_remember_mtp,
+            aoa_pair_cancel,
+            aoa_decide,
+            aoa_setup,
             os_notify,
             os_notify_hide,
             link_phone_link,
             link_aoa,
             read_aoa_marker
         ])
-        .run(tauri::generate_context!())
-        .expect("Music Take-Out を起動できませんでした");
+        .build(tauri::generate_context!())
+        .expect("Music Take-Out を起動できませんでした")
+        .run(|_, event| {
+            // 終わるときは、MTO Link とのつながりを閉じる（スマホを元に戻し、WinUSB を外す）。
+            if let tauri::RunEvent::Exit = event {
+                link::links().close_all();
+            }
+        });
 }
 
 #[cfg(test)]

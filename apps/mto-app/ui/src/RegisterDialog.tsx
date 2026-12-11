@@ -26,13 +26,15 @@ export function RegisterDialog(props: {
   device: DeviceView;
   mode: "new" | "edit";
   onClose: () => void;
+  /** MTP でつないだ Android の「MTO Link を入れる…」。送り先（target）を渡す。 */
+  onGetLink?: (target: string) => void;
   onIgnore: (stableId: string, name: string) => void;
   onSaved: (id: string | null) => void;
 }) {
   const { device, mode } = props;
   const existing = device.settings;
   const [name, setName] = useState(existing?.name ?? device.info?.device_name ?? "");
-  const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" ? "android" : "dap"));
+  const [kind, setKind] = useState<DeviceKind>(existing?.kind ?? (device.info?.transport === "mtp" || device.info?.transport === "aoa" ? "android" : "dap"));
   const [preset, setPreset] = useState<PresetName>(existing?.preset ?? "original");
   const [onConnect, setOnConnect] = useState<OnConnect>(existing?.on_connect ?? "show");
   const [layout, setLayout] = useState<FolderLayout>(existing?.layout ?? "artist-album");
@@ -111,6 +113,12 @@ export function RegisterDialog(props: {
         </>
       }
     >
+      {mode === "new" && info?.transport === "mtp" && kind === "android" && props.onGetLink && (
+        <div className="lkbox">
+          <span className="t-sub">{t.linkWhy}</span>
+          <Button onClick={() => props.onGetLink?.(info.target)}>{t.linkGet}</Button>
+        </div>
+      )}
       <div className="cols2">
         <div>
           <div className="f">

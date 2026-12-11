@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wording: design/ui-text.md, "スマホのアプリ MTO Link". -->
+<resources>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+
+    <string name="first_title">Connect to your PC</string>
+    <string name="first_music">Music and audio</string>
+    <string name="first_notify">Notifications</string>
+    <string name="first_usb">Connect to your PC with a USB cable</string>
+    <string name="allow">Allow</string>
+    <string name="granted">Allowed</string>
+
+    <string name="songs_unit"> songs</string>
+    <string name="idle_meta">%1$s · Last synced %2$s</string>
+    <string name="last_sync">Last sync</string>
+    <string name="plus_minus">+%1$d · −%2$d</string>
+    <string name="album_songs">%1$s · %2$d songs</string>
+
+    <string name="connected">Connected</string>
+    <string name="seconds_to_start">s until sync starts</string>
+    <string name="skip">Skip this time</string>
+    <string name="skipped_state">Skipped · until you unplug</string>
+    <string name="sync_now">Sync now</string>
+
+    <string name="syncing">Syncing</string>
+    <string name="progress">%1$d of %2$d songs</string>
+    <string name="progress_left">%1$d of %2$d songs · %3$s left</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="consent_state">Permission needed</string>
+    <string name="consent_label">Songs added another way</string>
+    <string name="consent_detail">Replace %1$d · Delete %2$d</string>
+    <string name="consent_button">Review…</string>
+
+    <string name="done_state">Synced · %1$s</string>
+    <string name="done_detail">%1$s · %2$d deleted</string>
+    <string name="done_detail_nodelete">%1$s</string>
+
+    <string name="canceled_state">Sync canceled</string>
+    <string name="canceled_detail">%1$d of %2$d songs sent</string>
+
+    <string name="section_sync">SYNC</string>
+    <string name="section_registration">REGISTRATION</string>
+    <string name="section_app">THIS APP</string>
+    <string name="delay">Time before sync</string>
+    <string name="delay_now">At once</string>
+    <string name="delay_secs">%1$d s</string>
+    <string name="last_synced">Last synced %1$s</string>
+    <string name="not_registered">Not set up</string>
+    <string name="unregister">Remove registration…</string>
+    <string name="unregister_title">Remove registration</string>
+    <string name="unregister_text">Songs stay. Next time, the PC shows this phone as not set up.</string>
+    <string name="unregister_ok">Remove</string>
+    <string name="unregister_cancel">Cancel</string>
+    <string name="version">Version</string>
+    <string name="fonts">Fonts</string>
+    <string name="made_by">Made by Capitata.</string>
+    <string name="website">Website</string>
+    <string name="license">License</string>
+
+    <string name="today">Today %1$s</string>
+    <string name="yesterday">Yesterday %1$s</string>
+    <string name="days_ago">%1$d days ago</string>
+    <string name="month_day">%1$d/%2$d</string>
+    <string name="left_min">%1$d min</string>
+    <string name="left_hour">%1$d hr %2$d min</string>
+
+    <string name="channel_link">Connection</string>
+    <string name="channel_consent">Permission</string>
+    <string name="n_waiting_title">Syncing with %1$s</string>
+    <string name="n_waiting_text">Starts in %1$ds</string>
+    <string name="n_skipped_title">Not syncing this time</string>
+    <string name="n_skipped_text">Tap “Sync now” to start</string>
+    <string name="n_syncing_title">Syncing with %1$s</string>
+    <string name="n_syncing_left">%1$d of %2$d songs · about %3$s left</string>
+    <string name="n_consent_title">Permission needed</string>
+    <string name="n_consent_text">%1$d songs added by other apps</string>
+    <string name="n_done_title">Sync complete</string>
+    <string name="n_done_added">%1$d songs added · %2$s</string>
+    <string name="n_done_none">No changes</string>
+    <string name="n_canceled_title">Sync canceled</string>
+    <string name="n_canceled_text">%1$d of %2$d songs sent</string>
+    <string name="n_connected">Connected to %1$s</string>
+    <string name="pair_state">Pairing</string>
+    <string name="pair_hint">Enter the number shown on the PC</string>
+    <string name="pair_wrong">Wrong number</string>
+    <string name="pair_cancel">Cancel</string>
+    <string name="n_pair_title">Pair with %1$s</string>
+</resources>

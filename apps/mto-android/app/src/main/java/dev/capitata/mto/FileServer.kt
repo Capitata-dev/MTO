@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Serves the MTO file protocol, version 1 (docs/aoa-route.md), on an introduced link.
+ * Serves the MTO file protocol, version 4 (docs/aoa-route.md), on an introduced link.
  *
  * One request per stream: the first DATA frame on a new stream is the request header
  * (JSON), more DATA frames are the body (`write` only), END closes the request. The
@@ -17,18 +17,38 @@ import org.json.JSONObject
  */
 class FileServer(
     private val link: AccessoryLink,
-    private val music: MusicStore,
+    private val music: Store,
     private val private: PrivateStore,
     private val info: () -> JSONObject,
     private val askConsent: (List<android.net.Uri>) -> Boolean,
     private val onActivity: (String) -> Unit,
+    /** `hello`: the PC's name, and `now` (the user pressed sync on the PC); starts the countdown. */
+    private val hello: (String, Boolean) -> JSONObject = { _, _ -> JSONObject().put("delay_secs", 0) },
+    /** `poll`: where the countdown is (`waiting` / `skipped` / `go` / `idle`). */
+    private val poll: () -> JSONObject = { JSONObject().put("state", "go") },
+    /** `decide`: the PC's "今すぐ同期" (true) or "今回は同期しない" (false). */
+    private val decide: (Boolean) -> Unit = {},
+    /** `status`: the progress in, whether the user pressed "中止" out. */
+    private val status: (JSONObject) -> Boolean = { false },
+    /** `consent` is about to ask: songs to replace and to delete. */
+    private val onConsent: (Int, Int) -> Unit = { _, _ -> },
 ) {
+    /** Writes and removes refused for consent since the last `consent`. */
+    private var replaceAsked = 0
+    private var deleteAsked = 0
+
     private class Request(val stream: UInt, val header: JSONObject) {
         var writer: Writer? = null
         var error: FileOpException? = null
     }
 
     private var current: Request? = null
+
+    /** Checked with the key of a paired PC (or just paired). Until then only these ops answer. */
+    private var trusted = false
+    private var authPc: String? = null
+    private var authNonce: String? = null
+    private val open = setOf("info", "auth_begin", "auth", "pair_begin", "pair_poll", "pair_cancel")
 
     /** Runs until the PC says BYE. Throws when the link breaks. */
     fun serve() {
@@ -65,6 +85,7 @@ class FileServer(
                     onActivity(path.joinToString("/"))
                     req.writer = store(path).beginWrite(path, header.getLong("size"), header.getString("sha256"))
                 } catch (e: FileOpException) {
+                    if (e.kind == ErrorKind.NeedsConsent) replaceAsked++
                     req.error = e
                 } catch (e: Exception) {
                     req.error = FileOpException(ErrorKind.BadRequest, e.message ?: "bad write request")
@@ -115,7 +136,42 @@ class FileServer(
     /** Returns the answer header (with `ok`) and, for `read`, the body. */
     private fun handle(req: Request): Pair<JSONObject, ByteArray?> {
         val h = req.header
+        if (!trusted && h.optString("op") !in open) throw FileOpException(ErrorKind.Denied, "not paired")
         return when (h.optString("op")) {
+            "auth_begin" -> {
+                val pcId = h.optString("pc_id")
+                if (Pairing.key(pcId) == null) {
+                    ok(JSONObject().put("paired", false)) to null
+                } else {
+                    authPc = pcId
+                    val n = Pairing.nonce()
+                    authNonce = n
+                    ok(JSONObject().put("paired", true).put("nonce", n)) to null
+                }
+            }
+            "auth" -> {
+                val key = authPc?.let { Pairing.key(it) }
+                val n = authNonce
+                authNonce = null
+                if (key == null || n == null || !Pairing.same(Pairing.mac(key, "mto-auth-pc:$n"), h.optString("mac"))) {
+                    throw FileOpException(ErrorKind.Denied, "wrong key")
+                }
+                trusted = true
+                ok(JSONObject().put("mac", Pairing.mac(key, "mto-auth-phone:$n"))) to null
+            }
+            "pair_begin" -> {
+                Pairing.begin(h.getString("pc_id"), h.optString("pc").ifBlank { "PC" }, h.getString("key"), h.getString("check"))
+                ok(JSONObject()) to null
+            }
+            "pair_poll" -> {
+                val (a, paired) = Pairing.poll()
+                if (paired) trusted = true
+                ok(a) to null
+            }
+            "pair_cancel" -> {
+                Pairing.drop()
+                ok(JSONObject()) to null
+            }
             "info" -> ok(info()) to null
             "list" -> {
                 val path = path(h)
@@ -152,15 +208,31 @@ class FileServer(
                 val path = path(h)
                 if (path.isEmpty()) throw FileOpException(ErrorKind.Denied, "cannot remove the top")
                 onActivity(path.joinToString("/"))
-                store(path).remove(path)
+                try {
+                    store(path).remove(path)
+                } catch (e: FileOpException) {
+                    if (e.kind == ErrorKind.NeedsConsent) deleteAsked++
+                    throw e
+                }
                 ok(JSONObject()) to null
             }
             "consent" -> {
-                val uris = music.needsConsent.toList()
+                val pending = (music as? MusicStore)?.needsConsent
+                val uris = pending?.toList().orEmpty()
+                if (uris.isNotEmpty()) onConsent(replaceAsked, deleteAsked)
+                replaceAsked = 0
+                deleteAsked = 0
                 val granted = uris.isNotEmpty() && askConsent(uris)
-                if (granted) music.needsConsent.clear()
+                if (granted) pending?.clear()
                 ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
             }
+            "hello" -> ok(hello(h.optString("pc"), h.optBoolean("now"))) to null
+            "poll" -> ok(poll()) to null
+            "decide" -> {
+                decide(h.optBoolean("go"))
+                ok(JSONObject()) to null
+            }
+            "status" -> ok(JSONObject().put("cancel", status(h))) to null
             else -> throw FileOpException(ErrorKind.BadRequest, "unknown op: ${h.optString("op")}")
         }
     }
@@ -201,6 +273,7 @@ class FileServer(
 
     companion object {
         const val MARKER_DIR = ".mto"
-        const val PROTOCOL = 1
+        /** 4: pairing (`auth_*`, `pair_*`); nothing else answers before it. */
+        const val PROTOCOL = 4
     }
 }

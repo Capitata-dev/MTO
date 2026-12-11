@@ -60,8 +60,8 @@ for the wireless and AOA routes is not designed yet.
 
 Download `Music Take-Out_0.1.0_x64-setup.exe` from
 [Releases](https://github.com/Capitata-dev/MTO/releases). It installs for
-your Windows user only, needs no administrator rights, and includes the LGPL
-build of FFmpeg used for conversion. The installer is not signed yet, so
+all users, asks for administrator permission once (to set up USB for MTO Link,
+the phone app), and includes the LGPL build of FFmpeg used for conversion. The installer is not signed yet, so
 Windows SmartScreen may stop it the first time: choose **More info**, then
 **Run anyway**. Uninstall it from Settings > Apps.
 
@@ -137,9 +137,13 @@ cd apps\mto-app
 ```
 
 To build the installer (into `target\release\bundle\nsis\`), after
-`fetch-ffmpeg.ps1`. The extra config adds FFmpeg to the installer:
+`fetch-ffmpeg.ps1`. The extra config adds FFmpeg and winusb-swap to the
+installer. The installer is for all users (Program Files) and installs the
+winusb-swap service once, so that MTO Link can connect over USB without asking
+for administrator permission each time:
 
 ```powershell
+cargo build --release --bin winusb-swap --manifest-path third_party\winusb-swap\Cargo.toml
 cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
 ```
@@ -150,7 +154,7 @@ cd apps\mto-app
 | `crates/mto-device` | Windows devices: drives, MTP through Windows Portable Devices, AOA (USB link to the phone app), and reading CDs. |
 | `crates/mto-cli` | The `mto` command (prototype). |
 | `apps/mto-app` | The window: Tauri, with a React and Fluent UI page in `ui/`. |
-| `apps/mto-android` | The phone app for the AOA route (Kotlin; the screens are placeholders until designed). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). |
+| `apps/mto-android` | MTO Link, the phone app for the AOA route (Kotlin). Build with `.\gradlew.bat :app:assembleDebug` (JDK 17 and the Android SDK). MTO Link Retro, for Android 5.0 to 10, is built from the same code (`assembleRetroDebug`). |
 | `third_party/aoa-link`, `third_party/winusb-swap` | Submodules: [aoa-link](https://github.com/Capitata-dev/aoa-link) (AOA link, PC and phone) and [winusb-swap](https://github.com/Capitata-dev/winusb-swap) (WinUSB for a moment, on Windows). |
 | `docs` | Design notes: [registering players](docs/device-registration.md), [the layout](docs/device-layout.md), [the AOA route](docs/aoa-route.md). |
 | `scripts` | `verify.ps1`, `fetch-ffmpeg.ps1`, and `third-party.ps1`, which writes the full list of third-party components to `third_party/`. |

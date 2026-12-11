@@ -255,7 +255,7 @@ function addedMs(added: number | null): number {
   return added < 1e12 ? added * 1000 : added;
 }
 
-/** 半年以上聴いていない曲（自動更新アルバムの「久しぶりの曲」と同じ決まり）。 */
+/** 半年以上聴いていない曲（自動更新プレイリストの「久しぶりの曲」と同じ決まり）。 */
 function useForgotten(library: LibraryView): SongRow[] | null {
   const [songs, setSongs] = useState<SongRow[] | null>(null);
   useEffect(() => {

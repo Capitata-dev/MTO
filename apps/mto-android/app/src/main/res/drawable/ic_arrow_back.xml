@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Symbols Sharp "arrow_back" (weight 200), Apache License 2.0. Same shape as the PC app (ui/src/symbols.ts). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path android:fillColor="#FFFFFFFF" android:pathData="m276.85-460l231.69 231.69L480-200 200-480l280-280 28.54 28.31L276.85-500H760v40H276.85Z" />
+    </group>
+</vector>

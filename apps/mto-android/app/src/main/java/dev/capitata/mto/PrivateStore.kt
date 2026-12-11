@@ -32,6 +32,25 @@ class PrivateStore(filesDir: File) : Store {
 
     fun exists(): Boolean = root.isDirectory
 
+    /** "登録を解除": forgets the device marker and the sync record. The songs stay. */
+    fun clear() {
+        root.deleteRecursively()
+    }
+
+    /** Songs MTO put on the phone, from the sync record: (count, bytes). */
+    fun recorded(): Pair<Int, Long> {
+        val f = File(root, "manifest.json")
+        if (!f.isFile) return 0 to 0L
+        return try {
+            val files = org.json.JSONObject(f.readText()).optJSONObject("files") ?: return 0 to 0L
+            var bytes = 0L
+            for (k in files.keys()) bytes += files.getJSONObject(k).optLong("size")
+            files.length() to bytes
+        } catch (e: Exception) {
+            0 to 0L
+        }
+    }
+
     override fun mkdir(dir: List<String>) {
         val d = file(dir)
         if (d.isFile) throw FileOpException(ErrorKind.Denied, "a file has this name")

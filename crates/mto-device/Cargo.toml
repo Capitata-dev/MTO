@@ -11,6 +11,7 @@ aoa-link = { path = "../../third_party/aoa-link" }
 winusb-swap = { path = "../../third_party/winusb-swap" }
 nusb = "0.2"
 sha2 = "0.11"
+getrandom = "0.3"
 
 [dependencies]
 mto-core = { version = "0.1.0", path = "../mto-core" }

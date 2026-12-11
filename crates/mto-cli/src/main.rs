@@ -23,7 +23,7 @@ use mto_core::format::{self, Capability, Preset};
 use mto_core::layout::LayoutOptions;
 use mto_core::pc_manifest::PcManifest;
 use mto_core::settings::{Settings, phone_link_key};
-use mto_core::storage::{DeviceStorage, split_path};
+use mto_core::storage::{DeviceStorage, SyncWait, WaitReply, split_path};
 use mto_core::sync::{self, Action, Manifest, Progress};
 use mto_core::transcode::{Ffmpeg, TranscodeCache};
 use mto_core::{library, marker};
@@ -248,7 +248,7 @@ fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
         println!(
             "AOA に切り替えてつなぎます（初めてのときは、スマホで MTO のアプリを選んでください）"
         );
-        let s = mto_device::aoa::AoaStorage::connect(serial)?;
+        let s = mto_device::aoa::connect_paired(serial)?;
         let i = s.phone_info();
         println!(
             "スマホ: {} {}  Android {}  MTO アプリ {}",
@@ -550,6 +550,26 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         return Ok(());
     }
 
+    // AOA: スマホに「{n}秒後に同期」を出して待つ。「今回は同期しない」が選ばれたら、
+    // 「今すぐ同期」が押されるかケーブルが抜かれるまで待つ。
+    let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+    let mut told = None;
+    storage.begin_sync(&pc_name, false, &mut |w| {
+        let first = match w {
+            SyncWait::Waiting { .. } => "スマホで同期を待っています。",
+            SyncWait::Skipped => {
+                "スマホで「今回は同期しない」が選ばれました。「今すぐ同期」を待っています。"
+            }
+        };
+        if told != Some(first) {
+            println!("{first}");
+            told = Some(first);
+        }
+        WaitReply::Keep
+    })?;
+    // スマホで「中止」が押されたら止める。
+    let stopped = std::cell::Cell::new(false);
+    let mut reporter = sync::Reporter::new(&lib, &plan);
     let t = Instant::now();
     let mut save = |m: &Manifest| -> std::io::Result<()> {
         if !wireless {
@@ -571,27 +591,35 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         &mut manifest,
         &plan,
         cache.as_ref(),
-        &|| false,
+        &|| stopped.get(),
         &mut save,
-        |p| match p {
-            Progress::Start {
-                index,
-                total,
-                dest,
-                bytes,
-                ..
-            } => {
-                println!(
-                    "[{}/{}] {}  {}",
-                    index + 1,
-                    total,
-                    dest.join("/"),
-                    mb(bytes)
-                );
+        |p| {
+            if let Some(r) = reporter.on(&p)
+                && storage.report_sync(&r)
+            {
+                println!("スマホで中止が押されました。");
+                stopped.set(true);
             }
-            Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
-            Progress::Failed { error, .. } => println!("    失敗: {error}"),
-            Progress::Done { .. } | Progress::Bytes { .. } => {}
+            match p {
+                Progress::Start {
+                    index,
+                    total,
+                    dest,
+                    bytes,
+                    ..
+                } => {
+                    println!(
+                        "[{}/{}] {}  {}",
+                        index + 1,
+                        total,
+                        dest.join("/"),
+                        mb(bytes)
+                    );
+                }
+                Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
+                Progress::Failed { error, .. } => println!("    失敗: {error}"),
+                Progress::Done { .. } | Progress::Bytes { .. } => {}
+            }
         },
     )?;
     let mut out = out;
@@ -655,6 +683,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             out.failed = again.failed;
         }
     }
+    storage.report_sync(&reporter.finish(&out));
     let secs = t.elapsed().as_secs_f64();
     println!(
         "完了: 送った {} 曲（うち今回変換 {} 曲、置き換えて消した古いファイル {}、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",
@@ -865,7 +894,7 @@ fn cleanup(_: &[String]) -> Res<()> {
 fn dev_aoa_ls(args: &[String]) -> Res<()> {
     let serial = args.first().ok_or("シリアル番号を指定してください")?;
     let dir = split_path(args.get(1).map(String::as_str).unwrap_or("Music"));
-    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    let s = mto_device::aoa::connect_paired(serial)?;
     fn walk(s: &mto_device::aoa::AoaStorage, dir: Vec<String>) -> Res<()> {
         let a = s.list_raw(&dir)?;
         for e in a["entries"].as_array().into_iter().flatten() {
@@ -906,7 +935,7 @@ fn dev_aoa_ls(args: &[String]) -> Res<()> {
 fn dev_aoa_rm(args: &[String]) -> Res<()> {
     let serial = args.first().ok_or("シリアル番号を指定してください")?;
     let path = split_path(args.get(1).ok_or("パスを指定してください")?);
-    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    let s = mto_device::aoa::connect_paired(serial)?;
     s.remove(&path)?;
     println!("削除: {}", path.join("/"));
     Ok(())

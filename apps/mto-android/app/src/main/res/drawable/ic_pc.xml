@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Symbols Sharp "computer" (weight 200), Apache License 2.0. From fonts.gstatic.com/s/i/short-term/release/materialsymbolssharp/computer/wght200/24px.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M70.77-181.54v-40h818.46v40H70.77Zm49.23-80v-520h720v520H120Zm40-40h640v-440H160v440Zm0 0v-440 440Z" />
+    </group>
+</vector>

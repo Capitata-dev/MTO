@@ -11,7 +11,7 @@ export type Scope = { kind: "all" } | { kind: "albums"; albums: string[] };
 export interface TargetInfo {
   target: string;
   stable_id: string;
-  transport: "drive" | "mtp";
+  transport: "drive" | "mtp" | "aoa";
   device_name: string;
   storage_name: string;
   total_bytes: number;
@@ -29,7 +29,7 @@ export interface DeviceSettings {
   info_encoding: InfoEncoding;
   layout?: FolderLayout;
   scope: Scope;
-  /** 機器に入れるプレイリスト（自動更新アルバムなど）の ID。 */
+  /** 機器に入れるプレイリスト（自動更新プレイリストなど）の ID。 */
   playlists?: string[];
   /** アルバムとは別に1曲ずつ入れた曲（曲の id）。 */
   songs?: string[];
@@ -48,7 +48,11 @@ export interface AlbumCandidate { release_id: string; title: string; artist: str
 export interface ReviewFile { id: string; file: string; duration_ms: number }
 export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[] }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
-export interface ChargingPhone { stable_id: string; name: string }
+/** MTO Link とつなぐ様子（none: まだ / connecting: つないでいる / setup: USB の準備がまだ / failed: つなげなかった）。 */
+/** MTO Link とペアにするときに出すもの。 */
+export interface PairView { serial: string; name: string; code: string; wrong: number }
+export type LinkState = "none" | "connecting" | "setup" | "failed";
+export interface ChargingPhone { stable_id: string; name: string; serial: string; link: LinkState; error: string | null }
 
 export interface DeviceView {
   id: string | null;
@@ -102,6 +106,8 @@ export interface DeviceStatus {
   orphans: number;
   /** 次の同期で消す曲（同期の対象から外した曲）。 */
   remove_tracks?: number;
+  /** 次の同期で書き直す・消すプレイリストのファイル（曲を送るときは 0）。 */
+  playlists_pending?: number;
   remove_bytes?: number;
   removing?: { title: string; artist: string; album_key: string }[];
   /** 次の同期で送るアルバム。 */
@@ -111,7 +117,9 @@ export interface DeviceStatus {
 }
 
 export interface SyncAlbumRow { key: string; title: string; artist: string; tracks: number; convert: string | null }
+export type SyncWait = { state: "waiting"; left_ms: number } | { state: "skipped" };
 export type SyncEvent =
+  | { kind: "waiting"; wait: SyncWait }
   | { kind: "started"; albums: SyncAlbumRow[]; total_tracks: number; total_bytes: number }
   | { kind: "track"; index: number; total: number; album: string; title: string; bytes: number }
   | { kind: "encoding"; tag: string }
@@ -119,7 +127,7 @@ export type SyncEvent =
   | { kind: "finished"; index: number; total: number; album: string; ok: boolean; error: string | null };
 
 export interface FailedView { album: string; title: string; reason: "encode" | "read" | "other"; detail: string }
-export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; disconnected: boolean; free_bytes: number | null }
+export interface Outcome { copied: number; adopted: number; encoded: number; replaced: number; bytes: number; failed: FailedView[]; cancelled: boolean; cancelled_on_phone?: boolean; skipped?: boolean; disconnected: boolean; free_bytes: number | null }
 
 export interface PropsFile { path: string; format: string; channels: number | null; bitrate_kbps: number | null; duration_ms: number; size: number; modified: number | null }
 export interface PropsView { values: Record<string, string>; mixed: string[]; count: number; editable: boolean; file: PropsFile | null; album_key: string | null }
@@ -207,7 +215,7 @@ export const api = {
   setCache: (cache: CacheSettings) => invoke<Settings>("set_cache", { cache }),
   cacheSize: () => invoke<number>("cache_size"),
   cacheClear: () => invoke<number>("cache_clear"),
-  openDoc: (which: "license" | "third-party" | "privacy" | "github" | "ffmpeg") => invoke<void>("open_doc", { which }),
+  openDoc: (which: "license" | "third-party" | "privacy" | "github" | "ffmpeg" | "capitata") => invoke<void>("open_doc", { which }),
   loadLibrary: (force: boolean) => invoke<LibraryView>("load_library", { force }),
   albumCover: (key: string) => invoke<string | null>("album_cover", { key }),
   listDevices: () => invoke<DeviceView[]>("list_devices"),
@@ -222,7 +230,24 @@ export const api = {
   deviceStatus: (target: string, id: string, total: number, free: number) =>
     invoke<DeviceStatus>("device_status", { target, id, total, free }),
   estimatePresets: (kind: DeviceKind) => invoke<Record<PresetName, number>>("estimate_presets", { kind }),
-  startSync: (target: string, id: string, skipEncode = false) => invoke<Outcome>("start_sync", { target, id, skipEncode }),
+  startSync: (target: string, id: string, skipEncode = false, now = false) => invoke<Outcome>("start_sync", { target, id, skipEncode, now }),
+  /** 同期の前の待ちで、PC の「今すぐ同期」（true）と「今回は同期しない」（false）。 */
+  aoaDecide: (go: boolean) => invoke<void>("aoa_decide", { go }),
+  /** MTO Link が入ったスマホとして覚える。now なら今すぐつなぎ、そうでなければケーブルを挿し直したときにつなぐ。 */
+  aoaRemember: (serial: string, now: boolean) => invoke<void>("aoa_remember", { serial, now }),
+  /** MTP でつないだ Android を、MTO Link を入れるスマホとして覚える（ケーブルを挿し直したらつなぐ）。retro なら MTP のままでも切り替える。 */
+  aoaRememberMtp: (target: string, retro: boolean) => invoke<void>("aoa_remember_mtp", { target, retro }),
+  /** USB の準備（管理者の確認が出る）。 */
+  aoaSetup: () => invoke<void>("aoa_setup"),
+  /** スマホで「今回は同期しない」のあとに「今すぐ同期」が押された（送り先）。 */
+  onAoaGo: (f: (target: string) => void): Promise<UnlistenFn> => listen<string>("aoa-go", (e) => f(e.payload)),
+  /** MTO Link とペアにする：数字を出す（違う数字が入力されたときも来る）。 */
+  onAoaPair: (f: (p: PairView) => void): Promise<UnlistenFn> => listen<PairView>("aoa-pair", (e) => f(e.payload)),
+  /** ペアにし終えた（またはやめた）。 */
+  onAoaPairEnd: (f: (serial: string) => void): Promise<UnlistenFn> => listen<string>("aoa-pair-end", (e) => f(e.payload)),
+  aoaPairCancel: (serial: string) => invoke<void>("aoa_pair_cancel", { serial }),
+  /** MTO Link とのつながりが変わった。 */
+  onAoaState: (f: () => void): Promise<UnlistenFn> => listen("aoa-state", () => f()),
   albumDetail: (key: string) => invoke<AlbumDetail>("album_detail", { key }),
   albumPlan: (key: string, target: string, id: string) => invoke<Record<string, TrackPlan>>("album_plan", { key, target, id }),
   ffmpegInfo: () => invoke<FfmpegInfo>("ffmpeg_info"),

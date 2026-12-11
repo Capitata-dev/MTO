@@ -156,7 +156,7 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
         return Ok(Box::new(crate::phonelink::PhoneLinkStorage::new(root)));
     }
     if let Some(serial) = target.strip_prefix("aoa:") {
-        return Ok(Box::new(crate::aoa::AoaStorage::connect(serial)?));
+        return Ok(Box::new(crate::aoa::connect_paired(serial)?));
     }
     if let Some(letter) = target.strip_prefix("drive:") {
         let vol = msc::volume(letter)
