@@ -215,8 +215,20 @@ export function App() {
   // MTO Link とペアにしているところ（PC に数字を出す）。
   const [pairing, setPairing] = useState<PairView | null>(null);
   useEffect(() => {
-    const a = api.onAoaPair(setPairing);
-    const b = api.onAoaPairEnd((serial) => setPairing((p) => (p?.serial === serial ? null : p)));
+    // 数字はアプリの中のダイアログに出す。アプリが前に出ていなければ、Windows の通知にも出す（数字が変わったときだけ）。
+    let shown = "";
+    const a = api.onAoaPair((p) => {
+      setPairing(p);
+      if (p.code !== shown) {
+        shown = p.code;
+        osNotify(`pair:${p.serial}`, t.pairTitle(p.name || t.phone), `${p.code.slice(0, 3)} ${p.code.slice(3)} · ${t.pairHint}`);
+      }
+    });
+    const b = api.onAoaPairEnd((serial) => {
+      shown = "";
+      setPairing((p) => (p?.serial === serial ? null : p));
+      void api.osNotifyHide(`pair:${serial}`).catch(() => undefined);
+    });
     return () => {
       void a.then((u) => u());
       void b.then((u) => u());
@@ -500,7 +512,7 @@ export function App() {
     }
     if (mode === "auto" && !busy && !st.ffmpeg_missing) {
       setSelected(key);
-      osNotify(`dev:${key}`, t.ntSyncing(name));
+      osNotify(`dev:${key}`, t.ntSyncing(name), st.next_tracks > 0 ? t.ntConnect(count(st.next_tracks), bytesText(st.next_bytes)) : "");
       void startSyncFor(d);
       return;
     }
@@ -554,7 +566,8 @@ export function App() {
       const why = sync.error ?? (o?.disconnected ? t.syncDisconnected : t.couldntSend(o!.failed.length));
       osNotify(tag, t.ntFailed(sync.deviceName), why, [{ id: "open", label: t.ntOpen }]);
     } else if (settings?.notify.sync_done !== false) {
-      osNotify(tag, t.ntDone(sync.deviceName), t.ntAdded(count(sync.okCount)));
+      // 曲を送らなかった同期（プレイリストだけ・削除だけ）は「0曲を追加」と出さない。
+      osNotify(tag, t.ntDone(sync.deviceName), sync.okCount > 0 ? t.ntAdded(count(sync.okCount)) : "");
     }
   }, [sync]); // eslint-disable-line react-hooks/exhaustive-deps
 
