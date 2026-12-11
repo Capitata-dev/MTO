@@ -26,7 +26,14 @@
 
 * { box-sizing: border-box; }
 /* スクロールバーは細く、面と同じ半透明の白で。 */
-* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+/* スクロールバーはどこにも出さない。続きがある側の端をフェードさせる（edgefade.ts が .edge・.ft・.fb を付ける）。 */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
+@property --ft { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fb { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.edge { --fade: 56px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); transition: --ft 120ms linear, --fb 120ms linear; }
+.edge.ft { --ft: var(--fade); }
+.edge.fb { --fb: var(--fade); }
 html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
@@ -662,7 +669,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .stp .idx button { height: 40px; padding: 0 16px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .stp .idx button:hover { background: var(--f1); color: var(--text); }
 .stp .idx button.on { background: var(--f2); color: var(--text); }
-.scol { min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding-top: 0; mask-image: linear-gradient(to bottom, #000 calc(100% - 112px), transparent); }
+.scol { min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding-top: 0; --fade: 112px; }
 .scol .send { flex-shrink: 0; height: 40vh; }
 .sc { flex-shrink: 0; background: rgba(22, 23, 26, 0.72); padding: 4px 32px 16px; scroll-margin-top: 0; }
 .sc h2 { font-size: 28px; font-weight: 200; padding: 20px 0 8px; }
@@ -771,7 +778,7 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .sum .t-sub { font-size: 13px; }
 
 /* 機器の中身（すべて見る）と「楽曲」の列。 */
-.dvb.scroll { overflow-y: auto; mask-image: none; }
+.dvb.scroll { overflow-y: auto; }
 .dg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 14px; }
 .dg4 .cvw { position: relative; }
 .dg4 .cvw > .cv, .dg4 .cvw > .mx4 { width: 100%; aspect-ratio: 1; }
@@ -813,11 +820,6 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .body.with-panel .pg.alp .art { font-size: 18px; }
 
 /* スクロールする欄：スクロールバーは出さず、続きがある側の端を背景へフェード（useFade） */
-.fade-y { scrollbar-width: none; }
-.fade-y::-webkit-scrollbar { display: none; }
-.fade-y.fb { mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
-.fade-y.ft { mask-image: linear-gradient(transparent, #000 56px); }
-.fade-y.ft.fb { mask-image: linear-gradient(transparent, #000 56px, #000 calc(100% - 56px), transparent); }
 
 /* アプリの中のドラッグ：指に付いてくる小さな札。受け手の上では明るくなる */
 body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }

@@ -7,8 +7,10 @@ import "@fontsource/poiret-one/400.css";
 import "./styles.css";
 import { App } from "./App";
 import { applyMotion } from "./prefs";
+import { installEdgeFade } from "./edgefade";
 
 applyMotion();
+installEdgeFade();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

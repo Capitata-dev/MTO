@@ -2,7 +2,7 @@
 // プレイリストと同じように曲の一覧を開く。並びはアルバムの画面と同じ：左にジャケット（2×2）と再生の操作、右に曲の一覧。
 import { count, duration, minutesOf } from "./format";
 import type { SongRow } from "./api";
-import { Icon, IconButton, ttlClass, useFade } from "./ui";
+import { Icon, IconButton, ttlClass } from "./ui";
 import { t } from "./text";
 import { startDrag } from "./drag";
 
@@ -20,8 +20,6 @@ export function MixDetail(props: {
   onMenu: (e: React.MouseEvent, id: string, title: string) => void;
   onProps: (id: string, title: string) => void;
 }) {
-  const heroFade = useFade<HTMLElement>();
-  const listFade = useFade<HTMLElement>();
   const keys = [...new Set(props.songs.map((s) => s.album_key))].slice(0, 4);
   const minutes = minutesOf(props.songs.reduce((n, s) => n + s.duration_ms, 0));
   const has = props.songs.length > 0;
@@ -30,7 +28,7 @@ export function MixDetail(props: {
     <div className="paged">
       <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={props.onBack} /></div>
       <div className="pg alp">
-        <section ref={heroFade} className="hero" aria-label={t.playlistInfo}>
+        <section className="hero" aria-label={t.playlistInfo}>
           <div className="big mx4" aria-hidden="true">
             {[0, 1, 2, 3].map((i) => {
               const url = keys[i] ? props.covers[keys[i]] : null;
@@ -60,7 +58,7 @@ export function MixDetail(props: {
           </div>
         </section>
 
-        <section ref={listFade} className="tc" aria-label={t.songsTable}>
+        <section className="tc" aria-label={t.songsTable}>
           {props.songs.map((s, i) => {
             const now = s.id === props.playingId;
             return (

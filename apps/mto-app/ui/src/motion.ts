@@ -136,6 +136,8 @@ export function stagger(root: HTMLElement, delay = 0) {
 // ホームでは同じアルバムが何か所にも出るので、押したカード（何番目か）を覚えておき、戻るときもそこへ収める。
 
 const CONT_MS = 460;
+/** 動く物が着いたあとに、名前や操作を薄く出す長さ。文字は動きの途中では出さない（「動きの方針」の板）。 */
+const SETTLE_MS = 120;
 let cont: { rect: DOMRect; key: string; scroll: number; nth: number } | null = null;
 let opened: { key: string; scroll: number; nth: number } | null = null;
 
@@ -202,17 +204,17 @@ export function albumArrive(root: HTMLElement, isOpen: boolean) {
     { duration: CONT_MS, easing: EASE_IO },
   );
   lift(target, a);
-  // 動くジャケットのほかは、動きの後半で薄く現れる。
+  // 動くジャケットのほか（名前・操作・ほかのカード）は、ジャケットが着いてから薄く現れる。
   const keep = isOpen ? target : target.closest<HTMLElement>("[data-album]");
   const sel = isOpen ? ":scope > .backbar, .pg > *, .hero > *" : ":scope > *, [data-album]";
   const parts = [...root.querySelectorAll<HTMLElement>(sel)].filter((p) => !p.contains(keep) && !keep?.contains(p));
   for (const p of parts) {
-    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CONT_MS * 0.55, delay: CONT_MS * 0.45, easing: "linear", fill: "backwards" });
+    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: CONT_MS, easing: "linear", fill: "backwards" });
   }
   if (!isOpen) {
     // 戻ったジャケットの名前も、ジャケットが着いてから出す。
     for (const c of keep?.querySelectorAll<HTMLElement>(":scope > :not(.cv)") ?? []) {
-      c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: CONT_MS, fill: "backwards" });
+      c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: CONT_MS, easing: "linear", fill: "backwards" });
     }
   }
 }
@@ -257,7 +259,7 @@ export function playerArrive(root: HTMLElement) {
   const cv = root.querySelector<HTMLElement>(".hro .cv");
   if (cv && from.cover) lift(cv, flyRect(cv, from.cover, cv.getBoundingClientRect(), NP_OPEN_MS));
   for (const p of root.querySelectorAll<HTMLElement>(".mt, .hd2")) {
-    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NP_OPEN_MS * 0.5, delay: NP_OPEN_MS * 0.5, easing: "linear", fill: "backwards" });
+    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: NP_OPEN_MS, easing: "linear", fill: "backwards" });
   }
 }
 

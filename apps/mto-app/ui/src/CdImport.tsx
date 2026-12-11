@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, osNotify, type DiscView, type RipEvent } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, Check, Icon, Message, Select, Switch, ttlClass, useFade } from "./ui";
+import { Button, Check, Icon, Message, Select, Switch, ttlClass } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
@@ -122,9 +122,6 @@ export function CdImport(props: {
   /** 見つからない CD を名前で探す（null なら欄を閉じている）。 */
   const [query, setQuery] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
-  const heroFade = useFade<HTMLDivElement>();
-  const listFade = useFade<HTMLElement>();
-  const todayFade = useFade<HTMLElement>();
   const discId = disc?.state === "ready" ? disc.disc_id : null;
   const running = !!run && !run.ended;
   const runningRef = useRef(false);
@@ -400,7 +397,7 @@ export function CdImport(props: {
     </div>
   );
   const todayList = today.length > 0 && (
-    <section ref={todayFade} className="tc" aria-label={t.todayCds}>
+    <section className="tc" aria-label={t.todayCds}>
       <div className="tch">
         <h2>{t.today}</h2>
         <span className="t-sub tnum">{t.albumsN2(count(today.length))}</span>
@@ -426,7 +423,7 @@ export function CdImport(props: {
   );
   const page = (hero: React.ReactNode, right: React.ReactNode) => (
     <div className="pg cdp">
-      <div ref={heroFade} className="hero">{hero}</div>
+      <div className="hero">{hero}</div>
       <div className="rcol">{right}</div>
     </div>
   );
@@ -633,7 +630,7 @@ export function CdImport(props: {
       </div>
     </>,
     <>
-      <section ref={listFade} className="tc" aria-label={t.songsTable}>
+      <section className="tc" aria-label={t.songsTable}>
         {disc.tracks.map((x) => {
           const n = x.number;
           const s = stateOf(n);
