@@ -80,6 +80,12 @@ export function makeSongs(albums = DEFAULT_ALBUMS, dir = LIBRARY) {
       if (!fs.existsSync(cover)) ff(["-f", "lavfi", "-i", `color=c=${a.cover}:s=300x300`, "-frames:v", "1", cover]);
     }
     const discs = a.discs ?? 1;
+    // タグの中身を変えたら、作り直す（同じ名前のファイルはふつう作り直さない）。
+    const stamp = path.join(folder, ".tags-v2");
+    if (!fs.existsSync(stamp)) {
+      for (const f of fs.readdirSync(folder)) if (!f.startsWith(".") && !f.endsWith(".png")) fs.rmSync(path.join(folder, f), { force: true });
+      fs.writeFileSync(stamp, "");
+    }
     a.tracks.forEach((title, i) => {
       const disc = discs > 1 ? Math.floor((i * discs) / a.tracks.length) + 1 : 1;
       const no = i + 1;
@@ -89,8 +95,9 @@ export function makeSongs(albums = DEFAULT_ALBUMS, dir = LIBRARY) {
       const secs = a.seconds ?? 6;
       const args = ["-f", "lavfi", "-i", `sine=frequency=${220 + no * 40}:sample_rate=${a.rate ?? 44100}:duration=${secs}`];
       if (cover && ext !== "wav") args.push("-i", cover, "-map", "0:a", "-map", "1:v", "-disposition:v", "attached_pic", "-c:v", "png");
-      const meta = { title, artist: a.artist, album: a.album, album_artist: a.albumArtist ?? a.artist, track: `${no}/${a.tracks.length}`, date: String(a.year ?? 2020), genre: a.genre ?? "Test" };
+      const meta = { title, artist: a.trackArtists?.[i] ?? a.artist, album: a.album, album_artist: a.albumArtist ?? a.artist, track: `${no}/${a.tracks.length}`, date: String(a.year ?? 2020), genre: a.genre ?? "Test" };
       if (discs > 1) meta.disc = `${disc}/${discs}`;
+      if (a.composer) meta.composer = a.composer;
       for (const [k, v] of Object.entries(meta)) args.push("-metadata", `${k}=${v}`);
       if (ext === "flac") args.push("-c:a", "flac", "-sample_fmt", a.bits === 24 ? "s32" : "s16");
       if (ext === "mp3") args.push("-c:a", "libmp3lame", "-b:a", "192k");
@@ -103,7 +110,8 @@ export function makeSongs(albums = DEFAULT_ALBUMS, dir = LIBRARY) {
 
 export const DEFAULT_ALBUMS = [
   { artist: "Hikari", album: "夜明けの手前", year: 2021, cover: "orange", tracks: ["はじまりの音", "白い朝", "遠回り", "灯り"] },
-  { artist: "Northwind", album: "Harbor Lights", year: 2019, cover: "steelblue", tracks: ["Paper Planes", "Harbor Lights", "Low Tide"] },
+  // 作曲者のタグと、feat. の付いた曲（自分のアルバムを持たない人）を確かめるため。
+  { artist: "Northwind", album: "Harbor Lights", year: 2019, cover: "steelblue", composer: "Kenji Aoyama", trackArtists: [null, null, "Northwind feat. Sora"], tracks: ["Paper Planes", "Harbor Lights", "Low Tide"] },
   { artist: "Various Artists", album: "Test Soundtrack", year: 2023, cover: "seagreen", discs: 2, tracks: ["Opening", "Theme A", "Theme B", "Interlude", "Theme C", "Ending"] },
   { artist: "Mio", album: "Hi-Res Sketches", year: 2024, cover: "plum", rate: 96000, bits: 24, tracks: ["Sketch 1", "Sketch 2"] },
   { artist: "Old Tapes", album: "Cassette Days", year: 2001, format: "mp3", tracks: ["Side A", "Side B"] },

@@ -898,7 +898,9 @@ export function App() {
           <SearchSongs
             query={query}
             songs={allSongs}
+            albums={library?.albums ?? []}
             covers={covers}
+            onOpenAlbum={(key) => setView({ kind: "album", key })}
             onOpen={(x) => setView({ kind: "album", key: x.album_key })}
             onPlay={(x) => void api.playerPlay(null, [x.id]).then(setPlayer).catch(console.error)}
             onMenu={(e, x) => trackMenu(e, x.id, x.title)}
@@ -1000,6 +1002,7 @@ export function App() {
           )
         ) : view.kind === "mix" ? (
           <MixDetail
+            onOpenArtist={(name) => setView({ kind: "artist", name })}
             title={view.title}
             songs={mixSongs}
             covers={covers}

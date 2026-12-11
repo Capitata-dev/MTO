@@ -4,9 +4,11 @@ import { count, duration, minutesOf } from "./format";
 import type { SongRow } from "./api";
 import { Icon, IconButton, ttlClass } from "./ui";
 import { t } from "./text";
+import { ArtistLinks } from "./ArtistLinks";
 import { startDrag } from "./drag";
 
 export function MixDetail(props: {
+  onOpenArtist?: (name: string) => void;
   title: string;
   songs: SongRow[];
   covers: Record<string, string | null>;
@@ -89,7 +91,7 @@ export function MixDetail(props: {
                   <span className="n tnum">{i + 1}</span>
                 )}
                 <span className="ellipsis" title={s.title}>{s.title}</span>
-                <span className="s" title={`${s.artist} · ${s.album}`}>{s.artist}</span>
+                <ArtistLinks className="s" name={s.artist} onOpen={props.onOpenArtist} />
                 <span className="d tnum">{duration(s.duration_ms / 1000)}</span>
                 <IconButton icon="more_horiz" label={t.moreActions} className="rm" onClick={(e) => props.onMenu(e, s.id, s.title)} />
               </div>

@@ -84,7 +84,9 @@ export function dateText(unixSecs: number): string {
 
 // アーティスト名の区切り。タグには「A feat. B, C」「A with B」のように何人かまとめて入っていることがあるので、
 // 1 人ずつに分ける。区切りの言葉（feat. など）は表示のために残す。
-const ARTIST_SEP = /(\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|×)\s+|\s*[,、;]\s*|\s+[/／&]\s+)/i;
+// 「／」は前後に空白がなくても区切る。半角の「/」は、前後に空白があるか、両側が 3 文字以上のとき
+// （「作曲者/歌手」は分け、「AC/DC」のような短い名前は分けない）。アルバムアーティストとして登録された名前は下の known で分けない。
+const ARTIST_SEP = /(\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|×)\s+|\s*[,、;／]\s*|\s+[/&]\s+|(?<=\S{3})\/(?=\S{3}))/i;
 
 // アルバムアーティストとして登録されている名前（「Simon & Garfunkel」など）は、区切りの言葉を含んでいても分けない。
 let known = new Set<string>();
@@ -113,4 +115,32 @@ export function artistParts(s: string): string[] {
 /** 1 人ずつの名前。 */
 export function splitArtists(s: string | null | undefined): string[] {
   return artistParts(s ?? "").filter((_, i) => i % 2 === 0);
+}
+
+/** 比べるための形にそろえる。全角・半角、大文字・小文字、ひらがな・カタカナの違いを無くす。 */
+export function norm(s: string | null | undefined): string {
+  return (s ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+}
+
+/** 同じ人の名前か（そろえた形で比べる）。 */
+export const sameName = (a: string, b: string) => norm(a).trim() === norm(b).trim();
+
+/**
+ * 検索の言葉が合うか。言葉は空白で区切って、どれも texts のどこかに含まれていれば合う（「Hikari 夜明け」のような組み合わせ）。
+ * 空白の有無の違いも無視する。
+ */
+export function matches(query: string, texts: (string | null | undefined)[]): boolean {
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  const hay = norm(texts.filter(Boolean).join("\n"));
+  const flat = hay.replace(/\s+/g, "");
+  return words.every((w) => hay.includes(w) || flat.includes(w));
+}
+
+/** その曲に関わる人（アーティストと作曲者を 1 人ずつ）。 */
+export function peopleOf(s: { artist: string | null; composer?: string | null }): string[] {
+  return [...splitArtists(s.artist), ...splitArtists(s.composer ?? null)];
 }
