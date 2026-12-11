@@ -79,7 +79,7 @@ let leaveEndsAt = 0;
 
 /** 画面を移る直前に呼ぶ。今の中央の欄の写しを、左の辺を軸に回して消す。 */
 export function pageLeave() {
-  const main = document.querySelector<HTMLElement>("main.main");
+  const main = pageRoot();
   if (!main || reducedMotion()) return;
   const box = main.getBoundingClientRect();
   const g = ghost(main, box);
@@ -120,7 +120,7 @@ export function pageEnter(main: HTMLElement) {
 export function stagger(root: HTMLElement, delay = 0) {
   if (reducedMotion()) return;
   const box = root.getBoundingClientRect();
-  const rows = [...root.querySelectorAll<HTMLElement>(".album, .srow, .trow, .mix, .kv")].filter((r) => visibleIn(r.getBoundingClientRect(), box));
+  const rows = [...root.querySelectorAll<HTMLElement>(".alb, .tr, .srow, .trow, .mix, .kv")].filter((r) => visibleIn(r.getBoundingClientRect(), box));
   rows.slice(0, 10).forEach((r, i) => {
     r.animate(
       [
@@ -133,36 +133,62 @@ export function stagger(root: HTMLElement, delay = 0) {
 }
 
 // ---- 2 アルバムを開く（コンティニュアム） ----
+// ホームでは同じアルバムが何か所にも出るので、押したカード（何番目か）を覚えておき、戻るときもそこへ収める。
 
 const CONT_MS = 460;
-let cont: { rect: DOMRect; key: string; scroll: number } | null = null;
-let gridScroll = 0;
+let cont: { rect: DOMRect; key: string; scroll: number; nth: number } | null = null;
+let opened: { key: string; scroll: number; nth: number } | null = null;
+
+/** スクロールの位置を戻す。中身があとから並ぶ（高さが足りない）ときは、届くまで数フレーム置き直す。 */
+export function restoreScroll(el: HTMLElement, y: number) {
+  let n = 0;
+  const set = () => {
+    el.scrollTop = y;
+    if (Math.abs(el.scrollTop - y) > 1 && ++n < 40) requestAnimationFrame(set);
+  };
+  set();
+}
+
+/** 左の画面の外側（スクロールする所）。 */
+export function pageRoot(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".body > .paged, .body > main.main");
+}
+const cards = (key: string) => [...document.querySelectorAll<HTMLElement>(`.body [data-album="${CSS.escape(key)}"]`)];
 
 /** ジャケットを押してアルバムを開く直前に呼ぶ。 */
 export function albumOpen(key: string) {
-  const main = document.querySelector<HTMLElement>("main.main");
-  gridScroll = main?.scrollTop ?? 0;
-  const el = document.querySelector<HTMLElement>(`.album[data-key="${CSS.escape(key)}"] .cover`);
-  cont = el ? { rect: el.getBoundingClientRect(), key, scroll: gridScroll } : null;
+  const root = pageRoot();
+  const scroll = root?.scrollTop ?? 0;
+  const list = cards(key);
+  const pressed = document.activeElement?.closest<HTMLElement>(`[data-album="${CSS.escape(key)}"]`);
+  const nth = Math.max(0, pressed ? list.indexOf(pressed) : 0);
+  const el = list[nth]?.querySelector<HTMLElement>(".cv");
+  opened = { key, scroll, nth };
+  cont = el ? { rect: el.getBoundingClientRect(), key, scroll, nth } : null;
 }
 
-/** アルバムの詳細から一覧へ戻る直前に呼ぶ。 */
+/** アルバムの画面からホームへ戻る直前に呼ぶ。 */
 export function albumBack(key: string) {
-  const el = document.querySelector<HTMLElement>("[data-cover] .cover");
-  cont = el ? { rect: el.getBoundingClientRect(), key, scroll: gridScroll } : null;
+  const el = document.querySelector<HTMLElement>(".body [data-cover]");
+  const o = opened && opened.key === key ? opened : { key, scroll: 0, nth: 0 };
+  cont = el ? { rect: el.getBoundingClientRect(), key, scroll: o.scroll, nth: o.nth } : null;
+  if (!el) cont = null;
+  backScroll = o.scroll;
 }
+let backScroll: number | null = null;
 
 /** 開いた（戻った）あとに呼ぶ。押したジャケットが、そのまま新しい場所へ移る。ほかはあとから現れる。 */
-export function albumArrive(main: HTMLElement, opened: boolean) {
+export function albumArrive(root: HTMLElement, isOpen: boolean) {
   const from = cont;
   cont = null;
-  if (!opened && from) main.scrollTop = from.scroll;
-  const target = opened
-    ? main.querySelector<HTMLElement>("[data-cover] .cover")
-    : from && main.querySelector<HTMLElement>(`.album[data-key="${CSS.escape(from.key)}"] .cover`);
-  const box = main.getBoundingClientRect();
+  if (!isOpen && backScroll !== null) restoreScroll(root, backScroll);
+  backScroll = null;
+  const target = isOpen
+    ? root.querySelector<HTMLElement>("[data-cover]")
+    : from && (cards(from.key)[from.nth] ?? cards(from.key)[0])?.querySelector<HTMLElement>(".cv");
+  const box = root.getBoundingClientRect();
   if (reducedMotion() || !from || !target || !visibleIn(target.getBoundingClientRect(), box)) {
-    fadeIn(main);
+    fadeIn(root);
     return;
   }
   const to = target.getBoundingClientRect();
@@ -177,17 +203,17 @@ export function albumArrive(main: HTMLElement, opened: boolean) {
   );
   lift(target, a);
   // 動くジャケットのほかは、動きの後半で薄く現れる。
-  const keep = opened ? target.closest<HTMLElement>("[data-cover]") : target.closest<HTMLElement>(".album");
-  const parts = [...main.querySelectorAll<HTMLElement>(opened ? ":scope > *, .detail-head > *" : ":scope > *, .albums > .album")].filter(
-    (p) => !p.contains(keep) && !keep?.contains(p),
-  );
+  const keep = isOpen ? target : target.closest<HTMLElement>("[data-album]");
+  const sel = isOpen ? ":scope > .backbar, .pg > *, .hero > *" : ":scope > *, [data-album]";
+  const parts = [...root.querySelectorAll<HTMLElement>(sel)].filter((p) => !p.contains(keep) && !keep?.contains(p));
   for (const p of parts) {
     p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CONT_MS * 0.55, delay: CONT_MS * 0.45, easing: "linear", fill: "backwards" });
   }
-  if (!opened) {
+  if (!isOpen) {
     // 戻ったジャケットの名前も、ジャケットが着いてから出す。
-    const caption = keep?.lastElementChild;
-    if (caption) caption.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: CONT_MS, fill: "backwards" });
+    for (const c of keep?.querySelectorAll<HTMLElement>(":scope > :not(.cv)") ?? []) {
+      c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: CONT_MS, fill: "backwards" });
+    }
   }
 }
 

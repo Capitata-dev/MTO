@@ -1,7 +1,7 @@
 // 画面の骨組み（新しい構成）。上のバー（ロゴ・検索・設定）、真ん中にホーム（ほかの画面もここに出す）、
 // 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave, playerArrive, playerBack, playerLeave, playerOpen } from "./motion";
+import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave, pageRoot, playerArrive, restoreScroll, playerBack, playerLeave, playerOpen } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
 import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
@@ -45,9 +45,9 @@ type View =
   | { kind: "playlist"; id: string }
   | { kind: "list"; title: string; keys: string[] }
   | { kind: "mix"; title: string; ids: string[]; shuffle: boolean }
-  /** from：開く前の画面。再生中の画面はその上にせり上がり、閉じるとそこへ戻る（画面の移り方の板の 3）。 */
-  | { kind: "now"; from: View }
-  | { kind: "artist"; name: string; from: View };
+  /** 再生中の画面。開く前の画面の上にせり上がり、閉じるとそこへ戻る（画面の移り方の板の 3）。 */
+  | { kind: "now" }
+  | { kind: "artist"; name: string };
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -79,8 +79,25 @@ export function App() {
   const viewRef = useRef(view);
   viewRef.current = view;
   const moving = useRef<"turn" | "open" | "back" | "np-open" | "np-close" | null>(null);
-  const setView = (v: View) => {
+  // 来た道。画面を移るたびに今の画面を積み、「戻る」（左上のボタン・Esc・Alt+←・マウスの戻るボタン）で 1 つ戻す。
+  // ホームへ行くと空にする。how："push" 進む、"replace" 積まずに置き換える（消した画面から出るとき）、"back" 戻る。
+  // 積むときは、その画面のスクロール位置も覚えておき、戻ったときに戻す。
+  const history = useRef<{ v: View; y: number }[]>([]);
+  const restoreY = useRef<number | null>(null);
+  const scroller = () =>
+    [...document.querySelectorAll<HTMLElement>(".body .paged > .main, .body .paged > .pg, .body main.main, .body .paged")].find((e) => /auto|scroll/.test(getComputedStyle(e).overflowY)) ?? null;
+  const setView = (v: View, how: "push" | "replace" | "back" = "push") => {
     const cur = viewRef.current;
+    if (v.kind === "albums") history.current = [];
+    // 再生中の画面は重なっているだけなので積まない（そこから進んだ先で戻ると、その下にあった画面へ戻る）。
+    else if (how === "push" && pageKey(cur) !== pageKey(v) && cur.kind !== "now") {
+      history.current.push({ v: cur, y: scroller()?.scrollTop ?? 0 });
+      if (history.current.length > 50) history.current.shift();
+    } else if (how === "push" && cur.kind === "now") {
+      // 再生中の画面から、その下にあった画面そのものへ移るときは、同じ画面が 2 つ積まれないようにする。
+      const top = history.current[history.current.length - 1];
+      if (top && pageKey(top.v) === pageKey(v)) history.current.pop();
+    }
     if (pageKey(cur) !== pageKey(v)) {
       if (v.kind === "now") {
         playerOpen();
@@ -104,6 +121,12 @@ export function App() {
   useLayoutEffect(() => {
     const m = moving.current;
     moving.current = null;
+    const y = restoreY.current;
+    restoreY.current = null;
+    if (y !== null) {
+      const sc = scroller();
+      if (sc) restoreScroll(sc, y);
+    }
     if (m === "np-open") {
       const root = document.querySelector<HTMLElement>(".stg");
       if (root) playerArrive(root);
@@ -113,7 +136,7 @@ export function App() {
       playerBack();
       return;
     }
-    const main = document.querySelector<HTMLElement>("main.main");
+    const main = pageRoot();
     if (!m || !main) return;
     if (m === "turn") pageEnter(main);
     else albumArrive(main, m === "open");
@@ -712,7 +735,7 @@ export function App() {
     setDeleting(true);
     try {
       await api.playlistDelete(deleteOf.id);
-      if (view.kind === "playlist" && view.id === deleteOf.id) setView({ kind: "playlists" });
+      if (view.kind === "playlist" && view.id === deleteOf.id) back();
       setDeleteOf(null);
       await loadPlaylists();
     } catch (e) {
@@ -756,10 +779,42 @@ export function App() {
   const overlay = (panelOpen || reviewOpen) && narrow;
   const closeReview = () => setReviewAt(null);
   const home = () => setView({ kind: "albums" });
+  const back = () => {
+    const h = history.current.pop();
+    restoreY.current = h ? h.y : null;
+    setView(h?.v ?? { kind: "albums" }, "back");
+  };
+  const backRef = useRef(back);
+  backRef.current = back;
+  // Esc・Alt+←・マウスの戻るボタンで 1 つ戻る。ダイアログ・メニュー・重ねた機器の欄が開いているときは、そちらが先に閉じる。
+  // 再生中の画面は自分で Esc を受ける。入力欄の中の Esc は入力欄のもの。
+  useEffect(() => {
+    const covered = () => !!document.querySelector('[aria-modal="true"], [role="menu"], .scrim');
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']");
+      const want = (e.key === "Escape" && !typing) || (e.altKey && e.key === "ArrowLeft") || e.key === "BrowserBack";
+      if (!want || covered()) return;
+      const k = viewRef.current.kind;
+      if (k === "albums" || k === "now") return;
+      e.preventDefault();
+      backRef.current();
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 || covered() || viewRef.current.kind === "albums") return;
+      e.preventDefault();
+      backRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("mouseup", onMouse);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mouseup", onMouse);
+    };
+  }, []);
   // ホームでない画面には、左上に戻るボタンを置く。
-  const withBack = (node: React.ReactNode, back: () => void = home) => (
+  const withBack = (node: React.ReactNode, onBack: () => void = back) => (
     <div className="paged">
-      <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={back} /></div>
+      <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={onBack} /></div>
       {node}
     </div>
   );
@@ -845,9 +900,9 @@ export function App() {
             covers={covers}
             source={playFrom ?? library?.albums.find((a) => a.key === player.album_key)?.title ?? null}
             onChange={setPlayer}
-            onClose={() => setView(view.from)}
+            onClose={back}
             onOpenAlbum={(key) => setView({ kind: "album", key })}
-            onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
+            onOpenArtist={(name) => setView({ kind: "artist", name })}
             onTrackMenu={trackMenu}
             onAddToPlaylist={(e, id) => setMenu({ ...menuPoint(e), items: [playItems(null, [id])[2]] })}
             favorites={favorites}
@@ -859,7 +914,7 @@ export function App() {
             albums={library.albums}
             songs={allSongs}
             covers={covers}
-            onBack={() => setView(view.from)}
+            onBack={back}
             onOpenAlbum={(key) => setView({ kind: "album", key })}
             onAlbumMenu={albumMenu}
             onTrackMenu={trackMenu}
@@ -896,7 +951,7 @@ export function App() {
             covers={covers}
             shuffle={view.shuffle}
             playingId={player?.id ?? null}
-            onBack={home}
+            onBack={back}
             onPlay={(i) => {
               setPlayFrom(view.title);
               void api.playerPlay(null, mixSongs.map((s) => s.id), i).then(setPlayer).catch(console.error);
@@ -911,7 +966,7 @@ export function App() {
             songs={playlistSongs[openPlaylist.id]}
             covers={covers}
             playingId={player?.id ?? null}
-            onBack={() => setView({ kind: "playlists" })}
+            onBack={back}
             onEdit={() => setEditOf({ p: openPlaylist, mode: "edit" })}
             renaming={renaming === openPlaylist.id}
             onRenameStart={() => setRenaming(openPlaylist.id)}
@@ -944,9 +999,9 @@ export function App() {
         ) : view.kind === "cd" && cdDrive ? null : view.kind === "album" && openAlbum ? (
           <AlbumDetail
             album={openAlbum}
-            onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
+            onOpenArtist={(name) => setView({ kind: "artist", name })}
             cover={covers[openAlbum.key]}
-            onBack={() => setView({ kind: "albums" })}
+            onBack={back}
             onShuffle={(ids) => playIds(ids, true, openAlbum.title)}
             onAddToPlaylist={(e) => playlistMenuFor(e, openAlbum.key)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
@@ -1131,7 +1186,7 @@ export function App() {
         )}
       </div>
 
-      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now", from: view })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
+      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
 
       <Pops
         pops={cdStatus && view.kind !== "cd" && view.kind !== "albums" && !cdPopHidden ? [...pops, { kind: "cd", key: "cd" }] : pops}

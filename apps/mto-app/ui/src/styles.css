@@ -725,7 +725,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .arh .cv3 { width: 200px; height: 200px; flex-shrink: 0; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
 .arh .cv3 .mix { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 100%; height: 100%; }
 .arh .cv3 i { display: block; min-height: 0; width: 100%; height: 100%; background: var(--f1) center / cover no-repeat; }
-.arh .nm3 { font-size: 96px; font-weight: 200; line-height: 1; letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arh .nm3 { margin: 0; font-size: 96px; font-weight: 200; line-height: 1; letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arh .meta { display: block; margin-top: 12px; }
 .arh .row2 { display: flex; gap: 8px; margin-top: 16px; }
 .acols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type AlbumView, type PlaylistSummary, type SongRow } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, ConfirmPop, Dialog, Field, Icon, Message } from "./ui";
+import { Button, ConfirmPop, Dialog, Field, Icon, IconButton, Message } from "./ui";
 import { t } from "./text";
 import { startDrag } from "./drag";
 
@@ -35,10 +35,9 @@ export function PlaylistDetail(props: {
   });
 
   return (
-    <main className="main">
-      <div className="h8" style={{ height: 32 }}>
-        <Button kind="text" icon="arrow_back" className="back" onClick={props.onBack}>{t.playlists}</Button>
-      </div>
+    <div className="paged">
+      <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={props.onBack} /></div>
+      <main className="main">
 
       <section className="detail-head" aria-label={t.playlistInfo}>
         <span className="mix-cover" aria-hidden="true" style={{ width: 240 }}>{cells}</span>
@@ -94,7 +93,8 @@ export function PlaylistDetail(props: {
           </div>
         ))}
       </section>
-    </main>
+      </main>
+    </div>
   );
 }
 

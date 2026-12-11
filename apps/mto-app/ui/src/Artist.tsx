@@ -57,7 +57,7 @@ export function Artist(p: ArtistProps) {
         </div>
         <div style={{ minWidth: 0 }}>
           <span className="t-cap">{t.artistCap}</span>
-          <div className="nm3" title={p.name}>{p.name}</div>
+          <h1 className="nm3" title={p.name}>{p.name}</h1>
           <span className="t-sub tnum meta">{t.artistMeta(count(albums.length), count(songs), lengthText(ms))}</span>
           <div className="row2">
             <button type="button" className="c-btn primary large" disabled={ids.length === 0} onClick={() => p.onPlayIds(ids, true, p.name)}>
