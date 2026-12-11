@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Look.init(this)
         window.statusBarColor = Look.BG
         window.navigationBarColor = Look.BG
         root = FrameLayout(this).apply {
@@ -181,7 +182,10 @@ class MainActivity : Activity() {
         if (settings) {
             addView(iconButton(R.drawable.ic_arrow_back, R.string.back) { settings = false; render() })
         } else {
-            addView(text(getString(R.string.app_name), 17f, 400, Look.SILVER).apply { letterSpacing = 0.06f }, lp(0, WRAP_CONTENT, 1f))
+            addView(text(getString(R.string.app_name), 17f, 400, Look.SILVER).apply {
+                typeface = Look.logo()
+                letterSpacing = 0.06f
+            }, lp(0, WRAP_CONTENT, 1f))
             addView(iconButton(R.drawable.ic_settings, R.string.settings) { settings = true; delayOpen = false; confirmUnregister = false; render() })
         }
     }
@@ -414,6 +418,7 @@ class MainActivity : Activity() {
             val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
             addView(settingRow(getString(R.string.version), sub(version)))
             addView(settingRow(getString(R.string.license), sub("FSL-1.1-ALv2")))
+            addView(settingRow(getString(R.string.fonts), sub("M PLUS 1 · Poiret One — SIL OFL 1.1")))
         })
     }
 }

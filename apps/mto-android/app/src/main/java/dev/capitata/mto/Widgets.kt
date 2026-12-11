@@ -30,7 +30,26 @@ object Look {
     /** The rainbow of the progress line and the done check. */
     val HOLO = intArrayOf(0xFFE9EEF3.toInt(), 0xFF7FD4F5.toInt(), 0xFFA79BF3.toInt(), 0xFFF39BCB.toInt(), 0xFFA79BF3.toInt(), 0xFF7FD4F5.toInt(), 0xFFE9EEF3.toInt())
 
-    fun face(weight: Int): Typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+    private val faces = HashMap<Int, Typeface>()
+    private var logoFace: Typeface? = null
+    private var assets: android.content.res.AssetManager? = null
+
+    /** Call once before drawing: the fonts are in the app's assets (SIL OFL 1.1, assets/licenses). */
+    fun init(context: Context) {
+        if (assets == null) assets = context.applicationContext.assets
+    }
+
+    /** M PLUS 1, the same as the PC app, at a weight of its variable axis (200 / 300 / 400). */
+    fun face(weight: Int): Typeface = faces.getOrPut(weight) {
+        val a = assets ?: return@getOrPut Typeface.create(Typeface.DEFAULT, weight, false)
+        Typeface.Builder(a, "fonts/MPLUS1-wght.ttf")
+            .setFontVariationSettings("'wght' $weight")
+            .setWeight(weight)
+            .build() ?: Typeface.create(Typeface.DEFAULT, weight, false)
+    }
+
+    /** Poiret One, for the logo only. */
+    fun logo(): Typeface = logoFace ?: (assets?.let { Typeface.createFromAsset(it, "fonts/PoiretOne-Regular.ttf") } ?: Typeface.DEFAULT).also { logoFace = it }
 
     /** A calm cover colour for an album (the phone has no cover art). */
     fun coverColor(key: String): Int {
