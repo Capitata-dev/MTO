@@ -193,6 +193,12 @@ pub struct Settings {
     /// 自分で AOA に切り替えてつなぐ（docs/aoa-route.md）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aoa_phones: Vec<String>,
+    /// この PC の ID（MTO Link とペアにするとき、スマホがどの PC か覚えるのに使う）。初めて要るときに作る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc_id: Option<String>,
+    /// MTO Link とペアにしたスマホの鍵（USB のシリアル番号 → 16 進）。この鍵で確かめ合ってから同期する。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aoa_keys: BTreeMap<String, String>,
     /// CD の取り込み。
     #[serde(default)]
     pub cd: CdSettings,
@@ -314,6 +320,23 @@ pub fn phone_link_key(folder: &std::path::Path) -> String {
 
 impl Settings {
     /// 既定の置き場所。
+    /// この PC の ID。なければ作る（保存は呼んだ側が行う）。
+    pub fn ensure_pc_id(&mut self) -> String {
+        if let Some(id) = &self.pc_id {
+            return id.clone();
+        }
+        let mut b = [0u8; 16];
+        // 乱数が取れなくても、時刻とプロセスで十分ばらける（秘密ではない）。
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        b[..16].copy_from_slice(&(t ^ ((std::process::id() as u128) << 64)).to_le_bytes());
+        let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        self.pc_id = Some(id.clone());
+        id
+    }
+
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)

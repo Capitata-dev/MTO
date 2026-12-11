@@ -26,6 +26,7 @@ object Look {
     const val F1 = 0x0FFFFFFF // white 6%
     const val F2 = 0x1AFFFFFF // white 10%
     const val TRACK = 0x1FFFFFFF // white 12%
+    const val ERROR = 0xFFE5534B.toInt()
 
     /** The rainbow of the progress line and the done check. */
     val HOLO = intArrayOf(0xFFE9EEF3.toInt(), 0xFF7FD4F5.toInt(), 0xFFA79BF3.toInt(), 0xFFF39BCB.toInt(), 0xFFA79BF3.toInt(), 0xFF7FD4F5.toInt(), 0xFFE9EEF3.toInt())

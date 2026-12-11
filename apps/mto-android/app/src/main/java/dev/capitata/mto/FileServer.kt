@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Serves the MTO file protocol, version 2 (docs/aoa-route.md), on an introduced link.
+ * Serves the MTO file protocol, version 4 (docs/aoa-route.md), on an introduced link.
  *
  * One request per stream: the first DATA frame on a new stream is the request header
  * (JSON), more DATA frames are the body (`write` only), END closes the request. The
@@ -43,6 +43,12 @@ class FileServer(
     }
 
     private var current: Request? = null
+
+    /** Checked with the key of a paired PC (or just paired). Until then only these ops answer. */
+    private var trusted = false
+    private var authPc: String? = null
+    private var authNonce: String? = null
+    private val open = setOf("info", "auth_begin", "auth", "pair_begin", "pair_poll", "pair_cancel")
 
     /** Runs until the PC says BYE. Throws when the link breaks. */
     fun serve() {
@@ -130,7 +136,42 @@ class FileServer(
     /** Returns the answer header (with `ok`) and, for `read`, the body. */
     private fun handle(req: Request): Pair<JSONObject, ByteArray?> {
         val h = req.header
+        if (!trusted && h.optString("op") !in open) throw FileOpException(ErrorKind.Denied, "not paired")
         return when (h.optString("op")) {
+            "auth_begin" -> {
+                val pcId = h.optString("pc_id")
+                if (Pairing.key(pcId) == null) {
+                    ok(JSONObject().put("paired", false)) to null
+                } else {
+                    authPc = pcId
+                    val n = Pairing.nonce()
+                    authNonce = n
+                    ok(JSONObject().put("paired", true).put("nonce", n)) to null
+                }
+            }
+            "auth" -> {
+                val key = authPc?.let { Pairing.key(it) }
+                val n = authNonce
+                authNonce = null
+                if (key == null || n == null || !Pairing.same(Pairing.mac(key, "mto-auth-pc:$n"), h.optString("mac"))) {
+                    throw FileOpException(ErrorKind.Denied, "wrong key")
+                }
+                trusted = true
+                ok(JSONObject().put("mac", Pairing.mac(key, "mto-auth-phone:$n"))) to null
+            }
+            "pair_begin" -> {
+                Pairing.begin(h.getString("pc_id"), h.optString("pc").ifBlank { "PC" }, h.getString("key"), h.getString("check"))
+                ok(JSONObject()) to null
+            }
+            "pair_poll" -> {
+                val (a, paired) = Pairing.poll()
+                if (paired) trusted = true
+                ok(a) to null
+            }
+            "pair_cancel" -> {
+                Pairing.drop()
+                ok(JSONObject()) to null
+            }
             "info" -> ok(info()) to null
             "list" -> {
                 val path = path(h)
@@ -231,6 +272,7 @@ class FileServer(
 
     companion object {
         const val MARKER_DIR = ".mto"
-        const val PROTOCOL = 3
+        /** 4: pairing (`auth_*`, `pair_*`); nothing else answers before it. */
+        const val PROTOCOL = 4
     }
 }

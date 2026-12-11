@@ -83,4 +83,9 @@
     <string name="n_canceled_title">同期を中止しました</string>
     <string name="n_canceled_text">%2$d曲中 %1$d曲を転送済み</string>
     <string name="n_connected">%1$s に接続中</string>
+    <string name="pair_state">ペアにする</string>
+    <string name="pair_hint">PC に表示されている数字を入力</string>
+    <string name="pair_wrong">数字が違います</string>
+    <string name="pair_cancel">キャンセル</string>
+    <string name="n_pair_title">%1$s とペアにする</string>
 </resources>

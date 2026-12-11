@@ -32,6 +32,8 @@ sealed class State {
     data class Consent(val pc: String, val replace: Int, val delete: Int) : State()
     data class Done(val pc: String, val at: Long, val added: Int, val removed: Int, val bytes: Long, val albums: List<Album>) : State()
     data class Canceled(val pc: String, val done: Int, val total: Int) : State()
+    /** A new PC: the user types the six digits it shows. [wrong] after a wrong number. */
+    data class Pairing(val pc: String, val wrong: Boolean) : State()
 }
 
 /**

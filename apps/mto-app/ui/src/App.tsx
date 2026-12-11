@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { albumArrive, albumBack, albumOpen, hasCard, pageEnter, pageLeave, pageRoot, playerArrive, restoreScroll, playerBack, playerLeave, playerOpen } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
-import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
+import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PairView, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
 import { AutoPlaylistDialog } from "./AutoPlaylistDialog";
 import { SearchSongs } from "./SearchSongs";
@@ -24,7 +24,7 @@ import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { DevicePanel } from "./DevicePanel";
 import { NewSongsReview } from "./NewSongsReview";
 import { DoneCard, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, syncWaiting, WaitCard, type SyncState } from "./SyncView";
-import { LinkDialog } from "./LinkDialog";
+import { LinkDialog, PairDialog } from "./LinkDialog";
 import { RegisterDialog } from "./RegisterDialog";
 import { WindowButtons } from "./WindowButtons";
 import { Pops, type Pop } from "./Pops";
@@ -212,6 +212,16 @@ export function App() {
   // MTO Link を入れる（QR コード）のダイアログを出しているスマホ。
   const [linkFor, setLinkFor] = useState<ChargingPhone | null>(null);
   const [usbBusy, setUsbBusy] = useState(false);
+  // MTO Link とペアにしているところ（PC に数字を出す）。
+  const [pairing, setPairing] = useState<PairView | null>(null);
+  useEffect(() => {
+    const a = api.onAoaPair(setPairing);
+    const b = api.onAoaPairEnd((serial) => setPairing((p) => (p?.serial === serial ? null : p)));
+    return () => {
+      void a.then((u) => u());
+      void b.then((u) => u());
+    };
+  }, []);
   useEffect(() => {
     if (!chargingOpen) return;
     const close = (e: PointerEvent) => !(e.target as Element).closest(".chip, .cpop") && setChargingOpen(null);
@@ -1011,6 +1021,7 @@ export function App() {
       })()}
 
       {linkFor && <LinkDialog onClose={() => setLinkFor(null)} />}
+      {pairing && <PairDialog pair={pairing} onCancel={() => { void api.aoaPairCancel(pairing.serial); setPairing(null); }} />}
 
       <div className={(panelOpen || reviewOpen) && !overlay ? "body with-panel" : "body"}>
 

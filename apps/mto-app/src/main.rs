@@ -922,6 +922,12 @@ async fn aoa_remember(state: State<'_, AppState>, serial: String, now: bool) -> 
     .await
 }
 
+/// ペアにするダイアログの「キャンセル」。
+#[tauri::command(async)]
+fn aoa_pair_cancel(serial: String) {
+    link::links().cancel_pair(&serial);
+}
+
 /// 同期の前の待ちで、PC の「今すぐ同期」（true）と「今回は同期しない」（false）。
 #[tauri::command(async)]
 fn aoa_decide(state: State<'_, AppState>, go: bool) {
@@ -2269,6 +2275,7 @@ fn main() {
             list_routes,
             charging_phones,
             aoa_remember,
+            aoa_pair_cancel,
             aoa_decide,
             aoa_setup,
             os_notify,

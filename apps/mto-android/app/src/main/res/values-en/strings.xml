@@ -82,4 +82,9 @@
     <string name="n_canceled_title">Sync canceled</string>
     <string name="n_canceled_text">%1$d of %2$d songs sent</string>
     <string name="n_connected">Connected to %1$s</string>
+    <string name="pair_state">Pairing</string>
+    <string name="pair_hint">Enter the number shown on the PC</string>
+    <string name="pair_wrong">Wrong number</string>
+    <string name="pair_cancel">Cancel</string>
+    <string name="n_pair_title">Pair with %1$s</string>
 </resources>

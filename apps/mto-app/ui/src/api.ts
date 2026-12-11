@@ -49,6 +49,8 @@ export interface ReviewFile { id: string; file: string; duration_ms: number }
 export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[] }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
 /** MTO Link とつなぐ様子（none: まだ / connecting: つないでいる / setup: USB の準備がまだ / failed: つなげなかった）。 */
+/** MTO Link とペアにするときに出すもの。 */
+export interface PairView { serial: string; name: string; code: string; wrong: number }
 export type LinkState = "none" | "connecting" | "setup" | "failed";
 export interface ChargingPhone { stable_id: string; name: string; serial: string; link: LinkState; error: string | null }
 
@@ -235,6 +237,11 @@ export const api = {
   aoaSetup: () => invoke<void>("aoa_setup"),
   /** スマホで「今回は同期しない」のあとに「今すぐ同期」が押された（送り先）。 */
   onAoaGo: (f: (target: string) => void): Promise<UnlistenFn> => listen<string>("aoa-go", (e) => f(e.payload)),
+  /** MTO Link とペアにする：数字を出す（違う数字が入力されたときも来る）。 */
+  onAoaPair: (f: (p: PairView) => void): Promise<UnlistenFn> => listen<PairView>("aoa-pair", (e) => f(e.payload)),
+  /** ペアにし終えた（またはやめた）。 */
+  onAoaPairEnd: (f: (serial: string) => void): Promise<UnlistenFn> => listen<string>("aoa-pair-end", (e) => f(e.payload)),
+  aoaPairCancel: (serial: string) => invoke<void>("aoa_pair_cancel", { serial }),
   /** MTO Link とのつながりが変わった。 */
   onAoaState: (f: () => void): Promise<UnlistenFn> => listen("aoa-state", () => f()),
   albumDetail: (key: string) => invoke<AlbumDetail>("album_detail", { key }),

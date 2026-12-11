@@ -44,6 +44,7 @@ class SyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Pairing.init(this)
         prefs = Prefs(this)
     }
 
@@ -156,6 +157,7 @@ class SyncService : Service() {
                             },
                             onConsent = { r, d -> Status.set(State.Consent(pc, r, d)) },
                         ).serve()
+                        Pairing.drop()
                         // The PC said BYE. A finished sync stays on the screen until the cable is pulled.
                         if (Status.state !is State.Done && Status.state !is State.Canceled) Status.set(State.Idle)
                     }
@@ -170,6 +172,7 @@ class SyncService : Service() {
                     failures++
                     Thread.sleep(RETRY_MS)
                 } finally {
+                    Pairing.drop()
                     synchronized(lock) { current = null }
                 }
             }
@@ -264,6 +267,7 @@ class SyncService : Service() {
             is State.Consent -> notification(getString(R.string.n_consent_title), getString(R.string.n_consent_text, s.replace + s.delete))
             is State.Done -> notification(getString(R.string.n_done_title), doneDetail(s))
             is State.Canceled -> notification(getString(R.string.n_canceled_title), getString(R.string.n_canceled_text, s.done, s.total))
+            is State.Pairing -> notification(getString(R.string.n_pair_title, s.pc), getString(R.string.pair_hint))
             State.Idle -> notification(getString(R.string.n_connected, pc), null)
         }
     }

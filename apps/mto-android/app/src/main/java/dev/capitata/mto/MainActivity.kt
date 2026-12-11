@@ -15,7 +15,13 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ImageButton
@@ -37,10 +43,68 @@ class MainActivity : Activity() {
     private val tick = Handler(Looper.getMainLooper())
     private val onState: (State) -> Unit = { render() }
 
+    /** The six digits of pairing. Kept across renders, so the keyboard stays up. */
+    private val pairCells = mutableListOf<TextView>()
+    private val pairField by lazy {
+        EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            isCursorVisible = false
+            setTextColor(0)
+            background = null
+            alpha = 0f
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable) {
+                    showCells(s.toString())
+                    if (s.length == 6) {
+                        val code = s.toString()
+                        s.clear()
+                        Pairing.submit(code)
+                    }
+                }
+            })
+        }
+    }
+
+    private fun showCells(digits: String) {
+        pairCells.forEachIndexed { i, c ->
+            c.text = digits.getOrNull(i)?.toString() ?: ""
+            c.setBackgroundColor(if (i == digits.length) Look.F2 else Look.F1)
+        }
+    }
+
+    /** Six cells (translucent, no frames) over the hidden field; a tap brings the keyboard back. */
+    private fun pairInput(): View {
+        pairCells.clear()
+        (pairField.parent as? android.view.ViewGroup)?.removeView(pairField)
+        val cells = row(8).apply {
+            repeat(6) {
+                val c = text("", 28f, 300).apply { gravity = Gravity.CENTER }
+                pairCells += c
+                addView(c, LinearLayout.LayoutParams(dp(44), dp(56)))
+            }
+        }
+        showCells(pairField.text.toString())
+        return FrameLayout(this).apply {
+            addView(pairField, FrameLayout.LayoutParams(MATCH_PARENT, dp(56)))
+            addView(cells)
+            setOnClickListener { focusPair() }
+            post { focusPair() }
+        }
+    }
+
+    private fun focusPair() {
+        pairField.requestFocus()
+        getSystemService(InputMethodManager::class.java).showSoftInput(pairField, InputMethodManager.SHOW_IMPLICIT)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         Look.init(this)
+        Pairing.init(this)
         window.statusBarColor = Look.BG
         window.navigationBarColor = Look.BG
         root = FrameLayout(this).apply {
@@ -278,6 +342,14 @@ class MainActivity : Activity() {
                     })
                     main.addView(albumRows(s.albums, true))
                 }
+                is State.Pairing -> {
+                    main.addView(pcLine(s.pc, getString(R.string.pair_state)))
+                    main.addView(column(12).apply {
+                        addView(pairInput())
+                        addView(if (s.wrong) sub(getString(R.string.pair_wrong)).apply { setTextColor(Look.ERROR) } else sub(getString(R.string.pair_hint)))
+                    })
+                    foot = button(getString(R.string.pair_cancel), textOnly = true) { pairField.text.clear(); Pairing.cancelHere() }
+                }
                 is State.Canceled -> {
                     main.addView(pcLine(s.pc, getString(R.string.canceled_state)))
                     main.addView(sub(getString(R.string.canceled_detail, s.done, s.total)))
@@ -406,6 +478,7 @@ class MainActivity : Activity() {
                             addView(button(getString(R.string.unregister_ok), primary = true) {
                                 PrivateStore(filesDir).clear()
                                 prefs.forget()
+                                Pairing.clear()
                                 confirmUnregister = false
                                 render()
                             }, lp(0, dp(48), 1f))

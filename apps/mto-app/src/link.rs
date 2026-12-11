@@ -14,7 +14,7 @@
 use crate::AppState;
 use mto_core::marker;
 use mto_core::storage::{DeviceStorage, Entry, SyncReport, SyncWait, WaitReply};
-use mto_device::aoa::{self, AoaStorage, PhoneWait};
+use mto_device::aoa::{self, AoaStorage, PairEvent, PairHost, PhoneWait};
 use mto_device::targets::TargetInfo;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -93,11 +93,26 @@ const SETTLE: Duration = Duration::from_secs(5);
 pub struct Links {
     sessions: Mutex<HashMap<String, Session>>,
     connecting: Mutex<HashSet<String>>,
+    /// PC で「キャンセル」を押した、ペアにしている途中のスマホ。
+    pair_cancel: Mutex<HashSet<String>>,
     /// つなげなかったスマホ（何が起きたか、USB の準備がまだか）。抜かれるまで、もう試さない。
     failed: Mutex<HashMap<String, Failed>>,
 }
 
 static LINKS: std::sync::OnceLock<Arc<Links>> = std::sync::OnceLock::new();
+/// 画面に知らせ、設定を読み書きするため。`start` で入れる。
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// ペアにするときに画面に出すもの（`aoa-pair`）。
+#[derive(Clone, Serialize)]
+struct PairView {
+    serial: String,
+    name: String,
+    /// 6 桁の数字。
+    code: String,
+    /// スマホで違う数字が入力された回数。
+    wrong: u64,
+}
 
 /// アプリに 1 つのつながりの一覧。
 pub fn links() -> Arc<Links> {
@@ -206,6 +221,7 @@ impl Links {
         }
         let r = (|| {
             let storage = AoaStorage::connect(serial)?;
+            self.authenticate(&storage, serial)?;
             let p = storage.phone_info();
             let marker = marker::read_marker(&storage).ok().flatten().map(|m| m.id);
             let info = TargetInfo {
@@ -242,6 +258,64 @@ impl Links {
                 Err(e)
             }
         }
+    }
+
+    /// 鍵で確かめ合う。ペアにしていなければ、画面に数字を出してスマホで入力してもらい、鍵を保存する。
+    fn authenticate(&self, storage: &AoaStorage, serial: &str) -> io::Result<()> {
+        let app = APP
+            .get()
+            .ok_or_else(|| io::Error::other("アプリの準備ができていません"))?;
+        let state = app.state::<AppState>();
+        let mut pc_id = String::new();
+        state
+            .update(|s| pc_id = s.ensure_pc_id())
+            .map_err(io::Error::other)?;
+        let key = state.snapshot().aoa_keys.get(serial).cloned();
+        let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+        let name = storage.phone_info().model;
+        self.pair_cancel.lock().unwrap().remove(serial);
+        let mut view: Option<PairView> = None;
+        let r = storage.authenticate(PairHost {
+            pc_id: &pc_id,
+            pc_name: &pc_name,
+            key: key.as_deref(),
+            on_event: &mut |e| {
+                let next = match (e, &view) {
+                    (PairEvent::Code(code), _) => Some(PairView {
+                        serial: serial.to_owned(),
+                        name: name.clone(),
+                        code,
+                        wrong: 0,
+                    }),
+                    (PairEvent::Wrong(n), Some(v)) if n != v.wrong => Some(PairView {
+                        wrong: n,
+                        ..v.clone()
+                    }),
+                    _ => None,
+                };
+                if let Some(v) = next {
+                    let _ = app.emit("aoa-pair", v.clone());
+                    view = Some(v);
+                }
+                !self.pair_cancel.lock().unwrap().contains(serial)
+            },
+        });
+        if view.is_some() {
+            let _ = app.emit("aoa-pair-end", serial.to_owned());
+        }
+        if let Some(k) = r? {
+            state
+                .update(|s| {
+                    s.aoa_keys.insert(serial.to_owned(), k);
+                })
+                .map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
+    /// PC の「キャンセル」：ペアにするのをやめる。
+    pub fn cancel_pair(&self, serial: &str) {
+        self.pair_cancel.lock().unwrap().insert(serial.to_owned());
     }
 
     /// もう一度つなぎに行けるようにする（USB の準備をしたあと）。
@@ -309,6 +383,7 @@ pub fn winusb_ready() -> bool {
 
 /// 裏で、MTO Link のスマホをつなぎ、つないでいるスマホの様子を見る。
 pub fn start(app: AppHandle) {
+    let _ = APP.set(app.clone());
     std::thread::spawn(move || {
         let mut tick = 0u64;
         loop {

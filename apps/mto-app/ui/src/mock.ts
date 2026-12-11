@@ -194,6 +194,12 @@ export async function mockListen<T>(event: string, f: (e: { payload: T }) => voi
   set.add(f as Handler);
   return () => set.delete(f as Handler);
 }
+// ?pair=1 で、MTO Link とペアにするダイアログを見る（3 秒後に 1 回違える）。
+if (new URLSearchParams(location.search).has("pair")) {
+  const v = { serial: "34051JEHN16606", name: "Pixel 7a", code: "482913", wrong: 0 };
+  setTimeout(() => emit("aoa-pair", v), 800);
+  setTimeout(() => emit("aoa-pair", { ...v, wrong: 1 }), 3000);
+}
 setInterval(() => {
   if (!player?.playing) return;
   player = { ...player, pos_ms: (player.pos_ms + 250) % player.len_ms };
@@ -356,7 +362,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "set_playback": settings = { ...settings, playback: a.playback as Settings["playback"] }; return settings;
       case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a", serial: "mock", link: (flag("link", "none") as "none"), error: null }] : [];
       case "aoa_decide": aoaDecide = a.go ? 1 : 2; return undefined;
-      case "aoa_remember": case "aoa_setup": return undefined;
+      case "aoa_remember": case "aoa_setup": case "aoa_pair_cancel": return undefined;
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }
       case "cd_cover": return cover(["#f0a58a", "#c26a55", "#5a2a24"]);
       case "album_detail": return albumDetail(a.key as string);

@@ -248,7 +248,7 @@ fn open_target(target: &str) -> Res<Box<dyn DeviceStorage>> {
         println!(
             "AOA に切り替えてつなぎます（初めてのときは、スマホで MTO のアプリを選んでください）"
         );
-        let s = mto_device::aoa::AoaStorage::connect(serial)?;
+        let s = mto_device::aoa::connect_paired(serial)?;
         let i = s.phone_info();
         println!(
             "スマホ: {} {}  Android {}  MTO アプリ {}",
@@ -894,7 +894,7 @@ fn cleanup(_: &[String]) -> Res<()> {
 fn dev_aoa_ls(args: &[String]) -> Res<()> {
     let serial = args.first().ok_or("シリアル番号を指定してください")?;
     let dir = split_path(args.get(1).map(String::as_str).unwrap_or("Music"));
-    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    let s = mto_device::aoa::connect_paired(serial)?;
     fn walk(s: &mto_device::aoa::AoaStorage, dir: Vec<String>) -> Res<()> {
         let a = s.list_raw(&dir)?;
         for e in a["entries"].as_array().into_iter().flatten() {
@@ -935,7 +935,7 @@ fn dev_aoa_ls(args: &[String]) -> Res<()> {
 fn dev_aoa_rm(args: &[String]) -> Res<()> {
     let serial = args.first().ok_or("シリアル番号を指定してください")?;
     let path = split_path(args.get(1).ok_or("パスを指定してください")?);
-    let s = mto_device::aoa::AoaStorage::connect(serial)?;
+    let s = mto_device::aoa::connect_paired(serial)?;
     s.remove(&path)?;
     println!("削除: {}", path.join("/"));
     Ok(())
