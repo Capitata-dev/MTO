@@ -10,16 +10,25 @@ export default async function (t) {
     await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`);
   });
 
-  await step("アルバムの再生ボタンで全画面の再生へ移り、閉じるとアルバムに戻る", async () => {
+  await step("アルバムの再生ボタンは流すだけで、画面は変わらない", async () => {
     await t.waitFor(`document.querySelector(".pg.alp .row2 .c-btn.primary")?.disabled === false`, 5000);
     await t.evaluate(`mto.click(".pg.alp .row2 .c-btn.primary")`);
-    await t.waitFor(`!!document.querySelector(".ql2")`, 5000);
-    const p = await playerState(t);
-    check(p.playing, "流れている", p);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.id && p.playing)`, 5000);
+    await t.sleep(600);
+    const still = await t.evaluate(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前" && !document.querySelector(".stg")`);
+    check(still, "アルバムの画面のまま", still);
+  });
+
+  await step("再生中の画面は下のバーから開き、Esc で閉じると元の画面に戻る", async () => {
     await t.evaluate(`mto.invoke("player_toggle")`);
+    await t.evaluate(`mto.click("再生中の画面を開く")`);
+    await t.waitFor(`!!document.querySelector(".stg")`, 5000);
+    const icon = await t.evaluate(`document.querySelector(".stg .hd2 svg")?.dataset.icon ?? document.querySelector(".stg .hd2 .c-btn")?.innerHTML.includes("371.92")`);
+    check(!!icon, "閉じる記号は下向き", icon);
     await t.press("Escape");
-    await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`, 5000);
-    await t.evaluate(`mto.click("戻る")`);
+    // 開く前のアルバムの画面に戻る。
+    await t.waitFor(`!document.querySelector(".stg") && !!document.querySelector(".pb") && document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`, 5000);
+    await t.evaluate(`(mto.has("戻る") && mto.click("戻る"), true)`);
     await t.waitFor(`mto.has("おすすめ")`);
   });
 
@@ -30,6 +39,7 @@ export default async function (t) {
     await t.waitFor(`mto.invoke("player_state").then((p) => p?.id && p.playing)`);
     await t.evaluate(`mto.click("再生中の画面を開く")`);
     await t.waitFor(`!!document.querySelector('.ql2 .qr2[data-qi="3"]')`);
+    await t.sleep(600); // 下のバーから広がる動き（460 ms）が終わるまで
     const want = await t.evaluate(`document.querySelector('.ql2 .qr2[data-qi="3"] .t').innerText`);
     await t.doubleClick(`.ql2 .qr2[data-qi="3"]`);
     await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, 5000);

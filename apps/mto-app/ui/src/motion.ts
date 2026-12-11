@@ -191,6 +191,122 @@ export function albumArrive(main: HTMLElement, opened: boolean) {
   }
 }
 
+// ---- 11 下のバーから再生中へ（画面の移り方の板の 3） ----
+// 再生中の画面は下のバーが上へ広がって出て、閉じると下のバーへ縮んで戻る。ジャケットはバーとの間を行き来する。
+
+const NP_OPEN_MS = 460;
+const NP_CLOSE_MS = 300;
+let npFrom: { bar: DOMRect; cover: DOMRect | null } | null = null;
+let npGhost: { node: HTMLElement; remove: () => void; cover: DOMRect | null } | null = null;
+
+/** 要素 el を、from の位置と大きさから今の場所へ動かす（逆向きは back）。 */
+function flyRect(el: HTMLElement, from: DOMRect, to: DOMRect, duration: number, back = false) {
+  const t = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`;
+  const frames = [
+    { transformOrigin: "0 0", transform: t },
+    { transformOrigin: "0 0", transform: "none" },
+  ];
+  return el.animate(back ? frames.reverse() : frames, { duration, easing: EASE_IO, fill: back ? "forwards" : "none" });
+}
+
+/** 再生中の画面を開く直前に呼ぶ。下のバーとそのジャケットの位置を覚える。 */
+export function playerOpen() {
+  const bar = document.querySelector<HTMLElement>(".pb");
+  const cv = document.querySelector<HTMLElement>(".pb .sg i");
+  npFrom = bar ? { bar: bar.getBoundingClientRect(), cover: cv?.getBoundingClientRect() ?? null } : null;
+}
+
+/** 再生中の画面が出たあとに呼ぶ。バーの高さから上へ広がり、ジャケットはバーの左から真ん中へ移る。 */
+export function playerArrive(root: HTMLElement) {
+  const from = npFrom;
+  npFrom = null;
+  if (reducedMotion() || !from) {
+    fadeIn(root);
+    return;
+  }
+  const r = root.getBoundingClientRect();
+  const top = Math.max(0, from.bar.top - r.top);
+  const bottom = Math.max(0, r.bottom - from.bar.bottom);
+  root.animate([{ clipPath: `inset(${top}px 0 ${bottom}px 0)` }, { clipPath: "inset(0 0 0 0)" }], { duration: NP_OPEN_MS, easing: EASE_IO });
+  const cv = root.querySelector<HTMLElement>(".hro .cv");
+  if (cv && from.cover) lift(cv, flyRect(cv, from.cover, cv.getBoundingClientRect(), NP_OPEN_MS));
+  for (const p of root.querySelectorAll<HTMLElement>(".mt, .hd2")) {
+    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NP_OPEN_MS * 0.5, delay: NP_OPEN_MS * 0.5, easing: "linear", fill: "backwards" });
+  }
+}
+
+/** 再生中の画面を閉じる直前に呼ぶ。今の画面の写しを残しておく。 */
+export function playerLeave() {
+  const root = document.querySelector<HTMLElement>(".stg");
+  if (!root || reducedMotion()) return;
+  const cover = root.querySelector<HTMLElement>(".hro .cv")?.getBoundingClientRect() ?? null;
+  const g = ghost(root);
+  copyScroll(root, g.node);
+  g.node.style.zIndex = "30";
+  npGhost = { ...g, cover };
+}
+
+/** 閉じたあとに呼ぶ。写しが下のバーへ縮み、ジャケットはバーの左へ戻る。 */
+export function playerBack() {
+  const g = npGhost;
+  npGhost = null;
+  if (!g) return;
+  const bar = document.querySelector<HTMLElement>(".pb");
+  if (!bar) {
+    g.remove();
+    return;
+  }
+  const b = bar.getBoundingClientRect();
+  const r = g.node.getBoundingClientRect();
+  const top = Math.max(0, b.top - r.top);
+  const bottom = Math.max(0, r.bottom - b.bottom);
+  const a = g.node.animate(
+    [
+      { clipPath: "inset(0 0 0 0)", opacity: 1, offset: 0 },
+      { opacity: 1, offset: 0.7 },
+      { clipPath: `inset(${top}px 0 ${bottom}px 0)`, opacity: 0, offset: 1 },
+    ],
+    { duration: NP_CLOSE_MS, easing: EASE_IO, fill: "forwards" },
+  );
+  const gcv = g.node.querySelector<HTMLElement>(".hro .cv");
+  const bcv = bar.querySelector<HTMLElement>(".sg i");
+  if (gcv && bcv && g.cover) flyRect(gcv, bcv.getBoundingClientRect(), g.cover, NP_CLOSE_MS, true);
+  bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NP_CLOSE_MS * 0.4, delay: NP_CLOSE_MS * 0.6, easing: "linear", fill: "backwards" });
+  a.finished.then(g.remove, g.remove);
+}
+
+/** 再生ボタンを押したとき。押したジャケットの写しが下のバーのジャケットへ飛んで収まり、どこで流れているかを見せる。
+ *  画面は変えない（画面の移り方の板の 2：記号だけのボタンはその場で働く）。 */
+export function flyToBar(from: HTMLElement | null) {
+  if (!from || reducedMotion()) return;
+  const start = from.getBoundingClientRect();
+  const g = ghost(from);
+  g.node.style.zIndex = "30";
+  // バーがまだない（初めての再生）ときに備えて、描かれるのを待つ。
+  let tries = 0;
+  const go = () => {
+    const bcv = document.querySelector<HTMLElement>(".pb .sg i");
+    if (!bcv) {
+      if (++tries < 20) requestAnimationFrame(go);
+      else g.remove();
+      return;
+    }
+    const to = bcv.getBoundingClientRect();
+    const a = g.node.animate(
+      [
+        { transformOrigin: "0 0", transform: "none", opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.8 },
+        { transformOrigin: "0 0", transform: `translate(${to.left - start.left}px, ${to.top - start.top}px) scale(${to.width / start.width}, ${to.height / start.height})`, opacity: 0, offset: 1 },
+      ],
+      { duration: CONT_MS, easing: EASE_IO, fill: "forwards" },
+    );
+    // バーのジャケットは、写しが着いてから現れる。
+    bcv.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1, offset: 1 }], { duration: CONT_MS, easing: "linear" });
+    a.finished.then(g.remove, g.remove);
+  };
+  requestAnimationFrame(go);
+}
+
 // ---- 3 ジャケットを押したときの傾き ----
 
 /** 押した位置に向かって沈み、離すと少し弾んで戻る。ジャケットだけに使う。 */

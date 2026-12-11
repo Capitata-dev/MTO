@@ -56,13 +56,13 @@ export function NowPlaying(p: NowPlayingProps) {
       <div className="lft2">
         <div className="hd2">
           <button type="button" className="c-btn icon dim2" aria-label={t.closeNowPlaying} title={t.closeNowPlayingTip} onClick={p.onClose}>
-            <Icon name="close_fullscreen" />
+            <Icon name="expand_more" />
           </button>
         </div>
         <div className="hro">
           <button type="button" className="cv" style={cover ? { backgroundImage: `url(${cover})` } : undefined} aria-label={t.closeNowPlaying} onClick={p.onClose}>
             {!cover && <Icon name="album" size={64} />}
-            <span className="cvx"><Icon name="close_fullscreen" size={40} />{t.closeNowPlaying}</span>
+            <span className="cvx"><Icon name="expand_more" size={40} />{t.closeNowPlaying}</span>
           </button>
           <div className="mt">
             {p.album && <span className="t-cap">{t.npCap(p.album.title, p.album.year)}</span>}

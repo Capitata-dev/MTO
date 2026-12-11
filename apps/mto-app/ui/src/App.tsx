@@ -1,7 +1,7 @@
 // 画面の骨組み（新しい構成）。上のバー（ロゴ・検索・設定）、真ん中にホーム（ほかの画面もここに出す）、
 // 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave } from "./motion";
+import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave, playerArrive, playerBack, playerLeave, playerOpen } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
 import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
@@ -45,8 +45,8 @@ type View =
   | { kind: "playlist"; id: string }
   | { kind: "list"; title: string; keys: string[] }
   | { kind: "mix"; title: string; ids: string[]; shuffle: boolean }
-  /** from：閉じたときに戻る画面（アルバムの再生ボタンから開いたとき）。 */
-  | { kind: "now"; from?: View }
+  /** from：開く前の画面。再生中の画面はその上にせり上がり、閉じるとそこへ戻る（画面の移り方の板の 3）。 */
+  | { kind: "now"; from: View }
   | { kind: "artist"; name: string; from: View };
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
@@ -75,14 +75,20 @@ export function App() {
   const [sync, setSync] = useState<SyncState | null>(null);
   const [registering, setRegistering] = useState<{ device: DeviceView; mode: "new" | "edit" } | null>(null);
   const [view, setViewRaw] = useState<View>({ kind: "albums" });
-  // 画面を移るときの動き：一覧とアルバムの間はコンティニュアム、ほかはターンスタイル（motion.ts）。
+  // 画面を移るときの動き：一覧とアルバムの間はコンティニュアム、再生中の画面は下のバーから広がり縮む、ほかはターンスタイル（motion.ts）。
   const viewRef = useRef(view);
   viewRef.current = view;
-  const moving = useRef<"turn" | "open" | "back" | null>(null);
+  const moving = useRef<"turn" | "open" | "back" | "np-open" | "np-close" | null>(null);
   const setView = (v: View) => {
     const cur = viewRef.current;
     if (pageKey(cur) !== pageKey(v)) {
-      if (v.kind === "album" && cur.kind === "albums") {
+      if (v.kind === "now") {
+        playerOpen();
+        moving.current = "np-open";
+      } else if (cur.kind === "now") {
+        playerLeave();
+        moving.current = "np-close";
+      } else if (v.kind === "album" && cur.kind === "albums") {
         albumOpen(v.key);
         moving.current = "open";
       } else if (cur.kind === "album" && v.kind === "albums") {
@@ -98,6 +104,15 @@ export function App() {
   useLayoutEffect(() => {
     const m = moving.current;
     moving.current = null;
+    if (m === "np-open") {
+      const root = document.querySelector<HTMLElement>(".stg");
+      if (root) playerArrive(root);
+      return;
+    }
+    if (m === "np-close") {
+      playerBack();
+      return;
+    }
     const main = document.querySelector<HTMLElement>("main.main");
     if (!m || !main) return;
     if (m === "turn") pageEnter(main);
@@ -830,7 +845,7 @@ export function App() {
             covers={covers}
             source={playFrom ?? library?.albums.find((a) => a.key === player.album_key)?.title ?? null}
             onChange={setPlayer}
-            onClose={() => (view.from ? setView(view.from) : home())}
+            onClose={() => setView(view.from)}
             onOpenAlbum={(key) => setView({ kind: "album", key })}
             onOpenArtist={(name) => setView({ kind: "artist", name, from: view })}
             onTrackMenu={trackMenu}
@@ -936,16 +951,9 @@ export function App() {
             onAddToPlaylist={(e) => playlistMenuFor(e, openAlbum.key)}
             onMenu={(e, id, title) => (id ? trackMenu(e, id, title) : albumMenu(e, openAlbum.key))}
             onProps={(id, title) => setPropsOf(id ? { album: null, ids: [id], title } : { album: openAlbum.key, ids: [], title })}
-            onPlay={(i, full) => {
+            onPlay={(i) => {
               setPlayFrom(openAlbum.title);
-              const from = view;
-              void api
-                .playerPlay(openAlbum.key, [], i)
-                .then((p) => {
-                  setPlayer(p);
-                  if (full) setView({ kind: "now", from });
-                })
-                .catch(console.error);
+              void api.playerPlay(openAlbum.key, [], i).then(setPlayer).catch(console.error);
             }}
             playingId={player?.id ?? null}
           />
@@ -1123,7 +1131,7 @@ export function App() {
         )}
       </div>
 
-      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now" })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
+      {view.kind !== "now" && <PlayBar view={player} cover={player?.album_key ? covers[player.album_key] : null} upsample={settings?.playback?.upsample ?? null} onChange={setPlayer} onOpen={() => setView({ kind: "now", from: view })} onUpsampling={() => setView({ kind: "settings", start: "playback" })} />}
 
       <Pops
         pops={cdStatus && view.kind !== "cd" && view.kind !== "albums" && !cdPopHidden ? [...pops, { kind: "cd", key: "cd" }] : pops}

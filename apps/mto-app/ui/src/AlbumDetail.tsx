@@ -8,6 +8,7 @@ import { useTint } from "./NowPlaying";
 import { Icon, IconButton, Message, ttlClass, useFade } from "./ui";
 import { t } from "./text";
 import { startDrag } from "./drag";
+import { flyToBar } from "./motion";
 
 export function AlbumDetail(props: {
   album: AlbumView;
@@ -19,8 +20,7 @@ export function AlbumDetail(props: {
   /** Alt+Enter（プロパティ）。 */
   onProps: (trackId: string | null, title: string) => void;
   /** アルバムの曲順で、index の曲から再生する。 */
-  /** full：再生ボタンから。全画面の再生へ移る。 */
-  onPlay: (index: number, full?: boolean) => void;
+  onPlay: (index: number) => void;
   onShuffle: (ids: string[]) => void;
   onAddToPlaylist: (e: React.MouseEvent) => void;
   playingId: string | null;
@@ -72,7 +72,10 @@ export function AlbumDetail(props: {
             <button type="button" className="art lnk" onClick={() => props.onOpenArtist?.(album.artist)}>{album.artist}</button>
             <span className="t-sub sub1 tnum">{meta}</span>
             <div className="row2">
-              <button type="button" className="c-btn primary large" disabled={!detail?.tracks.length} onClick={() => props.onPlay(0, true)}>
+              <button type="button" className="c-btn primary large" disabled={!detail?.tracks.length} onClick={() => {
+                flyToBar(document.querySelector<HTMLElement>("[data-cover]"));
+                props.onPlay(0);
+              }}>
                 <Icon name="play_arrow" />
                 {t.play}
               </button>
