@@ -72,7 +72,7 @@ export function Artist(p: ArtistProps) {
       <div className={top.length > 0 ? "acols" : "acols one"}>
         {top.length > 0 && (
           <section className="atop" aria-label={t.mostPlayed}>
-            <h2 className="t-title">{t.mostPlayed}</h2>
+            <h2 className="rt">{t.mostPlayed}</h2>
             {top.map((s, i) => (
               <div
                 key={s.id}
@@ -108,7 +108,7 @@ export function Artist(p: ArtistProps) {
         )}
         <section className="row">
           <div className="rh">
-            <h2 className="t-title">{t.albums}</h2>
+            <h2 className="rt">{t.albums}</h2>
             <span className="t-sub tnum">{t.albumsN2(count(albums.length))}</span>
           </div>
           <div className={top.length > 0 ? "strip" : "grid"}>

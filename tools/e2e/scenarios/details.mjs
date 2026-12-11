@@ -111,4 +111,30 @@ export default async function (t) {
     check(long.on && long.anim === "mq", "長い曲名は流れる", long);
     await t.press("Escape");
   });
+
+  await step("シャッフルを押すと、再生待ちの並びがその場で入れ替わる。「次に再生」の曲は先頭のまま", async () => {
+    await t.evaluate(`mto.invoke("player_set_shuffle", { on: false })`);
+    await t.evaluate(`mto.invoke("player_play", { album: "Various Artists/Test Soundtrack", ids: [], start: 0 })`);
+    await t.sleep(300);
+    await hold();
+    await t.evaluate(`mto.invoke("player_play_next", { album: "Mio/Hi-Res Sketches", ids: [] })`);
+    await t.evaluate(`mto.click("再生中の画面を開く")`);
+    await t.waitFor(`document.querySelectorAll(".qc2 .qr2:not(.auto)").length >= 8`, 5000);
+    await t.sleep(600);
+    const rows = () => t.evaluate(`[...document.querySelectorAll(".qc2 .qr2:not(.auto) .t")].map((x) => x.innerText)`);
+    const before = await rows();
+    await t.evaluate(`(() => { [...document.querySelectorAll(".stg button")].find((x) => x.getAttribute("aria-label") === "シャッフル").click(); return true; })()`);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p.shuffle)`, 3000);
+    await t.sleep(500);
+    const after = await rows();
+    check(JSON.stringify(after) !== JSON.stringify(before), "並びが変わった", { before, after });
+    check(after[0] === before[0], "今の曲はそのまま", { before: before[0], after: after[0] });
+    check(JSON.stringify(after.slice(1, 3)) === JSON.stringify(["Sketch 1", "Sketch 2"]), "次に再生の曲は先頭のまま", after.slice(0, 4));
+    check(JSON.stringify([...after].sort()) === JSON.stringify([...before].sort()), "曲は増えも減りもしない", { before, after });
+    await t.evaluate(`(() => { [...document.querySelectorAll(".stg button")].find((x) => x.getAttribute("aria-label") === "シャッフル").click(); return true; })()`);
+    await t.waitFor(`mto.invoke("player_state").then((p) => !p.shuffle)`, 3000);
+    await t.sleep(500);
+    check(JSON.stringify(await rows()) === JSON.stringify(before), "切ると元の並び", { before, now: await rows() });
+    await t.press("Escape");
+  });
 }

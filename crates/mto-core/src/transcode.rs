@@ -412,7 +412,8 @@ mod tests {
             let p = dir.join(name);
             std::fs::write(&p, vec![0u8; 100]).unwrap();
             let f = std::fs::File::options().append(true).open(&p).unwrap();
-            f.set_modified(now - Duration::from_secs(100 - i as u64 * 10)).unwrap();
+            f.set_modified(now - Duration::from_secs(100 - i as u64 * 10))
+                .unwrap();
         }
         std::fs::write(dir.join("d.flac.part"), vec![0u8; 50]).unwrap();
         assert_eq!(TranscodeCache::size_of_dir(&dir), 300);

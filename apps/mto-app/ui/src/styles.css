@@ -26,14 +26,14 @@
 
 * { box-sizing: border-box; }
 /* スクロールバーは細く、面と同じ半透明の白で。 */
-/* スクロールバーはどこにも出さない。続きがある側の端をフェードさせる（edgefade.ts が .edge・.ft・.fb を付ける）。 */
+/* スクロールバーはどこにも出さない。続きがある側の端をフェードさせる（edgefade.ts が .efade・.ft・.fb を付ける）。 */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
 @property --ft { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --fb { syntax: "<length>"; inherits: false; initial-value: 0px; }
-.edge { --fade: 56px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); transition: --ft 120ms linear, --fb 120ms linear; }
-.edge.ft { --ft: var(--fade); }
-.edge.fb { --fb: var(--fade); }
+.efade { --fade: 56px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); transition: --ft 120ms linear, --fb 120ms linear; }
+.efade.ft { --ft: var(--fade); }
+.efade.fb { --fb: var(--fade); }
 html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
@@ -444,7 +444,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .home .now .acts { display: flex; flex-direction: column; gap: 8px; align-items: stretch; width: 136px; }
 .home .row { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
 .home .rh { display: flex; align-items: baseline; gap: 12px; }
-.home .rh > .rt { font-size: 28px; font-weight: 200; line-height: 32px; letter-spacing: 0.01em; }
+.rt { margin: 0; font-size: 28px; font-weight: 200; line-height: 32px; letter-spacing: 0.01em; }
 .home .rh > .c-btn.text { margin-left: auto; height: 32px; margin-block: -4px; font-size: 12px; }
 .home .rh > .end { margin-left: auto; align-self: center; }
 /* 横に流れる列：右の端は背景へフェード（続きは「すべて見る」） */
@@ -463,9 +463,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* ---- 下の再生のバー：上の境目の線が再生位置 ---- */
 .pb { height: 56px; flex-shrink: 0; position: relative; display: grid; grid-template-columns: minmax(0, 380px) 1fr minmax(0, 380px); align-items: center; background: var(--panel); }
 /* 再生位置の線。見えるのは上の端の 2 px だけで、押せる範囲は上下に 5 px ずつ足した 12 px。触れると 4 px とつまみ。 */
-.pb > .edge { position: absolute; z-index: 1; left: 0; right: 0; top: -5px; height: 12px; cursor: pointer; background: linear-gradient(var(--silver), var(--silver)) 0 5px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 0 5px / 100% 2px no-repeat; }
-.pb > .edge:hover, .pb > .edge:focus-visible { background-position: 0 4px, 0 4px; background-size: var(--p) 4px, 100% 4px; }
-.pb > .edge:hover::before, .pb > .edge:focus-visible::before { content: ""; position: absolute; left: var(--p); top: 0; width: 12px; height: 12px; margin-left: -6px; background: var(--text); }
+.pb > .edge { position: absolute; z-index: 1; left: 0; right: 0; top: -16px; height: 24px; cursor: pointer; background: linear-gradient(var(--silver), var(--silver)) 0 16px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 0 16px / 100% 2px no-repeat; }
+.pb > .edge:hover, .pb > .edge:focus-visible { background-position: 0 15px, 0 15px; background-size: var(--p) 4px, 100% 4px; }
+.pb > .edge:hover::before, .pb > .edge:focus-visible::before { content: ""; position: absolute; left: var(--p); top: 11px; width: 12px; height: 12px; margin-left: -6px; background: var(--text); }
 .pb > .sg { display: flex; align-items: center; gap: 12px; align-self: end; height: 49px; padding: 0 0 7px 24px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pb > .sg > i { width: 36px; height: 36px; flex-shrink: 0; display: block; background: var(--f1) center / cover no-repeat; }
 .pb > .sg > .tx { min-width: 0; display: flex; flex-direction: column; }
@@ -502,8 +502,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .sk2 > span:last-child { text-align: right; }
 /* 線は 2 px、押せる範囲は 24 px。触れると 4 px にして、つまみを 12 px の四角に。 */
 .sk2 .bar { height: 24px; position: relative; cursor: pointer; background: linear-gradient(var(--text), var(--text)) 0 11px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) 0 11px / 100% 2px no-repeat; }
-.sk2 .bar:hover, .sk2 .bar:focus-visible { background-position: 0 10px, 0 10px; background-size: var(--p) 4px, 100% 4px; }
-.sk2 .bar i { position: absolute; left: var(--p); top: 6px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); }
+.sk2 .bar:hover, .sk2 .bar:focus-visible { background-position: 0 15px, 0 15px; background-size: var(--p) 4px, 100% 4px; }
+.sk2 .bar i { position: absolute; left: var(--p); top: 11px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); }
 .sk2 .bar:hover i, .sk2 .bar:focus-visible i { width: 12px; margin-left: -6px; }
 .ct2 { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
 .ct2 .mid { display: flex; align-items: center; gap: 16px; }
@@ -862,3 +862,6 @@ button.alb:focus-visible > .cv, button.alb:focus-visible > .mx4, button.alb:focu
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .mq.mq-on .mq-in { animation: none; } }
 .sr .ar1 .ic { display: grid; place-items: center; width: 32px; height: 32px; color: var(--text-2); }
 .sep { opacity: 0.6; }
+
+/* 押せる範囲は 24 px 角より小さくしない（「操作の決まり」）。短い名前のリンクも同じ。 */
+button.lnk { min-width: 24px; }

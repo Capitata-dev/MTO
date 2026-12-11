@@ -149,12 +149,37 @@ impl Queue {
             return;
         }
         self.shuffle = on;
-        let cur = self.order.get(self.pos).copied();
+        if self.order.is_empty() {
+            return;
+        }
+        // 今の曲はそのまま。「次に再生」で入れた曲は、どちらのときも今の曲のすぐあとに入れた順で残す。
+        // 外した曲は戻さない（今の列にある曲だけを並べ直す）。
+        let cur = self.order[self.pos];
+        let (mut next, mut others): (Vec<usize>, Vec<usize>) = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| i != cur)
+            .partition(|&i| self.next[i]);
+        next.sort_unstable();
+        others.sort_unstable();
         if on {
-            self.mix_after_current();
+            // 今の曲を先頭に、次に再生の曲、残りは混ぜる。
+            self.order = vec![cur];
+            self.order.append(&mut next);
+            let from = self.order.len();
+            self.order.append(&mut others);
+            self.mix_from(from);
+            self.pos = 0;
         } else {
-            self.order = (0..self.items.len()).collect();
-            self.pos = cur.unwrap_or(0);
+            // 元の並びに戻す。今の曲より前の曲は前に、あとの曲はあとに。
+            let before: Vec<usize> = others.iter().copied().filter(|&i| i < cur).collect();
+            let after: Vec<usize> = others.iter().copied().filter(|&i| i > cur).collect();
+            self.pos = before.len();
+            self.order = before;
+            self.order.push(cur);
+            self.order.append(&mut next);
+            self.order.extend(after);
         }
     }
 
@@ -376,5 +401,23 @@ mod tests {
         let first_of_next_round = q.advance().unwrap().to_string();
         assert_ne!(last, first_of_next_round);
         assert_eq!(q.in_order().len(), 5);
+    }
+
+    #[test]
+    fn shuffle_keeps_play_next_first_and_removed_songs_out() {
+        let mut q = Queue::new(99);
+        q.play(ids(10), 0);
+        q.play_next(vec!["x".into(), "y".into()]);
+        assert!(q.remove(5)); // t4 を外す（列は t1 x y t2 t3 t4 …）
+        q.set_shuffle(true);
+        assert_eq!(&q.in_order()[..3], ["t1", "x", "y"]);
+        assert!(!q.in_order().contains(&"t4"));
+        q.set_shuffle(false);
+        assert_eq!(
+            q.in_order(),
+            [
+                "t1", "x", "y", "t2", "t3", "t5", "t6", "t7", "t8", "t9", "t10"
+            ]
+        );
     }
 }

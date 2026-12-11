@@ -910,7 +910,8 @@ export function App() {
               {!!status?.next_tracks && <span className="tnum dim3">{t.chipAdds(count(status.next_tracks))}</span>}
             </button>
           )}
-          <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => setView({ kind: "settings" })} />
+          {/* 開いている画面のボタン（下に印が付く）をもう一度押すと、その画面を閉じて来た画面へ戻る。 */}
+          <IconButton icon="settings" label={t.settings} on={view.kind === "settings"} onClick={() => (view.kind === "settings" ? back() : setView({ kind: "settings" }))} />
           <WindowButtons />
         </div>
       </header>

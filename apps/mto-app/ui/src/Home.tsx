@@ -101,7 +101,7 @@ export function Home(p: HomeProps) {
         {known.length > 0 && (
           <section className="row">
             <div className="rh">
-              <h2 className="t-title">{t.allAlbums}</h2>
+              <h2 className="rt">{t.allAlbums}</h2>
               <span className="t-sub tnum">{t.albumsScanning(count(known.length))}</span>
             </div>
             <div className="grid">
@@ -131,7 +131,7 @@ export function Home(p: HomeProps) {
         {p.library.albums.length > 0 && (
           <section className="row gone" aria-hidden="true">
             <div className="rh">
-              <h2 className="t-title">{t.allAlbums}</h2>
+              <h2 className="rt">{t.allAlbums}</h2>
               <span className="t-sub tnum">{t.albumsN2(count(p.library.albums.length))}</span>
             </div>
             <div className="grid">
@@ -226,7 +226,7 @@ export function Home(p: HomeProps) {
 
       <section className="row">
         <div className="rh">
-          <h2 className="t-title">{t.allAlbums}</h2>
+          <h2 className="rt">{t.allAlbums}</h2>
           <span className="t-sub tnum">{t.allAlbumsSub(count(all.length), count(totalSongs))}</span>
           <span className="end">
             <Select<Sort>

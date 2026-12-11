@@ -33,7 +33,7 @@ export function NowPlaying(p: NowPlayingProps) {
   const v = p.view;
   const run = (x: Promise<PlayerView | null>) => void x.then((r) => r && p.onChange(r)).catch(console.error);
   const [queueOpen, setQueueOpen] = useState(true);
-  const queue = useQueue(v.id);
+  const queue = useQueue(v.id, v.shuffle, v.repeat);
   const cover = v.album_key ? p.covers[v.album_key] : null;
   const tint = useTint(cover);
 
@@ -126,7 +126,8 @@ function fmtKhz(r: number): string {
 }
 
 /** 再生待ち。曲が替わったら取り直す。 */
-function useQueue(id: string | null) {
+// 曲が変わったとき、シャッフルやリピートを切り替えたときに読み直す（シャッフルで次の曲の並びが変わる）。
+function useQueue(id: string | null, shuffle: boolean, repeat: Repeat) {
   const [view, set] = useState<QueueView | null>(null);
   useEffect(() => {
     let alive = true;
@@ -134,7 +135,7 @@ function useQueue(id: string | null) {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, shuffle, repeat]);
   return { view, set };
 }
 

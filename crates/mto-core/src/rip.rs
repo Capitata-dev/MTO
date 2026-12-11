@@ -174,7 +174,10 @@ impl WavWriter {
 
     /// CD から読んだままのバイト列（16bit リトルエンディアン、左右交互）を足す。
     pub fn write(&mut self, pcm: &[u8]) -> io::Result<()> {
-        self.out.as_mut().expect("書き終えたあとは書かない").write_all(pcm)
+        self.out
+            .as_mut()
+            .expect("書き終えたあとは書かない")
+            .write_all(pcm)
     }
 
     /// 書き終えて本当の名前にする。

@@ -275,7 +275,17 @@ mod tests {
     #[test]
     fn multi_disc_can_split_folders() {
         let t = tags(Some("A"), None, Some("Box"), Some("Song"), Some(5), Some(2));
-        let p = device_path(&t, "x", "flac", true, &LayoutOptions { split_discs: true, ..Default::default() }).join("/");
+        let p = device_path(
+            &t,
+            "x",
+            "flac",
+            true,
+            &LayoutOptions {
+                split_discs: true,
+                ..Default::default()
+            },
+        )
+        .join("/");
         assert_eq!(p, "A/Box/Disc 2/05 Song.flac");
     }
 
@@ -339,8 +349,18 @@ mod tests {
 
     #[test]
     fn album_and_flat_layouts() {
-        let t = tags(Some("A"), Some("A feat. B"), Some("Box"), Some("Song"), Some(5), Some(2));
-        let o = |folders| LayoutOptions { folders, ..Default::default() };
+        let t = tags(
+            Some("A"),
+            Some("A feat. B"),
+            Some("Box"),
+            Some("Song"),
+            Some(5),
+            Some(2),
+        );
+        let o = |folders| LayoutOptions {
+            folders,
+            ..Default::default()
+        };
         assert_eq!(
             device_path(&t, "x", "flac", true, &o(FolderLayout::Album)).join("/"),
             "Box/2-05 Song.flac"

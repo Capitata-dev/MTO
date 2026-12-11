@@ -910,8 +910,17 @@ pub fn player_set_shuffle(player: State<'_, PlayerState>, on: bool) -> Res<Optio
     };
     {
         let mut ctl = shared.ctl.lock().unwrap();
+        // 先読みしていた次の曲を捨て、聞こえている曲に位置を戻してから混ぜる。
         resync(&shared, &mut ctl);
         ctl.queue.set_shuffle(on);
+        // 混ぜると今の曲の並びの位置が変わるので、聞こえている曲の印も新しい位置に合わせる。
+        let p = ctl.queue.position();
+        let cur = ctl.queue.current().map(str::to_string);
+        for m in ctl.marks.iter_mut() {
+            if Some(&m.id) == cur.as_ref() {
+                m.queue_pos = p;
+            }
+        }
     }
     Ok(Some(shared.view()))
 }

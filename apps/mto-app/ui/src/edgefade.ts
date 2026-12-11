@@ -4,7 +4,8 @@
 // 欄ごとに付け忘れないよう、スクロールする要素（overflow-y が auto か scroll）を自分で見つけて付ける。
 // ダイアログの箱そのものは除く（箱の縁が消えて見えるため。中の欄には付く）。
 
-const SKIP = ".c-dialog";
+// アルバムの左の欄（ジャケット・名前・再生ボタン）も除く。端のフェードが再生ボタンにかかるため。
+const SKIP = ".c-dialog, .pg .hero";
 const scrollers = new Set<HTMLElement>();
 
 function isScroller(el: Element): boolean {
@@ -30,7 +31,7 @@ const ro = new ResizeObserver((entries) => {
 function add(el: HTMLElement) {
   if (scrollers.has(el)) return;
   scrollers.add(el);
-  el.classList.add("edge");
+  el.classList.add("efade");
   ro.observe(el);
   update(el);
 }
@@ -69,7 +70,7 @@ export function installEdgeFade() {
         else if (!now && scrollers.has(el)) {
           scrollers.delete(el);
           ro.unobserve(el);
-          el.classList.remove("edge", "ft", "fb");
+          el.classList.remove("efade", "ft", "fb");
         }
       } else {
         for (const n of r.addedNodes) if (n instanceof Element) later(n);

@@ -180,14 +180,29 @@ export function albumBack(key: string) {
 let backScroll: number | null = null;
 
 /** 開いた（戻った）あとに呼ぶ。押したジャケットが、そのまま新しい場所へ移る。ほかはあとから現れる。 */
-export function albumArrive(root: HTMLElement, isOpen: boolean) {
+export function albumArrive(root: HTMLElement, isOpen: boolean, tries = 0) {
   const from = cont;
   cont = null;
-  if (!isOpen && backScroll !== null) restoreScroll(root, backScroll);
+  const y = backScroll;
+  if (!isOpen && y !== null && tries === 0) restoreScroll(root, y);
   backScroll = null;
   const target = isOpen
     ? root.querySelector<HTMLElement>("[data-cover]")
     : from && (cards(from.key)[from.nth] ?? cards(from.key)[0])?.querySelector<HTMLElement>(".cv");
+  // 戻り先のカードがまだ並んでいない（一覧があとから描かれる）ときは、描かれるまで数フレーム待つ。
+  // 待つ間は画面を隠しておき、文字が先に出ないようにする。
+  // スクロールの位置がまだ戻りきっていない（下のほうのカード）ときも同じ。戻る前に測ると画面の外と見て、ただのフェードになる。
+  const scrolling = !isOpen && y !== null && Math.abs(root.scrollTop - y) > 1;
+  if (from && (!target || scrolling) && !reducedMotion() && tries < 30) {
+    root.style.opacity = "0";
+    requestAnimationFrame(() => {
+      cont = from;
+      backScroll = y;
+      albumArrive(root, isOpen, tries + 1);
+    });
+    return;
+  }
+  root.style.opacity = "";
   const box = root.getBoundingClientRect();
   if (reducedMotion() || !from || !target || !visibleIn(target.getBoundingClientRect(), box)) {
     fadeIn(root);
@@ -205,18 +220,43 @@ export function albumArrive(root: HTMLElement, isOpen: boolean) {
   );
   lift(target, a);
   // 動くジャケットのほか（名前・操作・ほかのカード）は、ジャケットが着いてから薄く現れる。
-  const keep = isOpen ? target : target.closest<HTMLElement>("[data-album]");
-  const sel = isOpen ? ":scope > .backbar, .pg > *, .hero > *" : ":scope > *, [data-album]";
-  const parts = [...root.querySelectorAll<HTMLElement>(sel)].filter((p) => !p.contains(keep) && !keep?.contains(p));
-  for (const p of parts) {
-    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: CONT_MS, easing: "linear", fill: "backwards" });
-  }
+  // 動くジャケットから画面の外側までたどり、途中のすべての兄弟（見出し・ほかのカード・名前・曲の一覧）を隠す。
+  // 同じ区切りの見出し（「最近追加したアルバム」など）も漏らさない。
+  const keep = isOpen ? target : target.closest<HTMLElement>("[data-album]") ?? target;
+  settleOthers(root, keep, CONT_MS);
   if (!isOpen) {
     // 戻ったジャケットの名前も、ジャケットが着いてから出す。
     for (const c of keep?.querySelectorAll<HTMLElement>(":scope > :not(.cv)") ?? []) {
       c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: CONT_MS, easing: "linear", fill: "backwards" });
     }
   }
+}
+
+/** 動く物（keep）のほかを、着く（ms たつ）まで隠し、着いてから薄く出す。動いている間にあとから入ってきた要素
+ *  （読み込みの遅い曲の一覧など）も同じように隠す。 */
+function settleOthers(root: HTMLElement, keep: HTMLElement | null, ms: number) {
+  const start = performance.now();
+  const hide = (el: HTMLElement) => {
+    const left = Math.max(0, ms - (performance.now() - start));
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: left, easing: "linear", fill: "backwards" });
+  };
+  for (const p of keep ? othersOf(root, keep) : [...root.children].filter((c): c is HTMLElement => c instanceof HTMLElement)) hide(p);
+  const mo = new MutationObserver((recs) => {
+    for (const r of recs) for (const n of r.addedNodes) if (n instanceof HTMLElement && !(keep && (n.contains(keep) || keep.contains(n)))) hide(n);
+  });
+  mo.observe(root, { childList: true, subtree: true });
+  window.setTimeout(() => mo.disconnect(), ms);
+}
+
+/** el から root までの途中にある、el の側でない要素（兄弟）をすべて。 */
+function othersOf(root: HTMLElement, el: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (let n: HTMLElement | null = el; n && n !== root; n = n.parentElement) {
+    const up: HTMLElement | null = n.parentElement;
+    if (!up) break;
+    for (const c of Array.from(up.children)) if (c !== n && c instanceof HTMLElement) out.push(c);
+  }
+  return out;
 }
 
 // ---- 11 下のバーから再生中へ（画面の移り方の板の 3） ----
@@ -258,9 +298,8 @@ export function playerArrive(root: HTMLElement) {
   root.animate([{ clipPath: `inset(${top}px 0 ${bottom}px 0)` }, { clipPath: "inset(0 0 0 0)" }], { duration: NP_OPEN_MS, easing: EASE_IO });
   const cv = root.querySelector<HTMLElement>(".hro .cv");
   if (cv && from.cover) lift(cv, flyRect(cv, from.cover, cv.getBoundingClientRect(), NP_OPEN_MS));
-  for (const p of root.querySelectorAll<HTMLElement>(".mt, .hd2")) {
-    p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: NP_OPEN_MS, easing: "linear", fill: "backwards" });
-  }
+  // ジャケットのほか（曲名・操作・再生待ち）は、広がり終わってから出す。
+  settleOthers(root, cv && from.cover ? cv : null, NP_OPEN_MS);
 }
 
 /** 再生中の画面を閉じる直前に呼ぶ。今の画面の写しを残しておく。 */
@@ -299,7 +338,8 @@ export function playerBack() {
   const gcv = g.node.querySelector<HTMLElement>(".hro .cv");
   const bcv = bar.querySelector<HTMLElement>(".sg i");
   if (gcv && bcv && g.cover) flyRect(gcv, bcv.getBoundingClientRect(), g.cover, NP_CLOSE_MS, true);
-  bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NP_CLOSE_MS * 0.4, delay: NP_CLOSE_MS * 0.6, easing: "linear", fill: "backwards" });
+  // バーの曲名や操作は、ジャケットがバーに着いてから出す。
+  bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: NP_CLOSE_MS, easing: "linear", fill: "backwards" });
   a.finished.then(g.remove, g.remove);
 }
 

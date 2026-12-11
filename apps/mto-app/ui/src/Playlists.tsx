@@ -72,7 +72,7 @@ export function Playlists(props: {
     <main className="main" style={{ gap: 28 }}>
       <div className="h8" style={{ justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
         <div className="h8" style={{ alignItems: "baseline", gap: 12 }}>
-          <h1 className="t-title">{t.playlists}</h1>
+          <h1 className="rt">{t.playlists}</h1>
           {props.lists && <span className="t-sub tnum">{t.playlistsCount(count(lists.length))}</span>}
         </div>
         <div className="h8">
