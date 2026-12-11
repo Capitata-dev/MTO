@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Serves the MTO file protocol, version 1 (docs/aoa-route.md), on an introduced link.
+ * Serves the MTO file protocol, version 2 (docs/aoa-route.md), on an introduced link.
  *
  * One request per stream: the first DATA frame on a new stream is the request header
  * (JSON), more DATA frames are the body (`write` only), END closes the request. The
@@ -22,7 +22,17 @@ class FileServer(
     private val info: () -> JSONObject,
     private val askConsent: (List<android.net.Uri>) -> Boolean,
     private val onActivity: (String) -> Unit,
+    /** `hello`: the PC's name in, whether to sync now out (waits for the countdown). */
+    private val hello: (String) -> Boolean = { true },
+    /** `status`: the progress in, whether the user pressed "中止" out. */
+    private val status: (JSONObject) -> Boolean = { false },
+    /** `consent` is about to ask: songs to replace and to delete. */
+    private val onConsent: (Int, Int) -> Unit = { _, _ -> },
 ) {
+    /** Writes and removes refused for consent since the last `consent`. */
+    private var replaceAsked = 0
+    private var deleteAsked = 0
+
     private class Request(val stream: UInt, val header: JSONObject) {
         var writer: Writer? = null
         var error: FileOpException? = null
@@ -65,6 +75,7 @@ class FileServer(
                     onActivity(path.joinToString("/"))
                     req.writer = store(path).beginWrite(path, header.getLong("size"), header.getString("sha256"))
                 } catch (e: FileOpException) {
+                    if (e.kind == ErrorKind.NeedsConsent) replaceAsked++
                     req.error = e
                 } catch (e: Exception) {
                     req.error = FileOpException(ErrorKind.BadRequest, e.message ?: "bad write request")
@@ -152,15 +163,25 @@ class FileServer(
                 val path = path(h)
                 if (path.isEmpty()) throw FileOpException(ErrorKind.Denied, "cannot remove the top")
                 onActivity(path.joinToString("/"))
-                store(path).remove(path)
+                try {
+                    store(path).remove(path)
+                } catch (e: FileOpException) {
+                    if (e.kind == ErrorKind.NeedsConsent) deleteAsked++
+                    throw e
+                }
                 ok(JSONObject()) to null
             }
             "consent" -> {
                 val uris = music.needsConsent.toList()
+                if (uris.isNotEmpty()) onConsent(replaceAsked, deleteAsked)
+                replaceAsked = 0
+                deleteAsked = 0
                 val granted = uris.isNotEmpty() && askConsent(uris)
                 if (granted) music.needsConsent.clear()
                 ok(JSONObject().put("asked", uris.size).put("granted", granted)) to null
             }
+            "hello" -> ok(JSONObject().put("go", hello(h.optString("pc")))) to null
+            "status" -> ok(JSONObject().put("cancel", status(h))) to null
             else -> throw FileOpException(ErrorKind.BadRequest, "unknown op: ${h.optString("op")}")
         }
     }
@@ -201,6 +222,6 @@ class FileServer(
 
     companion object {
         const val MARKER_DIR = ".mto"
-        const val PROTOCOL = 1
+        const val PROTOCOL = 2
     }
 }

@@ -29,16 +29,41 @@ import java.net.SocketTimeoutException
  * Holds the AOA link while the PC syncs, as a foreground service (type connectedDevice),
  * so the sync goes on with the screen off or another app in front.
  *
- * The notification texts are placeholders until the phone app's screens are designed.
+ * The notification follows [Status] (design/ui-text.md, "通知").
  */
 class SyncService : Service() {
     @Volatile private var worker: Thread? = null
+    private lateinit var prefs: Prefs
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val onState: (State) -> Unit = { s ->
+        ticker.removeCallbacksAndMessages(null)
+        update(s)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+    }
+
+    override fun onDestroy() {
+        Status.unlisten(onState)
+        ticker.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Buttons in the notification.
+        when (intent?.action) {
+            ACTION_SKIP -> { Status.skip(); return START_NOT_STICKY }
+            ACTION_GO -> { Status.syncNow(); return START_NOT_STICKY }
+            ACTION_CANCEL -> { Status.cancel(); return START_NOT_STICKY }
+        }
         try {
-            startForeground(NOTIFY_LINK, notification(getString(R.string.notify_connected)), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            startForeground(NOTIFY_LINK, build(Status.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            Status.unlisten(onState)
+            Status.listen(onState)
         } catch (e: Exception) {
             Log.e(TAG, "cannot start foreground service", e)
             stopSelf()
@@ -96,7 +121,44 @@ class SyncService : Service() {
                     opened.use { link ->
                         val hello = link.accept()
                         Log.i(TAG, "handshake done (${hello.app} v${hello.protocol})")
-                        FileServer(link, music, private, ::info, ::askConsent) { Log.d(TAG, it) }.serve()
+                        var pc = prefs.pc ?: "PC"
+                        var last: State = State.Idle
+                        FileServer(
+                            link, music, private, ::info, { uris ->
+                                val ok = askConsent(uris)
+                                Status.set(last)
+                                ok
+                            },
+                            onActivity = {
+                                Log.d(TAG, it)
+                                // A PC with the old protocol says no `hello`.
+                                if (Status.state == State.Idle) Status.set(State.Syncing(pc, 0, 0, null, emptyList()))
+                            },
+                            hello = { name ->
+                                pc = name.ifBlank { "PC" }
+                                prefs.pc = pc
+                                val go = Status.awaitGo(pc, prefs.delaySecs) { !watcher.detached }
+                                Status.set(State.Syncing(pc, 0, 0, null, emptyList()))
+                                go
+                            },
+                            status = { h ->
+                                val albums = Album.list(h.optJSONArray("albums"))
+                                val s = when (h.optString("state")) {
+                                    "done" -> State.Done(pc, System.currentTimeMillis(), h.optInt("added"), h.optInt("removed"), h.optLong("bytes"), albums)
+                                        .also { prefs.lastDone = it }
+                                    "canceled" -> State.Canceled(pc, h.optInt("done"), h.optInt("total"))
+                                    else -> State.Syncing(pc, h.optInt("done"), h.optInt("total"), if (h.isNull("left_secs")) null else h.optLong("left_secs"), albums)
+                                }
+                                last = s
+                                Status.set(s)
+                                val c = Status.cancelAsked
+                                Status.cancelAsked = false
+                                c
+                            },
+                            onConsent = { r, d -> Status.set(State.Consent(pc, r, d)) },
+                        ).serve()
+                        // The PC said BYE. A finished sync stays on the screen until the cable is pulled.
+                        if (Status.state !is State.Done && Status.state !is State.Canceled) Status.set(State.Idle)
                     }
                     failures = 0
                 } catch (e: SocketTimeoutException) {
@@ -118,6 +180,7 @@ class SyncService : Service() {
     }
 
     private fun finish() {
+        Status.set(State.Idle)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -146,6 +209,7 @@ class SyncService : Service() {
         val open = Intent(this, ConsentActivity::class.java)
             .putExtra(ConsentActivity.EXTRA_REQUEST, request)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        consentIntent = open
         try {
             startActivity(open)
         } catch (e: Exception) {
@@ -153,29 +217,93 @@ class SyncService : Service() {
         }
         val tap = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFY_CONSENT, notification(getString(R.string.notify_consent), CHANNEL_CONSENT, tap))
+        val st = Status.state as? State.Consent
+        nm.notify(
+            NOTIFY_CONSENT,
+            notification(
+                getString(R.string.notify_consent, uris.size),
+                st?.let { getString(R.string.consent_detail, it.replace, it.delete) },
+                CHANNEL_CONSENT, tap,
+                actions = listOf(Notification.Action.Builder(null, getString(R.string.consent_button), tap).build()),
+            ),
+        )
         val granted = wait.await(CONSENT_TIMEOUT_MS)
+        consentIntent = null
         nm.cancel(NOTIFY_CONSENT)
         return granted
     }
 
-    private fun notification(text: String, channel: String = CHANNEL_LINK, tap: PendingIntent? = null): Notification {
+    /** Shows [s] in the ongoing notification. The countdown is redrawn every second. */
+    private fun update(s: State) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFY_LINK, build(s))
+        if (s is State.Waiting && System.currentTimeMillis() < s.startsAt) {
+            ticker.postDelayed({ update(s) }, 1000)
+        }
+    }
+
+    private fun build(s: State): Notification {
+        fun action(label: Int, what: String) = Notification.Action.Builder(
+            null, getString(label),
+            PendingIntent.getService(this, what.hashCode(), Intent(this, SyncService::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE),
+        ).build()
+        return when (s) {
+            is State.Waiting -> {
+                val secs = ((s.startsAt - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
+                notification(getString(R.string.notify_waiting, secs), s.pc, actions = listOf(action(R.string.skip, ACTION_SKIP)))
+            }
+            is State.Skipped -> notification(getString(R.string.skip), getString(R.string.skipped_state).substringAfter(" · "), actions = listOf(action(R.string.sync_now, ACTION_GO)))
+            is State.Syncing -> {
+                val pct = if (s.total > 0) s.done * 100 / s.total else 0
+                val text = when {
+                    s.total == 0 -> s.pc
+                    s.leftSecs != null -> getString(R.string.progress_left, s.done, s.total, Fmt.left(this, s.leftSecs))
+                    else -> getString(R.string.progress, s.done, s.total)
+                }
+                notification(getString(R.string.notify_syncing, pct), text, actions = listOf(action(R.string.cancel, ACTION_CANCEL)), progress = if (s.total > 0) pct else -1)
+            }
+            is State.Consent -> notification(getString(R.string.notify_consent, s.replace + s.delete), getString(R.string.consent_detail, s.replace, s.delete))
+            is State.Done -> notification(getString(R.string.notify_done), doneDetail(s))
+            is State.Canceled -> notification(getString(R.string.canceled_state), getString(R.string.canceled_detail, s.done, s.total))
+            State.Idle -> notification(getString(R.string.connected), prefs.pc)
+        }
+    }
+
+    private fun doneDetail(s: State.Done): String {
+        val head = "+${s.added}${getString(R.string.songs_unit)} · ${Fmt.size(s.bytes)}"
+        return if (s.removed > 0) getString(R.string.done_detail, head, s.removed) else head
+    }
+
+    private fun notification(
+        title: String,
+        text: String?,
+        channel: String = CHANNEL_LINK,
+        tap: PendingIntent? = null,
+        actions: List<Notification.Action> = emptyList(),
+        progress: Int = -1,
+    ): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CHANNEL_CONSENT, getString(R.string.channel_consent), NotificationManager.IMPORTANCE_HIGH))
         val open = tap ?: PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(getString(R.string.app_name))
+            .setSmallIcon(R.drawable.ic_sync)
+            .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(channel == CHANNEL_LINK)
             .setOnlyAlertOnce(true)
+            .apply {
+                actions.forEach { addAction(it) }
+                if (progress >= 0) setProgress(100, progress, false)
+            }
             .build()
     }
 
     companion object {
         const val APP_ID = "dev.capitata.mto"
+        private const val ACTION_SKIP = "dev.capitata.mto.SKIP"
+        private const val ACTION_GO = "dev.capitata.mto.GO"
+        private const val ACTION_CANCEL = "dev.capitata.mto.CANCEL"
         private const val TAG = "MtoSync"
         private const val CHANNEL_LINK = "link"
         private const val CHANNEL_CONSENT = "consent"
@@ -185,6 +313,9 @@ class SyncService : Service() {
         /** Failed opens in a row before the service gives up. */
         private const val MAX_FAILURES = 5
         private const val RETRY_MS = 1000L
+
+        /** Opens Android's consent dialog while one is waiting (the screen's "確認…"). */
+        @Volatile var consentIntent: Intent? = null
 
         fun start(context: Context, accessory: UsbAccessory) {
             val i = Intent(context, SyncService::class.java).putExtra(UsbManager.EXTRA_ACCESSORY, accessory)

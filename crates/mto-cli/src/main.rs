@@ -550,6 +550,15 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         return Ok(());
     }
 
+    // AOA: スマホに「{n}秒後に同期を開始」を出し、「今回は同期しない」が選ばれたら止める。
+    let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+    if !storage.begin_sync(&pc_name)? {
+        println!("スマホで「今回は同期しない」が選ばれました。");
+        return Ok(());
+    }
+    // スマホで「中止」が押されたら止める。
+    let stopped = std::cell::Cell::new(false);
+    let mut reporter = sync::Reporter::new(&lib, &plan);
     let t = Instant::now();
     let mut save = |m: &Manifest| -> std::io::Result<()> {
         if !wireless {
@@ -571,27 +580,35 @@ fn sync_cmd(args: &[String]) -> Res<()> {
         &mut manifest,
         &plan,
         cache.as_ref(),
-        &|| false,
+        &|| stopped.get(),
         &mut save,
-        |p| match p {
-            Progress::Start {
-                index,
-                total,
-                dest,
-                bytes,
-                ..
-            } => {
-                println!(
-                    "[{}/{}] {}  {}",
-                    index + 1,
-                    total,
-                    dest.join("/"),
-                    mb(bytes)
-                );
+        |p| {
+            if let Some(r) = reporter.on(&p)
+                && storage.report_sync(&r)
+            {
+                println!("スマホで中止が押されました。");
+                stopped.set(true);
             }
-            Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
-            Progress::Failed { error, .. } => println!("    失敗: {error}"),
-            Progress::Done { .. } | Progress::Bytes { .. } => {}
+            match p {
+                Progress::Start {
+                    index,
+                    total,
+                    dest,
+                    bytes,
+                    ..
+                } => {
+                    println!(
+                        "[{}/{}] {}  {}",
+                        index + 1,
+                        total,
+                        dest.join("/"),
+                        mb(bytes)
+                    );
+                }
+                Progress::Encoding { tag, .. } => println!("    変換中: {tag}"),
+                Progress::Failed { error, .. } => println!("    失敗: {error}"),
+                Progress::Done { .. } | Progress::Bytes { .. } => {}
+            }
         },
     )?;
     let mut out = out;
@@ -655,6 +672,7 @@ fn sync_cmd(args: &[String]) -> Res<()> {
             out.failed = again.failed;
         }
     }
+    storage.report_sync(&reporter.finish(&out));
     let secs = t.elapsed().as_secs_f64();
     println!(
         "完了: 送った {} 曲（うち今回変換 {} 曲、置き換えて消した古いファイル {}、{}、{:.1} 秒、{:.1} MB/s） / 記録だけ足した {} 曲 / 失敗 {} 曲",

@@ -57,7 +57,7 @@ MediaStore では、アプリが自由に書き換えたり消したりできる
 
 実機でダイアログが気になると分かったら、スマホ側アプリの設定に「すべてのファイルへのアクセスを使う」を足す。オンにした人だけ、`MANAGE_EXTERNAL_STORAGE` を使って、ダイアログなしで MTP と同じ置き場所（いちばん上の `.mto/`）を使う。基本の形が動いてから決める。
 
-## ファイル操作の通信（MTO の約束、版 1）
+## ファイル操作の通信（MTO の約束、版 2）
 
 aoa-link のストリームの上に載せる。**要求 1 つにつき、新しいストリーム番号を 1 つ使う**（PC が 1 から順に振る）。要求は 1 つずつ、答えを受け取ってから次を送る。
 
@@ -68,19 +68,22 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 
 | 要求 `op` | 送るもの | 返すもの |
 | --- | --- | --- |
-| `info` | — | `protocol`（1）、`model`、`manufacturer`、`android`、`app`（アプリの版）、`free` / `total`（内部ストレージのバイト数）、`read_media`（音楽の読み取りの許可があるか） |
+| `info` | — | `protocol`（2）、`model`、`manufacturer`、`android`、`app`（アプリの版）、`free` / `total`（内部ストレージのバイト数）、`read_media`（音楽の読み取りの許可があるか） |
 | `list` | `path` | `entries`: `name`、`dir`、`size`、`own`（このアプリが作ったか） |
 | `mkdir` | `path` | — |
 | `write` | `path`、`size`、`sha256`、続けて中身 | — |
 | `read` | `path` | `size`、続けて中身 |
 | `remove` | `path` | — |
 | `consent` | — | `asked`（確かめたファイルの数）、`granted`（許可されたか） |
+| `hello`（版 2） | `pc`（PC の名前） | `go`（同期してよいか）。スマホは「同期までの時間」（最初は 5 秒）を数えてから答える。「今回は同期しない」が押されると、「今すぐ同期」が押されるかケーブルが抜かれるまで答えない |
+| `status`（版 2） | `state`（`syncing` / `done` / `canceled`）と、`done`・`total`・`left_secs`・`albums`（`title`・`artist`・`songs`・`sent`）、終わったときは `added`・`removed`・`bytes` | `cancel`（スマホで「中止」が押されたか） |
 
 - 成功は `{"ok": true, …}`、失敗は `{"ok": false, "kind": "not_found" | "needs_consent" | "denied" | "no_space" | "io" | "bad_request", "message": "…"}`。
 - `write`: スマホは受け取りながら SHA-256 を計算し、大きさか `sha256` が合わなければ書きかけを消して `io` を返す。合えば `IS_PENDING` を下ろして完成させる。同じ名前のファイルがあれば、先に消してから書く（ほかのアプリのファイルなら `needs_consent`）。PC は曲を送る前にファイルを一度読んで SHA-256 を計算する（`DeviceStorage::write_from_file`）。
 - `mkdir`: MediaStore にはフォルダがないので、`Music` の下では何もしない（書くときに `RELATIVE_PATH` で決まる）。
 - `remove`: フォルダなら中身ごと消す。ほかのアプリのファイルは消さずに覚えておき、`needs_consent` を返す。
 - `consent`: 覚えておいたファイルの削除を、Android の確認ダイアログでまとめて 1 回確かめてもらう（`MediaStore.createDeleteRequest`）。PC は、同期で `needs_consent` の失敗があったときに送り、許可されたら（ファイルが消えたので）もう一度計画して送り直す。答えは利用者しだいなので、PC は 5 分半まで待つ。
+- 版 2（2026-12-11）: PC は同期の前に `hello` を送り、答えを待つ（`DeviceStorage::begin_sync`）。曲の始まりと終わりに `status` で進み具合を送る（`report_sync`、`sync::Reporter`）。答えの `cancel` が true なら同期を止める。スマホ側アプリは、版 1 の PC（`hello` を送らない）ともつながる。
 - 終わるときは、aoa-link の BYE を送る。スマホ側アプリは、ケーブルが挿さっているあいだはアクセサリーを開き直して次のハンドシェイクを待つ（Android は知らせ直さないため）。ただし、切り替えから 10 秒を過ぎたあとに PC が USB を構成し直すと（WinUSB の付け外しなど）、Android はアクセサリーモードを終えて充電に戻る。PC は、すでにあったアクセサリーに WinUSB を付けたら 1.5 秒待ち、残っていればハンドシェイクし、消えていれば戻った機器（MTP）に切り替えを要求する。
 
 ## PC 側（mto-device::aoa）
@@ -112,7 +115,7 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 - つながりはフォアグラウンドサービス（種類 `connectedDevice`）が持ち、通知に同期の進み具合を出す。画面を閉じても、アプリを一覧から払い除けても、画面を消しても続く（aoa-link の試験アプリで、90 秒の転送が止まらないことを確かめた）。
 - 再生の機能は持たない。曲は `Music/` に置くので、再生はふだん使っている音楽アプリに任せる（2026-12-07 決定）。
 - 最初に 1 回だけ、音楽の読み取りの許可をもらう。
-- 画面は、つながりの状態と、同期の進み具合だけ。画面の案は、別に承認をもらう。**今の画面はアプリ名だけの仮のもの**で、通知の文言も仮。
+- 画面と通知は、キャンバスの「MTO Link（スマホ）」のページの案どおり（2026-12-11 承認）。文言は design/ui-text.md の「スマホのアプリ MTO Link」。
 - 最小の Android は 11（`createDeleteRequest` が要るため）。
 - 入れ方（最初は APK）: PC からスマホに APK を置き、タップして入れてもらう。手順の画面は、PC 側の画面の案と一緒に決める。
 

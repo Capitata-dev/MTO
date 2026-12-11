@@ -1,7 +1,7 @@
 //! AOA 経路（docs/aoa-route.md）。
 //!
 //! Android スマホを AOA（Android Open Accessory）に切り替え、aoa-link の上で MTO のファイル操作の
-//! 約束（版 1）を話す。スマホ側は MTO のアプリ（apps/mto-android）。
+//! 約束（版 2）を話す。スマホ側は MTO のアプリ（apps/mto-android）。
 //!
 //! Windows では、スマホに一時的に WinUSB を付ける必要がある（winusb-swap）。
 //! - winusb-swap のサービス（`winusb-swap-MusicTakeOut`）が入っていれば、それに頼む。
@@ -11,7 +11,7 @@
 //! つなぎ直され、スマホがアクセサリーモードを抜けることがある。
 
 use aoa_link::{Event, Identity, Link, accessory};
-use mto_core::storage::{DeviceStorage, Entry};
+use mto_core::storage::{DeviceStorage, Entry, SyncReport};
 use nusb::{DeviceInfo, MaybeFuture};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,8 +24,10 @@ use std::time::{Duration, Instant};
 pub const APP_ID: &str = "dev.capitata.mto";
 /// winusb-swap のアプリ名（サービスは `winusb-swap-MusicTakeOut`）。
 pub const SWAP_APP: &str = "MusicTakeOut";
-/// ファイル操作の約束の版。
-pub const PROTOCOL: u64 = 1;
+/// ファイル操作の約束の版。2 で `hello`（同期の前の待ち時間）と `status`（進み具合）を足した。
+pub const PROTOCOL: u64 = 2;
+/// つないでよいスマホ側アプリの、いちばん古い約束の版。
+const MIN_PROTOCOL: u64 = 1;
 
 /// 切り替えのときにスマホに伝える名前。スマホ側アプリの `accessory_filter.xml` と合わせる。
 pub fn identity() -> Identity {
@@ -49,6 +51,11 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 /// 削除の確認（スマホで利用者が答える）を待つ長さ。スマホ側は 5 分で諦める。
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(330);
+/// 同期を始めてよいかの答え（`hello`）を待つ長さ。スマホで「今回は同期しない」が選ばれると、
+/// 「今すぐ同期」が押されるかケーブルが抜かれるまで答えが来ない。
+const HELLO_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
+/// 進み具合（`status`）の答えを待つ長さ。
+const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 /// ファイルを送るときの 1 回の大きさ。
 const CHUNK: usize = 1 << 20;
 
@@ -411,7 +418,7 @@ impl AoaStorage {
             info: Value::Null,
         };
         let (info, _) = s.call(json!({"op": "info"}), Body::None, ANSWER_TIMEOUT)?;
-        if info["protocol"].as_u64() != Some(PROTOCOL) {
+        if !(MIN_PROTOCOL..=PROTOCOL).contains(&info["protocol"].as_u64().unwrap_or(0)) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!(
@@ -422,6 +429,11 @@ impl AoaStorage {
         }
         s.info = info;
         Ok(s)
+    }
+
+    /// スマホ側アプリの約束の版。
+    pub fn protocol(&self) -> u64 {
+        self.info["protocol"].as_u64().unwrap_or(0)
     }
 
     pub fn serial(&self) -> &str {
@@ -708,6 +720,28 @@ impl DeviceStorage for AoaStorage {
 
     fn ask_pending_consent(&self) -> io::Result<Option<(usize, bool)>> {
         self.ask_consent().map(Some)
+    }
+
+    fn begin_sync(&self, pc: &str) -> io::Result<bool> {
+        if self.protocol() < 2 {
+            return Ok(true);
+        }
+        let (a, _) = self.call(json!({"op": "hello", "pc": pc}), Body::None, HELLO_TIMEOUT)?;
+        Ok(a["go"].as_bool().unwrap_or(true))
+    }
+
+    fn report_sync(&self, report: &SyncReport) -> bool {
+        // 曲を書いている途中（つながりを使っている）なら知らせない。
+        if self.protocol() < 2 || self.link.try_borrow_mut().is_err() {
+            return false;
+        }
+        let mut header = serde_json::to_value(report).unwrap_or(Value::Null);
+        header["op"] = json!("status");
+        // 知らせられなくても同期は続ける（つながりが切れていれば、次の操作で分かる）。
+        match self.call(header, Body::None, STATUS_TIMEOUT) {
+            Ok((a, _)) => a["cancel"].as_bool().unwrap_or(false),
+            Err(_) => false,
+        }
     }
 }
 

@@ -95,7 +95,7 @@ cd apps\mto-app
 | `crates/mto-device` | Windows の機器操作。ドライブ、Windows Portable Devices 経由の MTP、AOA（スマホ側アプリと USB でつなぐ）、CD の読み取り |
 | `crates/mto-cli` | `mto` コマンド（試作） |
 | `apps/mto-app` | 画面。Tauri と、`ui/` の React + Fluent UI のページ |
-| `apps/mto-android` | AOA 経路のスマホ側アプリ MTO Link（Kotlin。画面はデザインが決まるまで仮のもの）。`.\gradlew.bat :app:assembleDebug` でビルド（JDK 17 と Android SDK が必要） |
+| `apps/mto-android` | AOA 経路のスマホ側アプリ MTO Link（Kotlin）。`.\gradlew.bat :app:assembleDebug` でビルド（JDK 17 と Android SDK が必要） |
 | `third_party/aoa-link`、`third_party/winusb-swap` | サブモジュール。[aoa-link](https://github.com/Capitata-dev/aoa-link)（AOA のつながり。PC とスマホ）と [winusb-swap](https://github.com/Capitata-dev/winusb-swap)（Windows で一時的に WinUSB を付ける） |
 | `docs` | 設計のメモ：[機器の見分け方と登録](docs/device-registration.md)、[並べ方](docs/device-layout.md)、[AOA 経路](docs/aoa-route.md) |
 | `scripts` | `verify.ps1`、FFmpeg を取ってくる `fetch-ffmpeg.ps1`、サードパーティーの一覧を `third_party/` に書き出す `third-party.ps1` |

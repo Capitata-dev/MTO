@@ -102,10 +102,56 @@ pub trait DeviceStorage {
         Ok(None)
     }
 
+    /// 同期を始めてよいかを機器に聞く。AOA では、スマホの画面に「{n}秒後に同期を開始」と
+    /// 「今回は同期しない」を出し、決まるまで待つ。`pc` は PC の名前。false なら今回は同期しない。
+    fn begin_sync(&self, _pc: &str) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    /// 同期の進み具合を機器に知らせる（AOA ではスマホの画面と通知に出す）。
+    /// 返り値は、機器の側で中止が押されたか。知らせる仕組みがない経路は何もしない。
+    fn report_sync(&self, _report: &SyncReport) -> bool {
+        false
+    }
+
     /// バイト列をそのまま書く。
     fn write_bytes(&self, path: &[String], data: &[u8]) -> io::Result<()> {
         self.write_file(path, &mut &data[..], data.len() as u64)
     }
+}
+
+/// 機器に知らせる同期の進み具合（`DeviceStorage::report_sync`）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SyncReport {
+    Syncing {
+        /// 送り終えた曲の数と、送る曲の数。
+        done: usize,
+        total: usize,
+        /// 残りの見込み（秒）。まだ分からなければ None。
+        left_secs: Option<u64>,
+        albums: Vec<AlbumReport>,
+    },
+    Done {
+        added: usize,
+        removed: usize,
+        bytes: u64,
+        albums: Vec<AlbumReport>,
+    },
+    Canceled {
+        done: usize,
+        total: usize,
+    },
+}
+
+/// 送るアルバム 1 枚の進み具合。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AlbumReport {
+    pub title: String,
+    pub artist: String,
+    /// 送る曲の数と、そのうち送り終えた数。
+    pub songs: usize,
+    pub sent: usize,
 }
 
 /// `"Music/A/B"` のような文字列を名前の並びにする。
