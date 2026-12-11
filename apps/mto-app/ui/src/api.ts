@@ -29,7 +29,7 @@ export interface DeviceSettings {
   info_encoding: InfoEncoding;
   layout?: FolderLayout;
   scope: Scope;
-  /** 機器に入れるプレイリスト（自動更新アルバムなど）の ID。 */
+  /** 機器に入れるプレイリスト（自動更新プレイリストなど）の ID。 */
   playlists?: string[];
   /** アルバムとは別に1曲ずつ入れた曲（曲の id）。 */
   songs?: string[];

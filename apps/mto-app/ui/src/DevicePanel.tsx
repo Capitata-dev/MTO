@@ -1,4 +1,4 @@
-// 右半分：選んだ機器。名前と最終同期、容量、自動更新アルバム・アルバムの列、同期のボタン。
+// 右半分：選んだ機器。名前と最終同期、容量、自動更新プレイリスト・アルバムの列、同期のボタン。
 // デザイン案の NewDevice / NewTwoDevices / NewSyncDone の板と同じ。
 import { useState } from "react";
 import { api, type AlbumView, type DeviceStatus, type DeviceView, type PlaylistSummary, type SongRow } from "./api";
@@ -250,8 +250,8 @@ export function DevicePanel(props: DevicePanelProps) {
   );
 }
 
-/** 自動更新アルバムとアルバムの列。アルバムはドラッグして入れられる。 */
-/** 機器に入れるもの（自動更新アルバム・アルバム・1曲ずつ入れた曲）。 */
+/** 自動更新プレイリストとアルバムの列。アルバムはドラッグして入れられる。 */
+/** 機器に入れるもの（自動更新プレイリスト・アルバム・1曲ずつ入れた曲）。 */
 function deviceItems(p: DevicePanelProps) {
   const s = p.device.settings!;
   const autos = (s.playlists ?? []).map((id) => p.playlists?.find((x) => x.id === id)).filter((x): x is PlaylistSummary => !!x);

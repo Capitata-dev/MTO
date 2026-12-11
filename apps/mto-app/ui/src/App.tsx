@@ -381,7 +381,7 @@ export function App() {
     setSettings(s);
     setDevices((ds) => ds?.map((d) => (d.id === id ? { ...d, settings: s.devices[id] ?? d.settings } : d)) ?? ds);
   };
-  // 機器の欄の「追加…」：まだ入れていない自動更新アルバムと、新しく作る。
+  // 機器の欄の「追加…」：まだ入れていない自動更新プレイリストと、新しく作る。
   const addAutoMenu = (e: React.MouseEvent, d: DeviceView) => {
     if (!d.id || !d.settings) return;
     const id = d.id;
