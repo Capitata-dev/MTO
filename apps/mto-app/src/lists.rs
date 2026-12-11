@@ -385,7 +385,7 @@ pub async fn most_played(
         })
         .filter_map(|t| counts.get(&crate::rel_key(t)).map(|&c| (c, t)))
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     Ok(v.into_iter().take(limit).map(|(_, t)| row(t)).collect())
 }
 

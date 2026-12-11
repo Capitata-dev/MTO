@@ -143,11 +143,10 @@ fn meta_for(
             let mut m = RipMeta::from_release(r, number as u32);
             if let Some(aa) = known.and_then(|l| {
                 library::sibling_album_artist(&l.tracks, &m.album, m.disc, m.disc_total)
-            }) {
-                if aa != m.album_artist {
-                    m.album_artist = aa;
-                    m.album_artist_sort = None;
-                }
+            }) && aa != m.album_artist
+            {
+                m.album_artist = aa;
+                m.album_artist_sort = None;
             }
             m
         }

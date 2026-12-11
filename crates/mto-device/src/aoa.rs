@@ -136,7 +136,10 @@ pub fn list_charging_phones() -> Vec<Phone> {
         .filter(|d| !accessory::is_accessory(d))
         .filter(|d| !d.interfaces().any(|i| i.class() == 6 || i.class() == 8))
         // 同じメーカーのほかの USB 機器（キーボード・マウス・プリンター・ハブ・カメラ・カードの読み取り機など）を除く。
-        .filter(|d| !d.interfaces().any(|i| NOT_PHONE_CLASSES.contains(&i.class())))
+        .filter(|d| {
+            !d.interfaces()
+                .any(|i| NOT_PHONE_CLASSES.contains(&i.class()))
+        })
         .filter_map(|d| {
             Some(Phone {
                 serial: d.serial_number()?.to_owned(),
