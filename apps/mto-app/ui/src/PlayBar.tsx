@@ -5,6 +5,7 @@ import { api, type PlayerView, type Repeat } from "./api";
 import { duration } from "./format";
 import { Icon, IconButton } from "./ui";
 import { t } from "./text";
+import { Marquee } from "./Marquee";
 
 const nextRepeat: Record<Repeat, Repeat> = { off: "all", all: "one", one: "off" };
 const SEEK_STEP_MS = 5000;
@@ -39,7 +40,7 @@ export function PlayBar({ view, cover, upsample, onChange, onOpen, onUpsampling 
       <button type="button" className="sg" aria-label={t.openNowPlaying} onClick={onOpen}>
         <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
         <span className="tx">
-          <span className="t" title={view.title}>{view.title}</span>
+          <Marquee className="t" title={view.title}>{view.title}</Marquee>
           <span className="a" title={view.artist}>{view.artist}</span>
         </span>
       </button>

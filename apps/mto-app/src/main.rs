@@ -2059,6 +2059,7 @@ fn main() {
             player::player_queue_remove,
             player::player_queue_move,
             player::player_queue_jump,
+            player::player_autoplay_jump,
             lists::library_groups,
             lists::library_songs,
             lists::library_recent,

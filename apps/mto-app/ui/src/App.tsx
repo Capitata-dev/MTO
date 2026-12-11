@@ -17,6 +17,7 @@ import { Button, ConfirmPop, Field, HoloDefs, Icon, IconButton, type IconName } 
 import { Library, albumState, sortAlbums, useCovers, type Sort } from "./Library";
 import { ContextMenu, menuPoint, type MenuItem, type MenuState } from "./Menu";
 import { PropsDialog } from "./PropsDialog";
+import { setKnownArtists } from "./format";
 import { AlbumDetail } from "./AlbumDetail";
 import { MixDetail } from "./MixDetail";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
@@ -61,6 +62,8 @@ export function App() {
   settingsRef.current = settings;
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   const [library, setLibrary] = useState<LibraryView | null>(null);
+  // アルバムアーティストの名前は、区切りの言葉を含んでいても 1 人として扱う（format.ts の artistParts）。
+  useMemo(() => library && setKnownArtists(library.albums.map((a) => a.artist)), [library]);
   const [libState, setLibState] = useState<"idle" | "loading" | "error">("idle");
   const [libError, setLibError] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanProgress | null>(null);
@@ -609,6 +612,43 @@ export function App() {
 
   // ---- 右クリックメニュー ----
   const closeMenu = useCallback(() => setMenu(null), []);
+  // 右クリック：曲やアルバムなど、自分のメニューを持つ所はそれを出す（各所で preventDefault 済み）。
+  // それ以外でブラウザのメニューを出さない。文字を打つ欄だけは、切り取り・コピー・貼り付けのメニューを出す。
+  useEffect(() => {
+    const onCtx = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      const el = e.target as HTMLElement;
+      const field = el.closest<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea");
+      if (!field || field.disabled) return;
+      field.focus();
+      const sel = (field.selectionEnd ?? 0) > (field.selectionStart ?? 0);
+      const ro = field.readOnly;
+      const run = (cmd: "cut" | "copy") => () => { document.execCommand(cmd); setMenu(null); };
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { icon: "content_cut", label: t.cut, kb: "Ctrl+X", disabled: !sel || ro, onClick: run("cut") },
+          { icon: "content_copy", label: t.copy, kb: "Ctrl+C", disabled: !sel, onClick: run("copy") },
+          {
+            icon: "content_paste",
+            label: t.paste,
+            kb: "Ctrl+V",
+            disabled: ro,
+            onClick: () => {
+              setMenu(null);
+              void navigator.clipboard.readText().then((txt) => { field.focus(); document.execCommand("insertText", false, txt); }, console.error);
+            },
+          },
+          "gap",
+          { icon: "select_all", label: t.selectAll, kb: "Ctrl+A", onClick: () => { field.focus(); field.select(); setMenu(null); } },
+        ],
+      });
+    };
+    window.addEventListener("contextmenu", onCtx);
+    return () => window.removeEventListener("contextmenu", onCtx);
+  }, []);
   // 再生と次に再生。album を渡せばアルバムの曲順、ids なら渡した曲。「プレイリストに追加」は自分で作ったプレイリストを並べる。
   const playAnd = (p: Promise<PlayerView>) => void p.then(setPlayer).catch(console.error).finally(() => setMenu(null));
   const playItems = (album: string | null, ids: string[]): MenuItem[] => [
@@ -850,6 +890,7 @@ export function App() {
             onOpen={(x) => setView({ kind: "album", key: x.album_key })}
             onPlay={(x) => void api.playerPlay(null, [x.id]).then(setPlayer).catch(console.error)}
             onMenu={(e, x) => trackMenu(e, x.id, x.title)}
+            onOpenArtist={(name) => setView({ kind: "artist", name })}
           >
             <Field bare className="search" icon="search" value={query} placeholder={t.search} label={t.searchLabel} type="search" onChange={setQuery} />
           </SearchSongs>

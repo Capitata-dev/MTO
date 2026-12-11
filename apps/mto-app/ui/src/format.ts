@@ -81,3 +81,36 @@ export function dateText(unixSecs: number): string {
   if (isJa) return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
+
+// アーティスト名の区切り。タグには「A feat. B, C」「A with B」のように何人かまとめて入っていることがあるので、
+// 1 人ずつに分ける。区切りの言葉（feat. など）は表示のために残す。
+const ARTIST_SEP = /(\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|×)\s+|\s*[,、;]\s*|\s+[/／&]\s+)/i;
+
+// アルバムアーティストとして登録されている名前（「Simon & Garfunkel」など）は、区切りの言葉を含んでいても分けない。
+let known = new Set<string>();
+/** ライブラリを読んだら呼ぶ。 */
+export function setKnownArtists(names: Iterable<string>) {
+  known = new Set([...names].map((n) => n.trim().toLowerCase()).filter(Boolean));
+}
+
+/** 名前と区切りを交互に並べた列。偶数番目が名前、奇数番目が区切り。 */
+export function artistParts(s: string): string[] {
+  const name = s.trim();
+  if (!name) return [];
+  if (known.has(name.toLowerCase())) return [name];
+  const out = name.split(ARTIST_SEP);
+  // 区切りでは分けたが、分けた先の名前が空になったもの（「A,」など）は前へ戻す。
+  const parts: string[] = [];
+  for (let i = 0; i < out.length; i += 2) {
+    const n = out[i].trim();
+    if (!n) continue;
+    if (parts.length) parts.push(out[i - 1]);
+    parts.push(n);
+  }
+  return parts;
+}
+
+/** 1 人ずつの名前。 */
+export function splitArtists(s: string | null | undefined): string[] {
+  return artistParts(s ?? "").filter((_, i) => i % 2 === 0);
+}

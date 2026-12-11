@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type AlbumView, type SongRow } from "./api";
 import { AlbumCard } from "./Home";
-import { count, duration, lengthText } from "./format";
+import { count, duration, lengthText, splitArtists } from "./format";
 import { Icon, IconButton } from "./ui";
 import { t } from "./text";
 
@@ -21,7 +21,8 @@ export interface ArtistProps {
   onPlayIds: (ids: string[], shuffle: boolean, from: string) => void;
 }
 
-const same = (a: string | null | undefined, b: string) => (a ?? "").toLowerCase() === b.toLowerCase();
+// 「A feat. B」のように何人かまとめた名前でも、1 人ずつに分けて比べる。
+const same = (a: string | null | undefined, b: string) => splitArtists(a).some((x) => x.toLowerCase() === b.toLowerCase());
 
 export function Artist(p: ArtistProps) {
   // アルバムアーティストがこの人のアルバムを、新しい順に。

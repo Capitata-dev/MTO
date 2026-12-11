@@ -62,7 +62,7 @@ export default async function (t) {
   await step("アルバム → アーティスト → 別のアルバム → 戻る、戻る、戻る", async () => {
     await openAlbum("Hikari/夜明けの手前");
     await at("夜明けの手前");
-    await t.evaluate(`mto.click(".pg.alp .art.lnk")`);
+    await t.evaluate(`mto.click(".pg.alp .art .lnk")`);
     await at("Hikari", "アーティストの画面");
     const other = await t.evaluate(`(() => { const c = [...document.querySelectorAll(".body [data-album]")].find((x) => !x.dataset.album.endsWith("夜明けの手前")); return c ? c.dataset.album : null; })()`);
     if (other) {
@@ -105,7 +105,7 @@ export default async function (t) {
   await step("再生中 → アーティスト → 戻ると再生中ではなく、その下にあった画面", async () => {
     await t.evaluate(`mto.click("再生中の画面を開く")`);
     await at("再生中");
-    await t.evaluate(`mto.click(".stg .art.lnk")`);
+    await t.evaluate(`mto.click(".stg .art .lnk")`);
     await at("Hikari", "アーティストの画面");
     await backBtn();
     await at("夜明けの手前", "再生中を開く前の画面に戻る");

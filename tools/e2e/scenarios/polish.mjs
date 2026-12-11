@@ -70,7 +70,7 @@ export default async function (t) {
     await home();
     await t.evaluate(`mto.click('[data-album="Hikari/夜明けの手前"] .a1')`);
     await look("アルバム");
-    await t.evaluate(`mto.click(".pg.alp .art.lnk")`);
+    await t.evaluate(`mto.click(".pg.alp .art .lnk")`);
     await look("アーティスト");
     await home();
     await t.evaluate(`mto.click("最近追加した曲")`);

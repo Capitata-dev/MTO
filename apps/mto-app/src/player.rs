@@ -78,6 +78,8 @@ struct Ctl {
     ffmpeg: Option<Ffmpeg>,
     /// 再生待ちが終わったあとに流す曲（自動再生）。曲の情報は `tracks` に入れてある。
     autoplay: Vec<String>,
+    /// 自動再生で列に移した曲。再生待ちで「自動再生」の下に並べる。列を置き換えたら空にする。
+    auto_ids: std::collections::HashSet<String>,
     /// 自動再生の曲を選ぶためのライブラリ。
     lib: Option<Arc<Library>>,
 }
@@ -161,6 +163,7 @@ impl Ctl {
             return false;
         }
         let ids = std::mem::take(&mut self.autoplay);
+        self.auto_ids.extend(ids.iter().cloned());
         self.queue.append(ids);
         self.refill_autoplay();
         true
@@ -564,6 +567,7 @@ fn spawn_engine(playback: &PlaybackSettings) -> Res<Arc<Shared>> {
             end_at: None,
             ffmpeg: None,
             autoplay: Vec::new(),
+            auto_ids: Default::default(),
             lib: None,
         }),
         wake: Condvar::new(),
@@ -704,6 +708,7 @@ pub async fn player_play(
         let order: Vec<String> = list.iter().map(|(id, _)| id.clone()).collect();
         ctl.tracks.extend(list);
         ctl.queue.play(order, start.unwrap_or(0));
+        ctl.auto_ids.clear();
         ctl.refill_autoplay();
         let id = ctl.queue.current().map(str::to_string);
         if let Some(id) = id {
@@ -986,6 +991,8 @@ pub struct QueueItem {
     len_ms: u64,
     /// 「次に再生」で入れた曲か。
     next: bool,
+    /// 自動再生で入った曲か。
+    auto: bool,
 }
 
 /// 再生待ちの列（再生する順）と、今の曲が何番目か。
@@ -1026,6 +1033,7 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
                 album_key: info.map(|i| i.album_key.clone()).unwrap_or_default(),
                 len_ms: info.map_or(0, |i| i.len_ms),
                 next: ctl.queue.is_next(p),
+                auto: !ctl.queue.is_next(p) && ctl.auto_ids.contains(id),
             }
         })
         .collect();
@@ -1041,6 +1049,7 @@ pub fn player_queue(player: State<'_, PlayerState>) -> QueueView {
                 album_key: info.album_key.clone(),
                 len_ms: info.len_ms,
                 next: false,
+                auto: true,
             })
         })
         .collect();
@@ -1230,6 +1239,28 @@ pub fn player_queue_jump(player: State<'_, PlayerState>, index: usize) -> Option
             return Some(shared.view());
         }
         ctl.queue.set_position(index);
+        if let Some(id) = ctl.queue.current().map(str::to_string) {
+            shared.start(&mut ctl, id, 0);
+        }
+    }
+    Some(shared.view())
+}
+
+/// 自動再生でこれから流す曲を押したとき：その曲を列の最後に移して流す。
+#[tauri::command]
+pub fn player_autoplay_jump(player: State<'_, PlayerState>, index: usize) -> Option<PlayerView> {
+    let shared = player.get()?;
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        resync(&shared, &mut ctl);
+        if index >= ctl.autoplay.len() {
+            return Some(shared.view());
+        }
+        let id = ctl.autoplay.remove(index);
+        ctl.auto_ids.insert(id.clone());
+        ctl.queue.append(vec![id]);
+        let last = ctl.queue.in_order().len() - 1;
+        ctl.queue.set_position(last);
         if let Some(id) = ctl.queue.current().map(str::to_string) {
             shared.start(&mut ctl, id, 0);
         }

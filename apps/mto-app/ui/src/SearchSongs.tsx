@@ -3,7 +3,8 @@
 // Esc か外を押すと閉じる。
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SongRow } from "./api";
-import { duration } from "./format";
+import { duration, splitArtists } from "./format";
+import { Icon } from "./ui";
 import { t } from "./text";
 
 const MAX = 100;
@@ -15,13 +16,19 @@ export function SearchSongs(props: {
   onOpen: (s: SongRow) => void;
   onPlay: (s: SongRow) => void;
   onMenu: (e: React.MouseEvent, s: SongRow) => void;
+  onOpenArtist: (name: string) => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const timer = useRef<number | null>(null);
   const q = props.query.trim().toLowerCase();
-  const found = q && props.songs ? props.songs.filter((s) => s.title.toLowerCase().includes(q)).slice(0, MAX) : [];
+  // 曲名か、アーティスト（1 人ずつに分けた名前）に合う曲。合ったアーティストは上に並べる。
+  const artistsOf = (s: SongRow) => splitArtists(s.artist);
+  const found = q && props.songs ? props.songs.filter((s) => s.title.toLowerCase().includes(q) || artistsOf(s).some((a) => a.toLowerCase().includes(q))).slice(0, MAX) : [];
+  const artists = q && props.songs
+    ? [...new Map(props.songs.flatMap(artistsOf).filter((a) => a.toLowerCase().includes(q)).map((a) => [a.toLowerCase(), a])).values()].slice(0, 5)
+    : [];
 
   // 言葉を変えたら開き直す。
   useEffect(() => setOpen(!!q), [q]);
@@ -61,8 +68,24 @@ export function SearchSongs(props: {
   return (
     <div ref={ref} className="search-wrap" onKeyDown={key} onFocus={() => q && setOpen(true)}>
       {props.children}
-      {open && found.length > 0 && (
+      {open && (found.length > 0 || artists.length > 0) && (
         <div className="c-menu sr" role="listbox" aria-label={t.songsTable}>
+          {artists.map((a) => (
+            <button
+              key={`ar:${a}`}
+              type="button"
+              className="row ar1"
+              role="option"
+              aria-selected={false}
+              onClick={() => {
+                close();
+                props.onOpenArtist(a);
+              }}
+            >
+              <span className="ic"><Icon name="person" size={20} /></span>
+              <span className="tt">{a}</span>
+            </button>
+          ))}
           {found.map((s) => {
             const url = props.covers[s.album_key];
             return (

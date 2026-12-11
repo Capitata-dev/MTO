@@ -9,6 +9,7 @@ import { Icon, IconButton, Message, ttlClass } from "./ui";
 import { t } from "./text";
 import { startDrag } from "./drag";
 import { flyToBar } from "./motion";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function AlbumDetail(props: {
   album: AlbumView;
@@ -67,7 +68,7 @@ export function AlbumDetail(props: {
           <div className="meta">
             <span className="t-cap">{album.year ? t.albumCap(album.year) : t.albumCapNoYear}</span>
             <h1 className={ttlClass(album.title)}>{album.title}</h1>
-            <button type="button" className="art lnk" onClick={() => props.onOpenArtist?.(album.artist)}>{album.artist}</button>
+            <ArtistLinks className="art" name={album.artist} onOpen={props.onOpenArtist} />
             <span className="t-sub sub1 tnum">{meta}</span>
             <div className="row2">
               <button type="button" className="c-btn primary large" disabled={!detail?.tracks.length} onClick={() => {
@@ -116,7 +117,7 @@ export function AlbumDetail(props: {
                   <span className="n tnum">{tr.no ?? ""}</span>
                 )}
                 <span className="ellipsis" title={tr.title}>{tr.title}</span>
-                <span className="s" title={tr.artist ?? ""}>{tr.artist ?? ""}</span>
+                <ArtistLinks className="s" name={tr.artist} onOpen={props.onOpenArtist} />
                 <span className="d tnum">{duration(tr.duration_ms / 1000)}</span>
                 <IconButton icon="more_horiz" label={t.moreActions} className="rm" onClick={(e) => props.onMenu(e, tr.id, tr.title)} />
               </div>

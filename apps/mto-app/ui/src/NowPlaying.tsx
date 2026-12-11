@@ -1,11 +1,13 @@
 // 再生中の画面（新しい構成）。左に大きなジャケットと曲名、その下に再生位置と操作。右に再生待ち。
 // 下の再生のバーの曲名を押すと開き、左上の閉じる・Esc・ジャケットを押すと閉じる。
 // デザイン案の NewNowPlaying の板と同じ。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AlbumView, type PlayerView, type QueueItem, type QueueView, type Repeat } from "./api";
 import { seekKeys, VolumeButton } from "./PlayBar";
 import { count, duration, minutesOf } from "./format";
 import { Icon, IconButton } from "./ui";
+import { ArtistLinks } from "./ArtistLinks";
+import { Marquee } from "./Marquee";
 import { t } from "./text";
 import { startDrag, useDropTarget } from "./drag";
 
@@ -66,8 +68,8 @@ export function NowPlaying(p: NowPlayingProps) {
           </button>
           <div className="mt">
             {p.album && <span className="t-cap">{t.npCap(p.album.title, p.album.year)}</span>}
-            <div className="song" title={v.title}>{v.title}</div>
-            <button type="button" className="art lnk" onClick={() => v.artist && p.onOpenArtist(v.artist)}>{v.artist}</button>
+            <Marquee className="song" title={v.title}>{v.title}</Marquee>
+            <ArtistLinks className="art" name={v.artist} onOpen={p.onOpenArtist} />
             {v.codec && <span className="fmt tnum">{t.npFormat(v.codec, rate, v.bits)}</span>}
             <div className="acts">
               <button type="button" className="c-btn icon fav" aria-pressed={fav} aria-label={fav ? t.unfavorite : t.favorite} title={fav ? t.unfavorite : t.favorite} onClick={() => p.onFavorite(id, !fav)}><Icon name={fav ? "favorite_fill" : "favorite"} /></button>
@@ -113,7 +115,7 @@ export function NowPlaying(p: NowPlayingProps) {
           </div>
         </div>
       </div>
-      {queueOpen && queue.view && <Queue q={queue.view} covers={p.covers} source={p.source} onChange={queue.set} onJump={(i) => run(api.playerQueueJump(i))} />}
+      {queueOpen && queue.view && <Queue q={queue.view} covers={p.covers} source={p.source} onChange={queue.set} onJump={(i) => run(api.playerQueueJump(i))} onAutoJump={(i) => run(api.playerAutoplayJump(i))} onOpenArtist={p.onOpenArtist} />}
     </div>
   );
 }
@@ -162,11 +164,13 @@ export function useTint(url: string | null | undefined): string | null {
   return tint;
 }
 
-function Queue({ q, covers, source, onChange, onJump }: { q: QueueView; covers: Record<string, string | null>; source: string | null; onChange: (q: QueueView) => void; onJump: (index: number) => void }) {
+function Queue({ q, covers, source, onChange, onJump, onAutoJump, onOpenArtist }: { q: QueueView; covers: Record<string, string | null>; source: string | null; onChange: (q: QueueView) => void; onJump: (index: number) => void; onAutoJump: (index: number) => void; onOpenArtist: (name: string) => void }) {
   const cur = q.current ?? 0;
   const rest = q.items.map((it, i) => ({ it, i })).filter(({ i }) => i > cur);
   const next = rest.filter(({ it }) => it.next);
-  const from = rest.filter(({ it }) => !it.next);
+  const from = rest.filter(({ it }) => !it.next && !it.auto);
+  // 自動再生で列に入った曲と、これから自動再生で流す曲。どちらも「自動再生」の下に並べる。
+  const auto = rest.filter(({ it }) => !it.next && it.auto);
   const left = q.items.slice(cur);
   const minutes = minutesOf(left.reduce((s, x) => s + x.len_ms, 0));
   // 行の並べ替え：押したまま動かし、離した行の場所へ移す。
@@ -178,24 +182,31 @@ function Queue({ q, covers, source, onChange, onJump }: { q: QueueView; covers: 
     },
   );
 
+  const dragged = useRef(false);
   const row = (it: QueueItem, i: number, now = false) => (
     <div
       key={`${i}:${it.id}`}
       className={now ? "qr2 now" : "qr2"}
       data-qi={i}
-      // ダブルクリックと Enter で、その曲へ移る（曲の一覧の行と同じ）。
+      // 押すとその曲へ移る。再生待ちの行は流すためにあるので、1 回で流す（Enter も同じ）。
+      // 押したまま動かしたときは並べ替えになり、移らない。
       tabIndex={now ? undefined : 0}
-      onDoubleClick={now ? undefined : (e) => !(e.target as Element).closest("button") && onJump(i)}
+      onClick={now ? undefined : (e) => !(e.target as Element).closest("button") && !dragged.current && onJump(i)}
       onKeyDown={now ? undefined : (e) => e.key === "Enter" && e.currentTarget === e.target && onJump(i)}
       onPointerDown={now ? undefined : (e) => {
         if ((e.target as Element).closest("button")) return;
+        dragged.current = false;
+        const x0 = e.clientX, y0 = e.clientY;
+        const move = (m: PointerEvent) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 4) dragged.current = true; };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", () => window.removeEventListener("pointermove", move), { once: true });
         startDrag(e, { kind: "queue", index: i, label: it.title, cover: covers[it.album_key] });
       }}
     >
       <i style={covers[it.album_key] ? { backgroundImage: `url(${covers[it.album_key]})` } : undefined}>{now && <Icon name="graphic_eq" />}</i>
       <span style={{ minWidth: 0 }}>
         <span className="t">{it.title}</span>
-        <span className="a">{it.artist}</span>
+        <ArtistLinks className="a" name={it.artist} onOpen={onOpenArtist} />
       </span>
       <span className="d tnum">{duration(it.len_ms / 1000)}</span>
       {!now && (
@@ -221,13 +232,14 @@ function Queue({ q, covers, source, onChange, onJump }: { q: QueueView; covers: 
         {next.map(({ it, i }) => row(it, i))}
         {from.length > 0 && source && <div className="qs2">{t.queueFrom(source)}</div>}
         {from.map(({ it, i }) => row(it, i))}
-        {(q.autoplay?.length ?? 0) > 0 && <div className="qs2">{t.autoplay}</div>}
-        {q.autoplay?.map((it) => (
-          <div key={`a:${it.id}`} className="qr2 auto">
+        {(auto.length > 0 || (q.autoplay?.length ?? 0) > 0) && <div className="qs2">{t.autoplay}</div>}
+        {auto.map(({ it, i }) => row(it, i))}
+        {q.autoplay?.map((it, k) => (
+          <div key={`a:${it.id}`} className="qr2 auto" tabIndex={0} onClick={() => onAutoJump(k)} onKeyDown={(e) => e.key === "Enter" && onAutoJump(k)}>
             <i style={covers[it.album_key] ? { backgroundImage: `url(${covers[it.album_key]})` } : undefined} />
             <span style={{ minWidth: 0 }}>
               <span className="t">{it.title}</span>
-              <span className="a">{it.artist}</span>
+              <ArtistLinks className="a" name={it.artist} onOpen={onOpenArtist} />
             </span>
             <span className="d tnum">{duration(it.len_ms / 1000)}</span>
           </div>

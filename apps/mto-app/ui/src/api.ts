@@ -272,6 +272,7 @@ export const api = {
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
   playerQueueMove: (from: number, to: number) => invoke<QueueView>("player_queue_move", { from, to }),
   playerQueueJump: (index: number) => invoke<PlayerView | null>("player_queue_jump", { index }),
+  playerAutoplayJump: (index: number) => invoke<PlayerView | null>("player_autoplay_jump", { index }),
   playerState: () => invoke<PlayerView | null>("player_state"),
   onLibraryScan: (f: (p: ScanProgress) => void): Promise<UnlistenFn> => listen<ScanProgress>("library-scan", (e) => f(e.payload)),
   chargingPhones: () => invoke<ChargingPhone[]>("charging_phones"),
@@ -313,7 +314,7 @@ export type PlayerView = {
   exclusive?: boolean;
 };
 
-export interface QueueItem { id: string; title: string; artist: string; album_key: string; len_ms: number; next: boolean }
+export interface QueueItem { id: string; title: string; artist: string; album_key: string; len_ms: number; next: boolean; /** 自動再生で入った曲か。 */ auto?: boolean }
 /** 再生待ちの列（再生する順）と、今の曲が何番目か。 */
 export interface QueueView { items: QueueItem[]; current: number | null; autoplay?: QueueItem[] }
 
