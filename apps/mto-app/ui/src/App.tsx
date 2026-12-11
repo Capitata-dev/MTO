@@ -231,9 +231,14 @@ export function App() {
   const syncing = sync !== null && !sync.outcome && !sync.error;
 
   // ---- 読み込み ----
+  // 一覧の読み直しは重なることがある（MTO Link は、つなぎ始めとつなぎ終わりの 2 回）。切り替え中のスマホを
+  // 調べる前の回は遅れて返るので、あとから始めた回の答えだけを使う（古い一覧で上書きして、スマホが消えないように）。
+  const refreshSeq = useRef(0);
   const refreshDevices = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     try {
       const ds = await api.listDevices();
+      if (seq !== refreshSeq.current) return;
       setDevices(ds);
       // 新しくつながった登録済みの機器には、その機器の「接続したとき」の設定で応える。
       const now = new Set(ds.filter((d) => d.connected && d.id && d.settings).map(deviceKey));
