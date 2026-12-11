@@ -137,11 +137,11 @@ cd apps\mto-app
 ```
 
 To build the installer (into `target\release\bundle\nsis\`), after
-`fetch-ffmpeg.ps1`:
+`fetch-ffmpeg.ps1`. The extra config adds FFmpeg to the installer:
 
 ```powershell
 cd apps\mto-app
-.\ui\node_modules\.bin\tauri.cmd build
+.\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
 ```
 
 | Path | Contents |

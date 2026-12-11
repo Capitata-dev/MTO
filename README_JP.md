@@ -82,11 +82,11 @@ cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd dev
 ```
 
-インストーラーを作るとき（`fetch-ffmpeg.ps1` のあとで。`target\release\bundle\nsis\` にできます）：
+インストーラーを作るとき（`fetch-ffmpeg.ps1` のあとで。`target\release\bundle\nsis\` にできます）。足している設定ファイルが、FFmpeg をインストーラーに入れます：
 
 ```powershell
 cd apps\mto-app
-.\ui\node_modules\.bin\tauri.cmd build
+.\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
 ```
 
 | パス | 内容 |

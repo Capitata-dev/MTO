@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../ffmpeg/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
+      "../../ffmpeg/LICENSE.txt": "ffmpeg/LICENSE.txt",
+      "../../ffmpeg/SOURCE.txt": "ffmpeg/SOURCE.txt",
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    }
+  }
+}

@@ -3,6 +3,8 @@
 # check the draft on GitHub, then publish it by hand. The version in the tag
 # must match apps/mto-app/tauri.conf.json. Actions are pinned by commit, as in
 # checks.yml; the release is made with the gh command that the runner has.
+# FFmpeg goes into the installer through tauri.installer.conf.json, so that an
+# ordinary build still works without FFmpeg.
 name: Release
 
 on:
@@ -44,7 +46,7 @@ jobs:
         working-directory: apps/mto-app
         run: |
           npm ci --prefix ui
-          .\ui\node_modules\.bin\tauri.cmd build
+          .\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
       - name: Draft release
         shell: pwsh
         env:
