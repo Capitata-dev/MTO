@@ -205,7 +205,7 @@ export async function mockListen<T>(event: string, f: (e: { payload: T }) => voi
 }
 // ?pair=1 で、MTO Link とペアにするダイアログを見る（3 秒後に 1 回違える）。
 if (new URLSearchParams(location.search).has("pair")) {
-  const v = { serial: "34051JEHN16606", name: "Pixel 7a", code: "482913", wrong: 0 };
+  const v = { serial: "0123456789ABCDEF", name: "Pixel 7a", code: "482913", wrong: 0 };
   setTimeout(() => emit("aoa-pair", v), 800);
   setTimeout(() => emit("aoa-pair", { ...v, wrong: 1 }), 3000);
 }
