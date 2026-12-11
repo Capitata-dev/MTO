@@ -248,8 +248,6 @@ export function App() {
         const key = deviceKey(d);
         if (now.has(key) && !before?.has(key)) void onConnectedRef.current(d);
       }
-      // 外れた機器の通知（同期の内容・容量不足）は閉じる。
-      setPops((ps) => ps.filter((p) => (p.kind === "connect" || p.kind === "space" ? now.has(p.key) : true)));
       // 最初の一度だけ、つながっている登録済みの機器を選んでおく。
       const first = autoSelected.current ? undefined : ds.find((d) => d.connected && d.settings);
       if (first) autoSelected.current = true;
@@ -486,14 +484,12 @@ export function App() {
     if (st.next_tracks === 0 && !st.remove_tracks && !st.playlists_pending) return;
     const name = deviceName(d);
     const freeAfter = st.free_bytes - st.next_bytes + (st.remove_bytes ?? 0);
-    const show = (p: Pop) => setPops((ps) => [...ps.filter((x) => x.key !== key), p]);
-    // 設定の「通知：機器を接続したとき」がオフなら、つないだときの通知は出さない（自動の同期は進める）。
+    // 画面の中には通知を出さず、右半分にその機器を出す（同期の内容・空きの不足・同期の様子はそこで見せる）。
+    // Windows の通知は、アプリが前に出ていないときだけ（設定の「通知：機器を接続したとき」がオフなら出さない）。
     const notify = settings?.notify.connect !== false;
     if (freeAfter < 0) {
-      if (notify) {
-        show({ kind: "space", key, name, short: bytesText(-freeAfter) });
-        osNotify(`dev:${key}`, t.ntFailed(name), t.deviceFull, [{ id: "open", label: t.ntOpen }]);
-      }
+      openDevice(key);
+      if (notify) osNotify(`dev:${key}`, t.ntFailed(name), t.deviceFull, [{ id: "open", label: t.ntOpen }]);
       return;
     }
     const busy = !!syncRef.current && !syncRef.current.outcome && !syncRef.current.error;
@@ -504,14 +500,14 @@ export function App() {
     }
     if (mode === "auto" && !busy && !st.ffmpeg_missing) {
       setSelected(key);
-      show({ kind: "auto", key, name });
       osNotify(`dev:${key}`, t.ntSyncing(name));
       void startSyncFor(d);
       return;
     }
+    // 「同期の内容を表示」：右半分に同期の内容を出す。
+    openDevice(key);
+    setPreviewKey(key);
     if (!notify) return;
-    const addAlbums = Object.values(st.album_states).filter((s) => s === "add").length;
-    show({ kind: "connect", key, name, deviceKind: d.settings.kind, addAlbums, addSongs: st.next_tracks, freeAfter: bytesText(freeAfter) });
     osNotify(`dev:${key}`, name, t.ntConnect(count(st.next_tracks), bytesText(st.next_bytes)), [{ id: "sync", label: t.sync }, { id: "open", label: t.ntOpen }]);
   };
   const onConnectedRef = useRef(onConnected);
@@ -536,20 +532,6 @@ export function App() {
       void st.then((u) => u());
     };
   }, [refreshDevices, lookCharging]);
-
-  // 自動の同期が終わったら、進み具合の通知を完了の通知に替える。中止や失敗は機器パネルで見せるので閉じる。
-  useEffect(() => {
-    if (!sync || (!sync.outcome && !sync.error)) return;
-    setPops((ps) =>
-      ps.flatMap((p): Pop[] => {
-        if (p.kind !== "auto" || p.key !== sync.deviceKey) return [p];
-        const o = sync.outcome;
-        if (!o || o.cancelled || o.skipped || o.disconnected || o.failed.length > 0) return [];
-        if (settings?.notify.sync_done === false) return [];
-        return [{ kind: "done", key: p.key, name: p.name, added: sync.albums.length, removed: 0 }];
-      }),
-    );
-  }, [sync]);
 
   // 同期が終わったら、同期待ちの次の機器を始める（外れた機器は飛ばす）。
   useEffect(() => {
@@ -1348,34 +1330,6 @@ export function App() {
         onCancelCd={() => cdCtl.current?.cancel()}
         onFinishCd={() => cdCtl.current?.finishBatch()}
         onReviewCd={() => setReviewAt(0)}
-        busy={false /* ほかの機器の同期中に押すと同期待ちに並ぶ */}
-        progress={(key) =>
-          sync && sync.deviceKey === key && !sync.outcome && !sync.error
-            ? { pct: syncPct(sync), done: sync.finished, total: sync.totalTracks, title: sync.currentTitle, canceling: !!sync.canceling }
-            : null
-        }
-        onSync={(key) => {
-          const d = devices?.find((x) => deviceKey(x) === key);
-          dismissPop(key);
-          if (!d) return;
-          setSelected(key);
-          void startSyncFor(d, false, false, true);
-        }}
-        onReview={(key) => {
-          // 機器パネル（同期中なら同期の画面）を開く。同じ内容がパネルに出るので通知は閉じる。
-          openDevice(key);
-          setPreviewKey(key);
-          dismissPop(key);
-        }}
-        onChangeItems={(key) => {
-          openDevice(key);
-          setView({ kind: "albums" });
-          dismissPop(key);
-        }}
-        onCancelSync={() => {
-          setSync((s) => (s ? { ...s, canceling: true } : s));
-          void api.cancelSync();
-        }}
         onDismiss={(key) => (key === "cd" ? setCdPopHidden(true) : dismissPop(key))}
       />
 
