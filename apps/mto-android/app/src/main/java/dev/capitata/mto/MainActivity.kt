@@ -105,6 +105,8 @@ class MainActivity : Activity() {
         text = s
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         typeface = Look.face(weight)
+        // Same-width digits, so a number that changes (countdown, %, songs) does not shift the text around it.
+        fontFeatureSettings = "'tnum'"
         setTextColor(color)
         includeFontPadding = false
         if (lineDp > 0) lineHeight = dp(lineDp)
