@@ -5,6 +5,7 @@
 // 4 「A feat. B, C」のようなアーティスト名は 1 人ずつに分かれ、それぞれ押せる。検索でも見つかる。
 // 5 入りきらない長い曲名は流れる。
 import { check, freshApp, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 export default async function (t) {
   const hold = () => t.evaluate(`mto.invoke("player_state").then((p) => p?.playing ? mto.invoke("player_toggle") : p)`);
@@ -26,7 +27,7 @@ export default async function (t) {
     await t.mouse("mouseMoved", p.x, p.y);
     await t.mouse("mousePressed", p.x, p.y, 1);
     await t.mouse("mouseReleased", p.x, p.y, 0);
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(want)})`, 5000);
     await hold();
   });
 
@@ -34,7 +35,7 @@ export default async function (t) {
     const want = await t.evaluate(`document.querySelector(".qc2 .qr2.auto .t")?.innerText`);
     check(!!want, "自動再生の曲が並んでいる", want);
     await t.evaluate(`document.querySelector(".qc2 .qr2.auto").click(), true`);
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(want)})`, 5000);
     await hold();
   });
 

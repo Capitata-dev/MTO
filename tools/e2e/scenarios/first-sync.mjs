@@ -5,6 +5,7 @@
 // 4. 機器を外す → 機器の欄が閉じる
 import path from "node:path";
 import { check, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 export default async function (t) {
   const DEV = "TestDAP";
@@ -14,7 +15,7 @@ export default async function (t) {
   });
 
   await step("ライブラリを選ぶ", async () => {
-    await t.evaluate(`mto.invoke("set_library", { path: ${JSON.stringify(t.LIBRARY)} })`);
+    await t.evaluate(`mto.invoke("set_library", { path: ${js(t.LIBRARY)} })`);
     await t.evaluate("location.reload(), true");
     await t.sleep(1000);
     await t.waitFor(`mto.has("夜明けの手前")`, 30000);

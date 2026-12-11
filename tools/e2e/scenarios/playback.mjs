@@ -1,17 +1,18 @@
 // 再生まわり。下のバーの操作、行のダブルクリック・Enter、「次に再生」、アルバムからプレイリストを作る、
 // プレイリストの再生と外す、右クリックの「再生」。どれも画面は変えない（画面の移り方の板の 2）。
 import { check, freshApp, playerState, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 const ALBUM = "Hikari/夜明けの手前";
 const TRACKS = ["はじまりの音", "白い朝", "遠回り", "灯り"];
 
 export default async function (t) {
   const title = async () => (await playerState(t))?.title;
-  const waitTitle = (want, ms = 5000) => t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, ms);
+  const waitTitle = (want, ms = 5000) => t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(want)})`, ms);
   const waitPlaying = (on) => t.waitFor(`mto.invoke("player_state").then((p) => !!p?.playing === ${on})`, 5000);
-  const barBtn = (label) => `[...document.querySelectorAll(".pb button")].find((x) => x.getAttribute("aria-label") === ${JSON.stringify(label)})`;
+  const barBtn = (label) => `[...document.querySelectorAll(".pb button")].find((x) => x.getAttribute("aria-label") === ${js(label)})`;
   // 下のバーの表示は再生の状態を少し遅れて映すので、ボタンが出るまで待ってから押す。
-  const bar = async (label) => { await t.waitFor(`!!${barBtn(label)}`, 3000).catch(() => {}); return t.evaluate(`(() => { const b = [...document.querySelectorAll(".pb button")].find((x) => x.getAttribute("aria-label") === ${JSON.stringify(label)}); if (!b) throw new Error("下のバーに見つかりません: " + ${JSON.stringify(label)}); b.click(); return true; })()`); };
+  const bar = async (label) => { await t.waitFor(`!!${barBtn(label)}`, 3000).catch(() => {}); return t.evaluate(`(() => { const b = [...document.querySelectorAll(".pb button")].find((x) => x.getAttribute("aria-label") === ${js(label)}); if (!b) throw new Error("下のバーに見つかりません: " + ${js(label)}); b.click(); return true; })()`); };
   const onAlbum = () => t.evaluate(`document.querySelector(".pg.alp h1")?.innerText`);
   // 曲は 6 秒しかないので、確かめる間は止めておく。
   const hold = () => t.evaluate(`mto.invoke("player_state").then((p) => p?.playing ? mto.invoke("player_toggle") : p)`);
@@ -64,7 +65,7 @@ export default async function (t) {
 
   await step("曲の行：ダブルクリックと Enter でその曲から", async () => {
     await t.doubleClick(".pg.alp .tc .tr:nth-of-type(3)");
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(TRACKS[2])} || p?.title === ${JSON.stringify(TRACKS[1])})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(TRACKS[2])} || p?.title === ${js(TRACKS[1])})`, 5000);
     const got = await title();
     const rows = await t.evaluate(`[...document.querySelectorAll(".pg.alp .tc .tr")].map((r) => r.innerText.split("\\n").find((x) => x && isNaN(+x)))`);
     const want = rows[2];
@@ -118,7 +119,7 @@ export default async function (t) {
     await t.sleep(600);
     const before = await title();
     await t.evaluate(`(() => { const b = [...document.querySelectorAll(".stg button")].find((x) => x.getAttribute("aria-label") === "次の曲"); b.click(); return true; })()`);
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title !== ${JSON.stringify(before)})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title !== ${js(before)})`, 5000);
     // 画面の曲名は再生の状態を少し遅れて映すので、追いつくまで待つ。
     await t.waitFor(`mto.invoke("player_state").then((p) => document.querySelector(".stg .song")?.innerText === p?.title)`, 3000).catch(() => {});
     const shown = await t.evaluate(`document.querySelector(".stg .song")?.innerText`);

@@ -1,12 +1,13 @@
 // 機器の設定の「同期するアルバム」。すべてにすると全曲が入り、ドラッグしたアルバムに戻しても消えない。
 import { check, freshApp, registerDevice, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 const songs = (t, dev) => t.deviceFiles(dev).filter((f) => /\.(flac|mp3|m4a|opus|wav)$/.test(f));
 
 async function setScope(t, label) {
   await t.evaluate(`mto.click("機器の設定")`);
   await t.waitFor(`mto.has("同期するアルバム")`);
-  await t.evaluate(`mto.choose("同期するアルバム", ${JSON.stringify(label)})`);
+  await t.evaluate(`mto.choose("同期するアルバム", ${js(label)})`);
   await t.evaluate(`mto.click("保存")`);
   await t.waitFor(`!mto.has("同期するアルバム")`);
 }
