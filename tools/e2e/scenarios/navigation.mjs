@@ -1,6 +1,7 @@
 // 画面の移り方の板のとおりに、進んで戻れるか。押した画面から進み、「戻る」・Esc・Alt+← のどれでも
 // 来た画面へ戻る。ダイアログやメニューが開いているときの Esc は、そちらだけを閉じる。
 import { check, freshApp, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 // 今いる画面の名前。ホーム・再生中・それ以外は見出し。
 const WHERE = `(() => {
@@ -14,7 +15,7 @@ export default async function (t) {
   const where = () => t.evaluate(WHERE);
   const at = async (name, what = "") => {
     try {
-      await t.waitFor(`${WHERE} === ${JSON.stringify(name)}`, 5000);
+      await t.waitFor(`${WHERE} === ${js(name)}`, 5000);
     } catch {
       check(false, `${what || name} にいる`, await where());
     }

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { js } from "./jslit.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(here, "..", "..");
@@ -376,7 +377,7 @@ export async function mouse(type, x, y, buttons = 0) {
 
 /** 本物の右クリック。 */
 export async function rightClick(q) {
-  const p = await evaluate(`mto.center(${JSON.stringify(q)})`);
+  const p = await evaluate(`mto.center(${js(q)})`);
   const c = await cdp();
   await mouse("mouseMoved", p.x, p.y);
   for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
@@ -384,7 +385,7 @@ export async function rightClick(q) {
 
 /** 本物のダブルクリック。 */
 export async function doubleClick(q) {
-  const p = await evaluate(`mto.center(${JSON.stringify(q)})`);
+  const p = await evaluate(`mto.center(${js(q)})`);
   const c = await cdp();
   await mouse("mouseMoved", p.x, p.y);
   for (const clickCount of [1, 2])
@@ -403,8 +404,8 @@ export async function press(key, { shift = false } = {}) {
 
 /** 要素 a から要素 b へドラッグする（どちらも mto.find に渡す文字か CSS セレクター）。 */
 export async function drag(a, b) {
-  const p = await evaluate(`mto.center(${JSON.stringify(a)})`);
-  const q = await evaluate(`mto.center(${JSON.stringify(b)})`);
+  const p = await evaluate(`mto.center(${js(a)})`);
+  const q = await evaluate(`mto.center(${js(b)})`);
   await mouse("mouseMoved", p.x, p.y);
   await mouse("mousePressed", p.x, p.y, 1);
   for (let i = 1; i <= 10; i++) {
@@ -427,7 +428,7 @@ export async function waitFor(expr, ms = 10000) {
     }
     await sleep(200);
   }
-  throw new Error(`待ちきれませんでした: ${expr}（最後の値: ${JSON.stringify(last)}）`);
+  throw new Error(`待ちきれませんでした: ${expr}（最後の値: ${js(last)}）`);
 }
 
 // 画面の中で使う手助け。`mto.find("同期")` は、見えている文字か aria-label が一致する要素（なければ CSS セレクター）。
@@ -486,10 +487,10 @@ const commands = {
     console.log(JSON.stringify(await evaluate(expr.join(" ")), null, 2));
   },
   async click(q) {
-    await evaluate(`mto.click(${JSON.stringify(q)})`);
+    await evaluate(`mto.click(${js(q)})`);
   },
   async text(q) {
-    console.log(await evaluate(`mto.text(${JSON.stringify(q ?? "")})`));
+    console.log(await evaluate(`mto.text(${js(q ?? "")})`));
   },
   async shot(file = path.join(ROOT, "shot.png")) {
     console.log(await screenshot(file));

@@ -4,16 +4,17 @@
 // 3 作曲者や feat. の相手（自分のアルバムがない人）も、アーティストとして出て、押すとその人の曲が並ぶ。
 // 4 まとめ・プレイリストの曲の行のアーティスト名を、本物のマウスで押すと、その人の画面へ移る。
 import { check, freshApp, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 export default async function (t) {
   const search = async (q) => {
-    await t.evaluate(`mto.type("ライブラリを検索", ${JSON.stringify(q)})`);
+    await t.evaluate(`mto.type("ライブラリを検索", ${js(q)})`);
     await t.sleep(300);
     return t.evaluate(`[...document.querySelectorAll(".sr .row")].map((r) => (r.classList.contains("ar1") ? "人:" : "") + r.querySelector(".tt").innerText)`);
   };
   const clear = () => t.evaluate(`mto.type("ライブラリを検索", "")`);
   const realClick = async (sel) => {
-    const p = await t.evaluate(`mto.center(${JSON.stringify(sel)})`);
+    const p = await t.evaluate(`mto.center(${js(sel)})`);
     await t.mouse("mouseMoved", p.x, p.y);
     await t.mouse("mousePressed", p.x, p.y, 1);
     await t.mouse("mouseReleased", p.x, p.y, 0);
@@ -88,7 +89,7 @@ export default async function (t) {
     await t.evaluate(`mto.invoke("playlist_create", { name: "テスト", ids: [] })`);
     const songs = await t.evaluate(`mto.invoke("library_songs").then((p) => p.songs.filter((s) => s.album === "Harbor Lights").map((s) => s.id))`);
     const pl = await t.evaluate(`mto.invoke("playlists_list").then((l) => l.find((x) => x.name === "テスト").id)`);
-    await t.evaluate(`mto.invoke("playlist_set_tracks", { id: ${JSON.stringify(pl)}, ids: ${JSON.stringify(songs)} })`);
+    await t.evaluate(`mto.invoke("playlist_set_tracks", { id: ${js(pl)}, ids: ${js(songs)} })`);
     await t.evaluate("location.reload(), true");
     await t.sleep(1000);
     await t.waitFor(`mto.has("夜明けの手前")`, 30000);

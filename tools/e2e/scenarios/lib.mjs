@@ -1,4 +1,5 @@
 // シナリオの手助け。step は段階の名前を出して時間を測り、check は条件を確かめる（外れたら止める）。
+import { js } from "../jslit.mjs";
 export async function step(name, f) {
   const t0 = Date.now();
   process.stdout.write(`- ${name} … `);
@@ -12,14 +13,14 @@ export async function step(name, f) {
 }
 
 export function check(ok, what, detail) {
-  if (!ok) throw new Error(`${what}: 違いました${detail === undefined ? "" : `\n${JSON.stringify(detail, null, 2)}`}`);
+  if (!ok) throw new Error(`${what}: 違いました${detail === undefined ? "" : `\n${js(detail, null, 2)}`}`);
 }
 
 /** 新しく起動し、テスト用のライブラリを選んで、アルバムが並ぶまで待つ。 */
 export async function freshApp(t) {
   t.reset();
   await t.start({ fresh: true });
-  await t.evaluate(`mto.invoke("set_library", { path: ${JSON.stringify(t.LIBRARY)} })`);
+  await t.evaluate(`mto.invoke("set_library", { path: ${js(t.LIBRARY)} })`);
   await t.evaluate("location.reload(), true");
   await t.sleep(1000);
   await t.waitFor(`mto.has("夜明けの手前")`, 30000);

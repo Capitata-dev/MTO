@@ -9,6 +9,7 @@
 // React が要素に持たせている onClick・onDoubleClick・onPointerDown（__reactProps$…）も見る。
 import fs from "node:fs";
 import path from "node:path";
+import { js } from "./jslit.mjs";
 
 export const OUT = (root) => path.join(root, "audit");
 
@@ -220,7 +221,7 @@ export async function tabWalk(t, screen, max = 60) {
     steps.push(s);
   }
   // 順番を描く。
-  await t.evaluate(`(() => { window.__auditClear?.(); const layer = document.createElement("div"); layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:99999"; for (const [i, s] of ${JSON.stringify(steps)}.entries()) { const d = document.createElement("div"); d.style.cssText = "position:absolute;left:" + s.x + "px;top:" + s.y + "px;width:" + s.w + "px;height:" + s.h + "px;outline:1.5px solid " + (s.ring ? "rgb(80,220,120)" : "rgb(255,80,80)"); const n = document.createElement("span"); n.textContent = i + 1; n.style.cssText = "position:absolute;left:0;top:0;font:bold 11px/13px monospace;color:#000;background:" + (s.ring ? "rgb(80,220,120)" : "rgb(255,80,80)") + ";padding:0 3px"; d.append(n); layer.append(d); } document.body.append(layer); window.__auditClear = () => { layer.remove(); window.__auditClear = null; }; return true; })()`);
+  await t.evaluate(`(() => { window.__auditClear?.(); const layer = document.createElement("div"); layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:99999"; for (const [i, s] of ${js(steps)}.entries()) { const d = document.createElement("div"); d.style.cssText = "position:absolute;left:" + s.x + "px;top:" + s.y + "px;width:" + s.w + "px;height:" + s.h + "px;outline:1.5px solid " + (s.ring ? "rgb(80,220,120)" : "rgb(255,80,80)"); const n = document.createElement("span"); n.textContent = i + 1; n.style.cssText = "position:absolute;left:0;top:0;font:bold 11px/13px monospace;color:#000;background:" + (s.ring ? "rgb(80,220,120)" : "rgb(255,80,80)") + ";padding:0 3px"; d.append(n); layer.append(d); } document.body.append(layer); window.__auditClear = () => { layer.remove(); window.__auditClear = null; }; return true; })()`);
   await t.screenshot(path.join(dir, `${screen}-tab.png`));
   await t.evaluate("window.__auditClear?.(), true");
   fs.writeFileSync(path.join(dir, `${screen}-tab.json`), JSON.stringify(steps, null, 1));

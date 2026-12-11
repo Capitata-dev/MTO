@@ -12,6 +12,9 @@ const TEXT_TS = path.join(ROOT, "apps", "mto-app", "ui", "src", "text.ts");
 const UI_TEXT = path.resolve(ROOT, "..", "design", "ui-text.md");
 const OUT = path.join(ROOT, "target", "e2e", "audit");
 
+/** Markdown の表のセルに入れる文字。\ を先に、次に | をエスケープする。 */
+const mdCell = (s) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+
 /** 決まり。re に当たったら msg を出す。 */
 export const RULES = [
   { re: /してください|して下さい/, msg: "「〜してください」は使わない" },
@@ -134,9 +137,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const rl = check(live);
   let md = "# 表記の点検\n\n";
   md += `## text.ts の決まり違い（${r.hits.length}）\n\n| キー | 行 | 文言 | 決まり |\n|---|---|---|---|\n`;
-  for (const h of r.hits) md += `| ${h.key} | ${h.line} | ${h.s.replace(/\|/g, "\\|")} | ${h.msg} |\n`;
+  for (const h of r.hits) md += `| ${h.key} | ${h.line} | ${mdCell(h.s)} | ${h.msg} |\n`;
   md += `\n## 画面に出ていた文字の決まり違い（${rl.hits.length}）\n\n| 画面 | 文字 | 決まり |\n|---|---|---|\n`;
-  for (const h of rl.hits) md += `| ${h.where} | ${h.s.replace(/\|/g, "\\|").slice(0, 80)} | ${h.msg} |\n`;
+  for (const h of rl.hits) md += `| ${h.where} | ${mdCell(h.s).slice(0, 80)} | ${h.msg} |\n`;
   md += `\n## 言い方の揺れ（${r.pairs.length + rl.pairs.length}）\n\n`;
   for (const p of [...r.pairs, ...rl.pairs]) md += `- 「${p.a}」と「${p.b}」\n${p.where.map((w) => `  - ${w}`).join("\n")}\n`;
   md += `\n## 「…」の揺れ（${el.length}）\n\n${el.map((s) => `- ${s}`).join("\n")}\n`;

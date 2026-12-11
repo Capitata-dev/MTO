@@ -1,6 +1,7 @@
 // 「操作の決まり」の板のとおりに押せるか。カードの名前でも開く、再生待ちの行をダブルクリックで移る、
 // 再生位置の線をキーボードで動かす。
 import { check, freshApp, playerState, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 export default async function (t) {
   await step("起動", () => freshApp(t));
@@ -43,7 +44,7 @@ export default async function (t) {
     await t.sleep(600); // 下のバーから広がる動き（460 ms）が終わるまで
     const want = await t.evaluate(`document.querySelector('.ql2 .qr2[data-qi="3"] .t').innerText`);
     await t.doubleClick(`.ql2 .qr2[data-qi="3"]`);
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(want)})`, 5000);
     const p = await playerState(t);
     check(p.playing, "そのまま流れる", p);
   });
@@ -52,7 +53,7 @@ export default async function (t) {
     const want = await t.evaluate(`document.querySelector('.ql2 .qr2[data-qi="5"] .t').innerText`);
     await t.evaluate(`document.querySelector('.ql2 .qr2[data-qi="5"]').focus(), true`);
     await t.press("Enter");
-    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${JSON.stringify(want)})`, 5000);
+    await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === ${js(want)})`, 5000);
   });
 
   await step("再生位置の線は → で 5 秒進む", async () => {

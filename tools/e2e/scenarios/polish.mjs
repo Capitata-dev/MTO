@@ -2,6 +2,7 @@
 // 1 スクロールする欄：どの画面でもスクロールバーを出さず、続きがある側の端だけフェードする（動きの方針の板の 7）。
 // 2 動きの順番：ジャケットが動いている間は、名前や操作を出さない。着いてから出す（板の 2・3）。
 import { check, freshApp, step } from "./lib.mjs";
+import { js } from "../jslit.mjs";
 
 // 今の画面のスクロールする欄を全部調べる。ダイアログの箱そのものは除く（中の欄は調べる）。
 const SCAN = `(() => {
@@ -132,7 +133,7 @@ export default async function (t) {
   });
 
   // 要素の不透明度を、動きの途中（ms）で測る。
-  const opacityAt = async (sel) => t.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return el ? +getComputedStyle(el).opacity : null; })()`);
+  const opacityAt = async (sel) => t.evaluate(`(() => { const el = document.querySelector(${js(sel)}); return el ? +getComputedStyle(el).opacity : null; })()`);
 
   // 動いているジャケット。アプリのいちばん上の層（body の直下）にあり、上に削る物（mask・clip・はみ出しを切る枠）がないこと。
   const flying = () => t.evaluate(`(() => {
@@ -151,8 +152,8 @@ export default async function (t) {
 
   // 動いている物（keep）のほかに、画面に見えている文字があれば並べる。文字の見え方は、上の要素すべての不透明度を掛けたもの。
   const shownText = (rootSel, keepSel) => t.evaluate(`(() => {
-    const root = document.querySelector(${JSON.stringify(rootSel)});
-    const keep = ${JSON.stringify(keepSel)} ? document.querySelector(${JSON.stringify(keepSel)}) : null;
+    const root = document.querySelector(${js(rootSel)});
+    const keep = ${js(keepSel)} ? document.querySelector(${js(keepSel)}) : null;
     if (!root) return ["画面が見つからない"];
     const out = [];
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -255,7 +256,7 @@ export default async function (t) {
         }
       }
       await t.sleep(500);
-      await t.evaluate(`(() => { const c = document.querySelector(${JSON.stringify(sel)}); c.focus(); c.click(); return true; })()`);
+      await t.evaluate(`(() => { const c = document.querySelector(${js(sel)}); c.focus(); c.click(); return true; })()`);
       await t.sleep(230);
       const open = await flying();
       const openText = await shownText(".body", null);
