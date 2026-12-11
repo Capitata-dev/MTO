@@ -44,16 +44,28 @@ library on the PC is never changed. Everything runs on your PC.
 
 ## Status
 
-An early prototype, with a command-line tool. The window (Tauri, HTML, CSS
-and TypeScript) is next. It runs on Windows; the core does not depend on
-Windows, so Linux and macOS can follow.
+A preview (0.1). The window plays your library (shared or exclusive WASAPI
+output, with optional upsampling), keeps playlists and auto-updating
+playlists, imports CDs, and syncs the players you plug in, holding the songs
+for a player that is not connected until it is. It runs on Windows 11; the
+core does not depend on Windows, so Linux and macOS can follow. The phone app
+for the wireless and AOA routes is not designed yet.
 
 | Tried on | Result |
 | --- | --- |
 | Pixel 7a (MTP) | Detect, write, read back, delete, sync and re-sync. About 30 MB/s writing. |
 | A DAP as USB storage (exFAT, 256 GB) | The same, plus conversion with FFmpeg 9.0 (LGPL): ALAC to FLAC with the cover kept, 32-bit 352.8 kHz to 24-bit 176.4 kHz, switching to Opus and back. |
 
-## Using the prototype
+## Install
+
+Download `Music Take-Out_0.1.0_x64-setup.exe` from
+[Releases](https://github.com/Capitata-dev/MTO/releases). It installs for
+your Windows user only, needs no administrator rights, and includes the LGPL
+build of FFmpeg used for conversion. The installer is not signed yet, so
+Windows SmartScreen may stop it the first time: choose **More info**, then
+**Run anyway**. Uninstall it from Settings > Apps.
+
+## Command-line tool
 
 ```powershell
 .\target\debug\mto.exe devices
@@ -122,6 +134,14 @@ To run the window while you work on it, with the page reloading as you edit:
 ```powershell
 cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd dev
+```
+
+To build the installer (into `target\release\bundle\nsis\`), after
+`fetch-ffmpeg.ps1`:
+
+```powershell
+cd apps\mto-app
+.\ui\node_modules\.bin\tauri.cmd build
 ```
 
 | Path | Contents |

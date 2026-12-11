@@ -26,14 +26,18 @@ Music Take-Out（MTO）は、PC の曲を、つないだプレーヤーにコピ
 
 ## 今の状態
 
-コマンドラインで動く、初期の試作です。次は画面（Tauri。HTML、CSS、TypeScript）を作ります。Windows で動きます。中心部分は Windows に依存しないので、Linux と macOS にも広げられます。
+プレビュー版（0.1）です。画面では、ライブラリの再生（WASAPI の共有・排他、アップサンプリングも選べる）、プレイリストと自動で更新されるプレイリスト、CD の取り込み、つないだ機器への同期ができます。つないでいない機器の分は、つながるまで同期待ちとして取っておきます。Windows 11 で動きます。中心部分は Windows に依存しないので、Linux と macOS にも広げられます。無線と AOA 経路のスマホ側アプリは、まだデザインが決まっていません。
 
 | 試した機器 | 結果 |
 | --- | --- |
 | Pixel 7a（MTP） | 検出、書き込み、読み戻し、削除、同期と再同期。書き込みは約 30 MB/s |
 | USB ストレージの DAP（exFAT、256GB） | 同上に加えて、FFmpeg 9.0（LGPL 版）での変換。ALAC → FLAC（カバーも引き継ぎ）、32bit 352.8kHz → 24bit 176.4kHz、Opus への切り替えと戻し |
 
-## 試作の使い方
+## インストール
+
+[Releases](https://github.com/Capitata-dev/MTO/releases) から `Music Take-Out_0.1.0_x64-setup.exe` をダウンロードして実行します。今の Windows のユーザーだけに入り、管理者の権限は要りません。変換に使う FFmpeg（LGPL 版）も一緒に入ります。インストーラーにはまだ署名がないため、初回は Windows SmartScreen に止められることがあります。そのときは「詳細情報」→「実行」を選んでください。アンインストールは「設定」→「アプリ」からできます。
+
+## コマンドラインのツール
 
 ```powershell
 .\target\debug\mto.exe devices
@@ -76,6 +80,13 @@ cargo build
 ```powershell
 cd apps\mto-app
 .\ui\node_modules\.bin\tauri.cmd dev
+```
+
+インストーラーを作るとき（`fetch-ffmpeg.ps1` のあとで。`target\release\bundle\nsis\` にできます）：
+
+```powershell
+cd apps\mto-app
+.\ui\node_modules\.bin\tauri.cmd build
 ```
 
 | パス | 内容 |

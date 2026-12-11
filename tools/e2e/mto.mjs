@@ -183,16 +183,22 @@ export async function start({ fresh = false, songs = true } = {}) {
     for (let i = 0; i < 60 && !(await portOpen(VITE_PORT)); i++) await sleep(500);
   }
   // 動いている exe は書き換えられないので、写しを起動する。
-  const src = path.join(REPO, "target", "debug", "music-take-out.exe");
-  if (!fs.existsSync(src)) throw new Error(`${src} がありません。先に cargo build -p mto-app を実行してください`);
-  fs.mkdirSync(BIN, { recursive: true });
-  const exe = path.join(BIN, "music-take-out.exe");
-  fs.copyFileSync(src, exe);
+  // MTO_E2E_EXE があれば、その exe（インストーラーで入れたものなど）をその場で起動し、FFmpeg は自分で探させる
+  // （同梱の FFmpeg が見つかるかも確かめるため）。
+  const installed = process.env.MTO_E2E_EXE;
+  let exe = installed;
+  if (!installed) {
+    const src = path.join(REPO, "target", "debug", "music-take-out.exe");
+    if (!fs.existsSync(src)) throw new Error(`${src} がありません。先に cargo build -p mto-app を実行してください`);
+    fs.mkdirSync(BIN, { recursive: true });
+    exe = path.join(BIN, "music-take-out.exe");
+    fs.copyFileSync(src, exe);
+  }
   const env = {
     ...process.env,
     LOCALAPPDATA: HOME,
     MTO_TEST_DEVICES: DEVICES,
-    MTO_FFMPEG: FFMPEG,
+    ...(installed ? {} : { MTO_FFMPEG: FFMPEG }),
     WEBVIEW2_USER_DATA_FOLDER: path.join(HOME, "webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   };

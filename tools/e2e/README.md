@@ -49,6 +49,20 @@ node tools/e2e/mto.mjs log                  # アプリの標準出力・標準�
 - `mto.type(欄, 文字)` / `mto.key(キー)`
 - `mto.invoke(命令, 引数)`：アプリの Rust の命令を直接呼ぶ
 
+シナリオの `t` には、動きを確かめる録画もあります。
+
+- `t.record(フォルダー)`：画面が描き直されるたびに 1 コマずつ保存する。返る関数を呼ぶと止まる
+- `t.sheet(フォルダー, 出力.png, { from, to, count, cols, crop })`：その間のコマを時刻の順に並べて 1 枚にする（コマ送りの代わり）
+
+## インストーラーで入れたアプリを試す
+
+環境変数 `MTO_E2E_EXE` に入れた exe を指すと、写しではなくその exe をその場で起動します。FFmpeg の場所は教えないので、同梱の FFmpeg が見つかるかも確かめられます。
+
+```powershell
+$env:MTO_E2E_EXE = "$env:LOCALAPPDATA\Music Take-Out\music-take-out.exe"   # ふつうに入れたときの場所
+node tools/e2e/mto.mjs test first-sync playback search
+```
+
 ## シナリオ
 
 `scenarios/*.mjs` は、`export default async function (t)` を一つ持ちます。`t` で使えるものは次のとおりです。
