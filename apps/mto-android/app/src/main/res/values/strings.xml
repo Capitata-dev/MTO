@@ -67,8 +67,18 @@
 
     <string name="channel_link">接続</string>
     <string name="channel_consent">確認</string>
-    <string name="notify_waiting">%1$d秒後に同期を開始</string>
-    <string name="notify_syncing">同期中 · %1$d%%</string>
-    <string name="notify_consent">許可が必要な曲 · %1$d曲</string>
-    <string name="notify_done">同期完了</string>
+    <string name="n_waiting_title">%1$s と同期します</string>
+    <string name="n_waiting_text">%1$d秒後に開始</string>
+    <string name="n_skipped_title">今回は同期しません</string>
+    <string name="n_skipped_text">「今すぐ同期」で始めます</string>
+    <string name="n_syncing_title">%1$s と同期中</string>
+    <string name="n_syncing_left">%1$d / %2$d曲 · 残り約 %3$s</string>
+    <string name="n_consent_title">許可が必要です</string>
+    <string name="n_consent_text">ほかのアプリで追加した %1$d曲</string>
+    <string name="n_done_title">同期が完了しました</string>
+    <string name="n_done_added">%1$d曲を追加 · %2$s</string>
+    <string name="n_done_none">変更はありません</string>
+    <string name="n_canceled_title">同期を中止しました</string>
+    <string name="n_canceled_text">%2$d曲中 %1$d曲を転送済み</string>
+    <string name="n_connected">%1$s に接続中</string>
 </resources>

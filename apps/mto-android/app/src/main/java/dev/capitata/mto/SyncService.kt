@@ -221,8 +221,8 @@ class SyncService : Service() {
         nm.notify(
             NOTIFY_CONSENT,
             notification(
-                getString(R.string.notify_consent, uris.size),
-                st?.let { getString(R.string.consent_detail, it.replace, it.delete) },
+                getString(R.string.n_consent_title),
+                getString(R.string.n_consent_text, st?.let { it.replace + it.delete } ?: uris.size),
                 CHANNEL_CONSENT, tap,
                 actions = listOf(Notification.Action.Builder(null, getString(R.string.consent_button), tap).build()),
             ),
@@ -246,30 +246,32 @@ class SyncService : Service() {
             null, getString(label),
             PendingIntent.getService(this, what.hashCode(), Intent(this, SyncService::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE),
         ).build()
+        val pc = (s as? State.Waiting)?.pc ?: (s as? State.Syncing)?.pc ?: prefs.pc ?: "PC"
         return when (s) {
             is State.Waiting -> {
                 val secs = ((s.startsAt - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
-                notification(getString(R.string.notify_waiting, secs), s.pc, actions = listOf(action(R.string.skip, ACTION_SKIP)))
+                notification(getString(R.string.n_waiting_title, pc), getString(R.string.n_waiting_text, secs), actions = listOf(action(R.string.skip, ACTION_SKIP)))
             }
-            is State.Skipped -> notification(getString(R.string.skip), getString(R.string.skipped_state).substringAfter(" · "), actions = listOf(action(R.string.sync_now, ACTION_GO)))
+            is State.Skipped -> notification(getString(R.string.n_skipped_title), getString(R.string.n_skipped_text), actions = listOf(action(R.string.sync_now, ACTION_GO)))
             is State.Syncing -> {
                 val pct = if (s.total > 0) s.done * 100 / s.total else 0
                 val text = when {
-                    s.total == 0 -> s.pc
-                    s.leftSecs != null -> getString(R.string.progress_left, s.done, s.total, Fmt.left(this, s.leftSecs))
+                    s.total == 0 -> null
+                    s.leftSecs != null -> getString(R.string.n_syncing_left, s.done, s.total, Fmt.left(this, s.leftSecs))
                     else -> getString(R.string.progress, s.done, s.total)
                 }
-                notification(getString(R.string.notify_syncing, pct), text, actions = listOf(action(R.string.cancel, ACTION_CANCEL)), progress = if (s.total > 0) pct else -1)
+                notification(getString(R.string.n_syncing_title, pc), text, actions = listOf(action(R.string.cancel, ACTION_CANCEL)), progress = if (s.total > 0) pct else -1)
             }
-            is State.Consent -> notification(getString(R.string.notify_consent, s.replace + s.delete), getString(R.string.consent_detail, s.replace, s.delete))
-            is State.Done -> notification(getString(R.string.notify_done), doneDetail(s))
-            is State.Canceled -> notification(getString(R.string.canceled_state), getString(R.string.canceled_detail, s.done, s.total))
-            State.Idle -> notification(getString(R.string.connected), prefs.pc)
+            is State.Consent -> notification(getString(R.string.n_consent_title), getString(R.string.n_consent_text, s.replace + s.delete))
+            is State.Done -> notification(getString(R.string.n_done_title), doneDetail(s))
+            is State.Canceled -> notification(getString(R.string.n_canceled_title), getString(R.string.n_canceled_text, s.done, s.total))
+            State.Idle -> notification(getString(R.string.n_connected, pc), null)
         }
     }
 
     private fun doneDetail(s: State.Done): String {
-        val head = "+${s.added}${getString(R.string.songs_unit)} · ${Fmt.size(s.bytes)}"
+        if (s.added == 0 && s.removed == 0) return getString(R.string.n_done_none)
+        val head = getString(R.string.n_done_added, s.added, Fmt.size(s.bytes))
         return if (s.removed > 0) getString(R.string.done_detail, head, s.removed) else head
     }
 

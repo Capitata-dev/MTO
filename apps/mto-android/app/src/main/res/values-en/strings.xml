@@ -66,8 +66,18 @@
 
     <string name="channel_link">Connection</string>
     <string name="channel_consent">Permission</string>
-    <string name="notify_waiting">Sync starts in %1$ds</string>
-    <string name="notify_syncing">Syncing · %1$d%%</string>
-    <string name="notify_consent">%1$d songs need permission</string>
-    <string name="notify_done">Synced</string>
+    <string name="n_waiting_title">Syncing with %1$s</string>
+    <string name="n_waiting_text">Starts in %1$ds</string>
+    <string name="n_skipped_title">Not syncing this time</string>
+    <string name="n_skipped_text">Tap “Sync now” to start</string>
+    <string name="n_syncing_title">Syncing with %1$s</string>
+    <string name="n_syncing_left">%1$d of %2$d songs · about %3$s left</string>
+    <string name="n_consent_title">Permission needed</string>
+    <string name="n_consent_text">%1$d songs added by other apps</string>
+    <string name="n_done_title">Sync complete</string>
+    <string name="n_done_added">%1$d songs added · %2$s</string>
+    <string name="n_done_none">No changes</string>
+    <string name="n_canceled_title">Sync canceled</string>
+    <string name="n_canceled_text">%1$d of %2$d songs sent</string>
+    <string name="n_connected">Connected to %1$s</string>
 </resources>
