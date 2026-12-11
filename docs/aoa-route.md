@@ -68,14 +68,16 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 
 | 要求 `op` | 送るもの | 返すもの |
 | --- | --- | --- |
-| `info` | — | `protocol`（2）、`model`、`manufacturer`、`android`、`app`（アプリの版）、`free` / `total`（内部ストレージのバイト数）、`read_media`（音楽の読み取りの許可があるか） |
+| `info` | — | `protocol`（4）、`model`、`manufacturer`、`android`、`app`（アプリの版）、`free` / `total`（内部ストレージのバイト数）、`read_media`（音楽の読み取りの許可があるか） |
 | `list` | `path` | `entries`: `name`、`dir`、`size`、`own`（このアプリが作ったか） |
 | `mkdir` | `path` | — |
 | `write` | `path`、`size`、`sha256`、続けて中身 | — |
 | `read` | `path` | `size`、続けて中身 |
 | `remove` | `path` | — |
 | `consent` | — | `asked`（確かめたファイルの数）、`granted`（許可されたか） |
-| `hello`（版 2） | `pc`（PC の名前）、`now`（版 4。PC で同期が押された：数えずにすぐ始める） | `go`（同期してよいか）。スマホは「同期までの時間」（最初は 5 秒）を数えてから答える。「今回は同期しない」が押されると、「今すぐ同期」が押されるかケーブルが抜かれるまで答えない |
+| `hello`（版 2） | `pc`（PC の名前）、`now`（版 4。PC で同期が押された：数えずにすぐ始める） | `delay_secs`（スマホの「同期までの時間」）。スマホは数え始め、画面に「{n}秒後に同期」と「今回は同期しない」を出す。「今回は同期しない」の最中なら、そのまま待つ |
+| `poll`（版 3） | — | `state`：`waiting`（`left_ms`）/ `skipped` / `go`（始めてよい）/ `idle`（同期を頼まれていない）。PC は `go` まで 0.2 秒ごとに聞く。同期していないときも 1 秒ごとに聞き、スマホで「今すぐ同期」が押されたら `go` が返る |
+| `decide`（版 3） | `go`（PC の「今すぐ同期」は true、「今回は同期しない」は false） | — |
 | `status`（版 2） | `state`（`syncing` / `done` / `canceled`）と、`done`・`total`・`left_secs`・`albums`（`title`・`artist`・`songs`・`sent`）、終わったときは `added`・`removed`・`bytes` | `cancel`（スマホで「中止」が押されたか） |
 
 - 成功は `{"ok": true, …}`、失敗は `{"ok": false, "kind": "not_found" | "needs_consent" | "denied" | "no_space" | "io" | "bad_request", "message": "…"}`。
@@ -83,7 +85,7 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 - `mkdir`: MediaStore にはフォルダがないので、`Music` の下では何もしない（書くときに `RELATIVE_PATH` で決まる）。
 - `remove`: フォルダなら中身ごと消す。ほかのアプリのファイルは消さずに覚えておき、`needs_consent` を返す。
 - `consent`: 覚えておいたファイルの削除を、Android の確認ダイアログでまとめて 1 回確かめてもらう（`MediaStore.createDeleteRequest`）。PC は、同期で `needs_consent` の失敗があったときに送り、許可されたら（ファイルが消えたので）もう一度計画して送り直す。答えは利用者しだいなので、PC は 5 分半まで待つ。
-- 版 2（2026-12-11）: PC は同期の前に `hello` を送り、答えを待つ（`DeviceStorage::begin_sync`）。曲の始まりと終わりに `status` で進み具合を送る（`report_sync`、`sync::Reporter`）。答えの `cancel` が true なら同期を止める。スマホ側アプリは、版 1 の PC（`hello` を送らない）ともつながる。
+- 版 2（2026-12-11）: PC は同期の前に `hello` を送り、答えを待つ（`DeviceStorage::begin_sync`）。曲の始まりと終わりに `status` で進み具合を送る（`report_sync`、`sync::Reporter`）。答えの `cancel` が true なら同期を止める。（版 4 からは、ペアにしていない PC とはつながらない。）
 - 版 4（2026-12-11）: ペアにする。`info` と下の 6 つ以外は、確かめ合うまで `denied` で断る。PC の版 4 は、版 3 以下のスマホ側アプリとはつながない。
   1. `auth_begin`（`pc_id`）→ `paired`（この PC の鍵を持っているか）、持っていれば `nonce`。
   2. `auth`（`mac` = HMAC-SHA256(鍵, `mto-auth-pc:{nonce}`)）→ 合えば `mac` = HMAC-SHA256(鍵, `mto-auth-phone:{nonce}`)。PC もそれを確かめる。合わなければ `denied` で、PC はペアにし直す。

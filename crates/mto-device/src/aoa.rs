@@ -1,7 +1,7 @@
 //! AOA 経路（docs/aoa-route.md）。
 //!
 //! Android スマホを AOA（Android Open Accessory）に切り替え、aoa-link の上で MTO のファイル操作の
-//! 約束（版 2）を話す。スマホ側は MTO のアプリ（apps/mto-android）。
+//! 約束（版 4。`PROTOCOL`）を話す。スマホ側は MTO のアプリ（apps/mto-android）。
 //!
 //! Windows では、スマホに一時的に WinUSB を付ける必要がある（winusb-swap）。
 //! - winusb-swap のサービス（`winusb-swap-MusicTakeOut`）が入っていれば、それに頼む。
