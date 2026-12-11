@@ -26,6 +26,8 @@ export function RegisterDialog(props: {
   device: DeviceView;
   mode: "new" | "edit";
   onClose: () => void;
+  /** MTP でつないだ Android の「MTO Link を入れる…」。送り先（target）を渡す。 */
+  onGetLink?: (target: string) => void;
   onIgnore: (stableId: string, name: string) => void;
   onSaved: (id: string | null) => void;
 }) {
@@ -111,6 +113,12 @@ export function RegisterDialog(props: {
         </>
       }
     >
+      {mode === "new" && info?.transport === "mtp" && kind === "android" && props.onGetLink && (
+        <div className="lkbox">
+          <span className="t-sub">{t.linkWhy}</span>
+          <Button onClick={() => props.onGetLink?.(info.target)}>{t.linkGet}</Button>
+        </div>
+      )}
       <div className="cols2">
         <div>
           <div className="f">

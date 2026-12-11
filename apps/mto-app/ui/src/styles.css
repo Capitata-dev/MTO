@@ -725,6 +725,15 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lk { display: flex; gap: 24px; align-items: flex-start; margin: 8px 0 16px; }
 .lk svg { flex-shrink: 0; display: block; }
 .lk ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 1.7; }
+/* MTO Link の版を選ぶボタン（大きい行がバージョン、小さい行がアプリ名）。 */
+.vp { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+.vp > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 18px; border: 0; background: var(--f1); color: #E8EBEF; font: inherit; text-align: left; cursor: pointer; }
+.vp > button:hover { background: var(--f2); }
+.vp > button:active { background: var(--f3); }
+.vp .v1 { font-size: 16px; font-weight: 300; }
+.vp .v2 { font-size: 12px; font-weight: 300; color: #A7ABB3; }
+/* 新しい機器の登録：MTP でつないだ Android に MTO Link を勧める箱。 */
+.lkbox { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; background: var(--f1); margin-bottom: 16px; }
 .cpop .t-sub { font-size: 13px; line-height: 1.7; }
 .cpop .bare { padding-left: 0; margin-top: 6px; color: var(--text-3); }
 

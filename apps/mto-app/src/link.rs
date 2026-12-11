@@ -379,16 +379,26 @@ impl Links {
 }
 
 /// Android 5.x と答えたスマホを、MTP でつながっても切り替えるスマホとして覚える（`aoa_mtp_phones`）。
+/// 6 以降と答えたスマホは外す（「Android 5.0〜10」を選んで入れたが「充電のみ」を選べるスマホ）。
 fn remember_mtp(serial: &str, android: &str) {
-    if !old_android(android) {
-        return;
-    }
     let Some(app) = APP.get() else {
         return;
     };
-    let _ = app.state::<AppState>().update(|s| {
-        if !s.aoa_mtp_phones.iter().any(|k| same(k, serial)) {
+    let old = old_android(android);
+    let state = app.state::<AppState>();
+    let has = state
+        .snapshot()
+        .aoa_mtp_phones
+        .iter()
+        .any(|k| same(k, serial));
+    if old == has {
+        return;
+    }
+    let _ = state.update(|s| {
+        if old {
             s.aoa_mtp_phones.push(serial.to_owned());
+        } else {
+            s.aoa_mtp_phones.retain(|k| !same(k, serial));
         }
     });
 }
@@ -465,7 +475,8 @@ pub fn start(app: AppHandle) {
                 .collect();
             // Android 5.x のスマホ（MTO Link Retro）は「充電のみ」を選べないので、MTP でつながっても切り替える。
             let settings = state.snapshot();
-            let (accessory, mtp): (Vec<_>, Vec<_>) = aoa::list_phones().into_iter().partition(|p| p.accessory);
+            let (accessory, mtp): (Vec<_>, Vec<_>) =
+                aoa::list_phones().into_iter().partition(|p| p.accessory);
             let accessory = accessory.into_iter().map(|p| p.serial);
             let mtp = mtp
                 .into_iter()

@@ -211,6 +211,8 @@ export function App() {
   }, [lookCharging]);
   // MTO Link を入れる（QR コード）のダイアログを出しているスマホ。
   const [linkFor, setLinkFor] = useState<ChargingPhone | null>(null);
+  // MTP でつないだ Android（新しい機器の登録から「MTO Link を入れる…」）。値は送り先（target）。
+  const [linkMtp, setLinkMtp] = useState<string | null>(null);
   const [usbBusy, setUsbBusy] = useState(false);
   // MTO Link とペアにしているところ（PC に数字を出す）。
   const [pairing, setPairing] = useState<PairView | null>(null);
@@ -1022,6 +1024,13 @@ export function App() {
       })()}
 
       {linkFor && <LinkDialog onClose={() => setLinkFor(null)} />}
+      {linkMtp && (
+        <LinkDialog
+          onClose={() => setLinkMtp(null)}
+          // 入れたあとケーブルを挿し直したら、MTO Link とつなぐ（Retro は MTP のままでも切り替える）。
+          onPick={(app) => void api.aoaRememberMtp(linkMtp, app === "retro").catch(console.error)}
+        />
+      )}
       {pairing && <PairDialog pair={pairing} onCancel={() => { void api.aoaPairCancel(pairing.serial); setPairing(null); }} />}
 
       <div className={(panelOpen || reviewOpen) && !overlay ? "body with-panel" : "body"}>
@@ -1412,6 +1421,10 @@ export function App() {
           device={registering.device}
           mode={registering.mode}
           onClose={() => setRegistering(null)}
+          onGetLink={(target) => {
+            setRegistering(null);
+            setLinkMtp(target);
+          }}
           onIgnore={async (stableId, name) => {
             setSettings(await api.ignoreDevice(stableId, name));
             setRegistering(null);

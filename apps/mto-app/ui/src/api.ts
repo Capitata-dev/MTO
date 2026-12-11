@@ -235,6 +235,8 @@ export const api = {
   aoaDecide: (go: boolean) => invoke<void>("aoa_decide", { go }),
   /** MTO Link が入ったスマホとして覚える。now なら今すぐつなぎ、そうでなければケーブルを挿し直したときにつなぐ。 */
   aoaRemember: (serial: string, now: boolean) => invoke<void>("aoa_remember", { serial, now }),
+  /** MTP でつないだ Android を、MTO Link を入れるスマホとして覚える（ケーブルを挿し直したらつなぐ）。retro なら MTP のままでも切り替える。 */
+  aoaRememberMtp: (target: string, retro: boolean) => invoke<void>("aoa_remember_mtp", { target, retro }),
   /** USB の準備（管理者の確認が出る）。 */
   aoaSetup: () => invoke<void>("aoa_setup"),
   /** スマホで「今回は同期しない」のあとに「今すぐ同期」が押された（送り先）。 */

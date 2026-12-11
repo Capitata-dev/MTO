@@ -922,6 +922,38 @@ async fn aoa_remember(state: State<'_, AppState>, serial: String, now: bool) -> 
     .await
 }
 
+/// MTP でつないだ Android（新しい機器の登録の「MTO Link を入れる…」）を、MTO Link を入れるスマホとして覚える。
+/// ケーブルを挿し直したらつなぐ。`retro`（「Android 5.0〜10」を選んだ）なら、MTP でつながっても切り替える
+/// （つないで Android 6 以降と分かったら外す）。
+#[tauri::command]
+async fn aoa_remember_mtp(state: State<'_, AppState>, target: String, retro: bool) -> Res<()> {
+    let pnp = target
+        .strip_prefix("mtp:")
+        .and_then(|t| t.split('|').next())
+        .ok_or_else(|| err("MTP の機器ではありません"))?
+        .to_owned();
+    let serial = blocking(move || {
+        mto_device::aoa::serial_of_mtp(&pnp)
+            .ok_or_else(|| err("スマートフォンを見つけられませんでした"))
+    })
+    .await?;
+    state.update(|s| {
+        if !s.aoa_phones.iter().any(|k| k.eq_ignore_ascii_case(&serial)) {
+            s.aoa_phones.push(serial.clone());
+        }
+        if retro
+            && !s
+                .aoa_mtp_phones
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(&serial))
+        {
+            s.aoa_mtp_phones.push(serial.clone());
+        }
+    })?;
+    link::links().wait_replug(&serial);
+    Ok(())
+}
+
 /// ペアにするダイアログの「キャンセル」。
 #[tauri::command(async)]
 fn aoa_pair_cancel(serial: String) {
@@ -2351,6 +2383,7 @@ fn main() {
             list_routes,
             charging_phones,
             aoa_remember,
+            aoa_remember_mtp,
             aoa_pair_cancel,
             aoa_decide,
             aoa_setup,

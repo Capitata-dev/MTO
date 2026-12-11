@@ -100,6 +100,11 @@ function devices(): DeviceView[] {
     id: "px", connected: true, settings: settings.devices.px,
     info: { target: "mtp:pixel", stable_id: "px", transport: "mtp", device_name: "Pixel 7a", storage_name: "内部共有ストレージ", total_bytes: 128e9, free_bytes: 41.2e9 },
   });
+  // ?dev=3 で、まだ登録していない MTP の Android（新しい機器の登録に MTO Link の入口が出る）。
+  if (d === "3") list.push({
+    id: null, connected: true, settings: null,
+    info: { target: "mtp:\\\\?\\usb#vid_0fce&pid_01c0#cb5a1z2x3y#{6ac27878-a6fa-4155-ba85-f98f491d4f33}|s1", stable_id: "mtp:z3", transport: "mtp", device_name: "Xperia Z3", storage_name: "内部ストレージ", total_bytes: 32e9, free_bytes: 11.4e9 },
+  });
   return list;
 }
 
@@ -362,7 +367,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "set_playback": settings = { ...settings, playback: a.playback as Settings["playback"] }; return settings;
       case "charging_phones": return flag("charge", "0") === "1" && !settings.ignored.includes("usb:mock") ? [{ stable_id: "usb:mock", name: "Pixel 7a", serial: "mock", link: (flag("link", "none") as "none"), error: null }] : [];
       case "aoa_decide": aoaDecide = a.go ? 1 : 2; return undefined;
-      case "aoa_remember": case "aoa_setup": case "aoa_pair_cancel": return undefined;
+      case "aoa_remember": case "aoa_remember_mtp": case "aoa_setup": case "aoa_pair_cancel": return undefined;
       case "album_cover": { const c = colors.get(a.key as string); return c ? cover(c) : null; }
       case "cd_cover": return cover(["#f0a58a", "#c26a55", "#5a2a24"]);
       case "album_detail": return albumDetail(a.key as string);

@@ -135,6 +135,8 @@ aoa-link のストリームの上に載せる。**要求 1 つにつき、新し
 - Android 10 までは `Music/` をふつうのファイルとして書く（`LegacyMusicStore`、ストレージの書き込みの許可）。隠した名前（`.名前.mtotmp`）で書き、確かめてから名前を変え、メディアスキャナーに渡す。消したファイルは MediaStore からも消す。ほかの経路で入れた曲も許可があれば消せるので、`consent` は要らない（`asked` は 0）。
 - Android 11 以降で動いたときは MTO Link と同じく MediaStore を使う。
 - Android 5.x には「充電のみ」がなく、挿すといつも MTP になる。PC は、MTO Link が Android 5.x と答えたスマホを覚え（設定の `aoa_mtp_phones`）、MTP でつながっても AOA に切り替える（[device-connections.md](device-connections.md) の「AOA でつながりを持ってよいとき」の例外）。
+- 初めてつなぐ Android 5.x は MTP で「新しい機器」として見える。登録の画面に「MTO Link を入れる…」を出し、押すと登録はせずに入れ方のダイアログを出す（キャンバスの「古い Android をつないだとき」）。PC はそのスマホの USB のシリアル番号を `aoa_phones` に、「Android 5.0〜10」を選んだら `aoa_mtp_phones` にも入れ、ケーブルを挿し直したらつなぐ。つないで Android 6 以降と分かったら `aoa_mtp_phones` から外す。
+- 入れ方のダイアログは、先に Android のバージョン（11 以降 / 5.0〜10）を選び、QR コードはそのアプリの APK へ直接つながる（`https://github.com/Capitata-dev/MTO/releases/latest/download/MTO-Link.apk` と `MTO-Link-Retro.apk`）。**リリースには、この 2 つの名前で APK を置く**（今のリリースの手順は、まだ APK を作らない）。
 - 古い Android のメディアスキャナーは `.m3u8` をプレイリストとして取り込まない（HTTP ライブ配信の形式として扱う）。プレイリストのファイルは置かれるので、ファイルを読むプレーヤーなら使える。
 - 試験：`.\gradlew.bat :app:connectedRetroDebugAndroidTest`（Android 10 以前のエミュレーターで `LegacyMusicStore` を確かめる。ほかのスマホがつながっているときは `ANDROID_SERIAL` で選ぶ）。
 

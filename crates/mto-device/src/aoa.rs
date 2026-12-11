@@ -204,14 +204,9 @@ fn mtp_serials_with_storage(serials: &[String]) -> Vec<String> {
     let Ok(devices) = crate::mtp::list_devices() else {
         return Vec::new();
     };
-    let serial_of = |pnp_id: &str| -> Option<String> {
-        let id = pnp_id.to_ascii_lowercase();
-        let rest = id.split("usb#vid_").nth(1)?;
-        rest.split('#').nth(1).map(str::to_owned)
-    };
     devices
         .into_iter()
-        .filter_map(|d| Some((serial_of(&d.pnp_id)?, d)))
+        .filter_map(|d| Some((pnp_serial(&d.pnp_id)?, d)))
         .filter(|(s, _)| serials.iter().any(|x| x.eq_ignore_ascii_case(s)))
         .filter(|(_, d)| {
             crate::mtp::Device::open(&d.pnp_id)
@@ -220,6 +215,35 @@ fn mtp_serials_with_storage(serials: &[String]) -> Vec<String> {
         })
         .map(|(s, _)| s)
         .collect()
+}
+
+/// MTP の機器の ID（`\\?\usb#vid_18d1&pid_4ee1#<シリアル番号>#{...}`）の 3 つ目の区切り。
+/// 小文字にしてあるので、比べるときは大文字と小文字を区別しない。
+fn pnp_serial(pnp_id: &str) -> Option<String> {
+    let id = pnp_id.to_ascii_lowercase();
+    let rest = id.split("usb#vid_").nth(1)?;
+    rest.split('#').nth(1).map(str::to_owned)
+}
+
+/// MTP でつながっているスマホ（`mtp:<機器の ID>|<ストレージ>` の機器の ID）の USB のシリアル番号。
+/// ADB も出しているスマホは複合デバイスで、機器の ID にシリアル番号が入らないので、
+/// ベンダー ID とプロダクト ID が同じスマホが 1 台だけのときに、そのスマホとする。
+pub fn serial_of_mtp(pnp_id: &str) -> Option<String> {
+    let phones: Vec<Phone> = list_phones().into_iter().filter(|p| !p.accessory).collect();
+    if let Some(s) = pnp_serial(pnp_id)
+        && let Some(p) = phones.iter().find(|p| p.serial.eq_ignore_ascii_case(&s))
+    {
+        return Some(p.serial.clone());
+    }
+    let id = pnp_id.to_ascii_lowercase();
+    let vid_pid = id.split("usb#").nth(1)?.get(..17)?.to_owned(); // vid_xxxx&pid_yyyy
+    let mut same = phones
+        .into_iter()
+        .filter(|p| p.instance_id.to_ascii_lowercase().contains(&vid_pid));
+    match (same.next(), same.next()) {
+        (Some(p), None) => Some(p.serial),
+        _ => None,
+    }
 }
 
 /// `MTO_AOA_TRACE=1` のとき、接続の各段階の時刻を標準エラーに出す（10 秒の期限の調査用）。
@@ -806,7 +830,11 @@ impl AoaStorage {
         }
         let nonce = a["nonce"].as_str().unwrap_or_default().to_owned();
         let mac = hex(&hmac(key, format!("mto-auth-pc:{nonce}").as_bytes()));
-        let a = match self.call(json!({"op": "auth", "mac": mac}), Body::None, ANSWER_TIMEOUT) {
+        let a = match self.call(
+            json!({"op": "auth", "mac": mac}),
+            Body::None,
+            ANSWER_TIMEOUT,
+        ) {
             Ok((a, _)) => a,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(false),
             Err(e) => return Err(e),
@@ -1077,6 +1105,18 @@ impl Drop for AoaStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pnp_serial_is_third_part() {
+        assert_eq!(
+            pnp_serial(
+                r"\\?\usb#vid_0fce&pid_01c0#CB5A1Z2X3Y#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"
+            )
+            .as_deref(),
+            Some("cb5a1z2x3y")
+        );
+        assert_eq!(pnp_serial(r"\\?\swd#wpdbusenum#_??_usbstor#disk"), None);
+    }
 
     #[test]
     fn hmac_matches_rfc4231() {
