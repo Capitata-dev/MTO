@@ -1,12 +1,14 @@
-// 自分で作ったプレイリストの中身。並びはアルバムの詳細と同じ：上にジャケット（2×2）と情報、下に曲の表。
+// 自分で作ったプレイリストの中身。並びはアルバムの詳細と同じ：左にジャケット（2×2）と情報、右に曲の一覧。
 // 再生は行のダブルクリック（Enter）か右クリックメニュー。Delete で行をプレイリストから外す。
 // 名前は押すとその場で直せる（Enter か外を押すと決まり、Esc でやめる）。削除の確認もここに置く。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type AlbumView, type PlaylistSummary, type SongRow } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, ConfirmPop, Dialog, Field, Icon, IconButton, Message } from "./ui";
+import { Button, ConfirmPop, Dialog, Field, Icon, IconButton, Message, ttlClass } from "./ui";
 import { t } from "./text";
 import { startDrag } from "./drag";
+import { flyToBar } from "./motion";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function PlaylistDetail(props: {
   playlist: PlaylistSummary;
@@ -25,6 +27,7 @@ export function PlaylistDetail(props: {
   onRemove: (index: number) => void;
   onMenu: (e: React.MouseEvent, index: number) => void;
   onProps: (index: number) => void;
+  onOpenArtist?: (name: string) => void;
 }) {
   const p = props.playlist;
   const songs = props.songs;
@@ -34,66 +37,83 @@ export function PlaylistDetail(props: {
     return <i key={i} style={url ? { backgroundImage: `url(${url})` } : undefined} />;
   });
 
+  const has = (songs?.length ?? 0) > 0;
+  const minutes = (songs ?? []).reduce((n, x) => n + x.duration_ms, 0);
+
+  // アルバム・まとめと同じ並び：左に大きなジャケット（2×2）と名前と操作、右に曲の一覧（画面をそろえる）。
   return (
     <div className="paged">
       <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={props.onBack} /></div>
-      <main className="main">
-
-      <section className="detail-head" aria-label={t.playlistInfo}>
-        <span className="mix-cover" aria-hidden="true" style={{ width: 240 }}>{cells}</span>
-        <div className="v16" style={{ gap: 20, minWidth: 0 }}>
-          <div className="v16" style={{ gap: 4 }}>
+      <div className="pg alp">
+        <section className="hero" aria-label={t.playlistInfo}>
+          <div className="big mx4" data-cover aria-hidden="true">{cells}</div>
+          <div className="meta">
+            <span className="t-cap">{t.mixCap}</span>
             {props.renaming ? (
               <NameEdit initial={p.name} onDone={props.onRenameDone} />
             ) : (
-              <h1 className="t-title">
+              <h1 className={ttlClass(p.name)}>
                 <button type="button" className="name-btn" title={t.renameTitle} onClick={props.onRenameStart}>{p.name}</button>
               </h1>
             )}
-            <span className="t-sub mute tnum">{t.songsLength(count(p.tracks), lengthText(p.duration_ms))}</span>
+            <span className="t-sub sub1 tnum">{t.songsLength(count(p.tracks), lengthText(minutes || p.duration_ms))}</span>
+            <div className="row2">
+              <button type="button" className="c-btn primary large" disabled={!has} onClick={() => {
+                flyToBar(document.querySelector<HTMLElement>("[data-cover]"));
+                props.onPlay(0);
+              }}>
+                <Icon name="play_arrow" />
+                {t.play}
+              </button>
+              <Button kind="text" onClick={props.onEdit}>{t.editSongs}</Button>
+              <Button kind="text" onClick={props.onDelete}>{t.deletePlaylist}</Button>
+            </div>
           </div>
-          <div className="h8">
-            <Button kind="primary" className="w1" onClick={props.onEdit}>{t.editSongs}</Button>
-            <Button kind="text" onClick={props.onDelete}>{t.deletePlaylist}</Button>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <section aria-label={t.songsTable} style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
-        {songs?.map((s, i) => (
-          <div
-            key={`${i}-${s.id}`}
-            className="trow pl"
-            tabIndex={0}
-            onPointerDown={(e) => startDrag(e, { kind: "song", id: s.id, label: s.title })}
-            aria-current={s.id === props.playingId ? "true" : undefined}
-            onDoubleClick={() => props.onPlay(i)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              props.onMenu(e, i);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && e.altKey) {
-                e.preventDefault();
-                props.onProps(i);
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                props.onPlay(i);
-              } else if (e.key === "Delete") {
-                e.preventDefault();
-                props.onRemove(i);
-              }
-            }}
-          >
-            <span className="tnum r mute">{i + 1}</span>
-            <span className="ellipsis" title={s.title}>{s.title}</span>
-            <span className="ellipsis dim" title={s.artist}>{s.artist}</span>
-            <span className="ellipsis dim" title={s.album}>{s.album}</span>
-            <span className="tnum r dim">{duration(s.duration_ms / 1000)}</span>
-          </div>
-        ))}
-      </section>
-      </main>
+        {/* 曲がないときは、空の箱を出さない（曲は「曲を編集…」で入れる）。 */}
+        {has && <section className="tc" aria-label={t.songsTable}>
+          {songs?.map((s, i) => {
+            const now = s.id === props.playingId;
+            return (
+              <div
+                key={`${i}-${s.id}`}
+                className={now ? "tr pl on" : "tr pl"}
+                tabIndex={0}
+                onPointerDown={(e) => startDrag(e, { kind: "song", id: s.id, label: s.title })}
+                aria-current={now ? "true" : undefined}
+                onDoubleClick={() => props.onPlay(i)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  props.onMenu(e, i);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && e.altKey) {
+                    e.preventDefault();
+                    props.onProps(i);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    props.onPlay(i);
+                  } else if (e.key === "Delete") {
+                    e.preventDefault();
+                    props.onRemove(i);
+                  }
+                }}
+              >
+                {now ? (
+                  <span className="n eq" role="img" aria-label={t.nowPlaying}><Icon name="graphic_eq" size={16} /></span>
+                ) : (
+                  <span className="n tnum">{i + 1}</span>
+                )}
+                <span className="ellipsis" title={s.title}>{s.title}</span>
+                <ArtistLinks className="s" name={s.artist} onOpen={props.onOpenArtist} />
+                <span className="d tnum">{duration(s.duration_ms / 1000)}</span>
+                <IconButton icon="more_horiz" label={t.moreActions} className="rm" onClick={(e) => props.onMenu(e, i)} />
+              </div>
+            );
+          })}
+        </section>}
+      </div>
     </div>
   );
 }

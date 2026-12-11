@@ -49,6 +49,8 @@ type View =
   /** 再生中の画面。開く前の画面の上にせり上がり、閉じるとそこへ戻る（画面の移り方の板の 3）。 */
   | { kind: "now" }
   | { kind: "artist"; name: string };
+/** ホームのカードの印（motion.ts の cards）。ジャケットが動く画面だけ。 */
+const cardKey = (v: View): string | null => (v.kind === "album" ? v.key : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "mix" ? `mix:${v.title}` : null);
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -108,11 +110,12 @@ export function App() {
       } else if (cur.kind === "now") {
         playerLeave();
         moving.current = "np-close";
-      } else if (v.kind === "album" && cur.kind === "albums") {
-        albumOpen(v.key);
+      } else if (cardKey(v) && cur.kind === "albums") {
+        // アルバム・まとめ・プレイリストは、押したカードのジャケットが開いた画面の大きなジャケットへ動く。
+        albumOpen(cardKey(v)!);
         moving.current = "open";
-      } else if (cur.kind === "album" && v.kind === "albums") {
-        albumBack(cur.key);
+      } else if (cardKey(cur) && v.kind === "albums") {
+        albumBack(cardKey(cur)!);
         moving.current = "back";
       } else {
         pageLeave();
@@ -1020,6 +1023,7 @@ export function App() {
             }}
             onRemove={(i) => void removeAt(openPlaylist, i)}
             onMenu={(e, i) => playlistRowMenu(e, openPlaylist, i)}
+            onOpenArtist={(name) => setView({ kind: "artist", name })}
             onProps={(i) => {
               const s = playlistSongs[openPlaylist.id]?.[i];
               if (s) setPropsOf({ album: null, ids: [s.id], title: s.title });

@@ -29,7 +29,7 @@ export function MixDetail(props: {
       <div className="backbar"><IconButton icon="arrow_back" label={t.back} onClick={props.onBack} /></div>
       <div className="pg alp">
         <section className="hero" aria-label={t.playlistInfo}>
-          <div className="big mx4" aria-hidden="true">
+          <div className="big mx4" data-cover aria-hidden="true">
             {[0, 1, 2, 3].map((i) => {
               const url = keys[i] ? props.covers[keys[i]] : null;
               return <i key={i} style={url ? { backgroundImage: `url("${url}")` } : undefined} />;

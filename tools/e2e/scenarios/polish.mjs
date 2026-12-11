@@ -229,6 +229,42 @@ export default async function (t) {
     await t.evaluate(`document.querySelector(".body main.home").scrollTop = 0, true`);
   });
 
+  for (const [name, card] of [["まとめ（最近追加した曲）", "mix:最近追加した曲"], ["プレイリスト", null]]) {
+    await step(`${name}も、開くとき・戻るときに 2×2 のジャケットがいちばん上の層で動き、着くまで文字は出ない`, async () => {
+      await home();
+      let sel = card ? `.body [data-card="${card}"]` : null;
+      if (!sel) {
+        // プレイリストがなければ作る。
+        sel = await t.evaluate(`document.querySelector('.body [data-card^="playlist:"]') ? '.body [data-card^="playlist:"]' : null`);
+        if (!sel) {
+          await t.evaluate(`mto.click("新しいプレイリスト")`);
+          await t.sleep(600);
+          await t.press("Escape");
+          await t.sleep(400);
+          await home();
+          sel = '.body [data-card^="playlist:"]';
+        }
+      }
+      await t.sleep(500);
+      await t.evaluate(`(() => { const c = document.querySelector(${JSON.stringify(sel)}); c.focus(); c.click(); return true; })()`);
+      await t.sleep(230);
+      const open = await flying();
+      const openText = await shownText(".body", null);
+      await t.sleep(700);
+      const hero = await t.evaluate(`!!document.querySelector(".pg.alp .hero .big.mx4[data-cover]")`);
+      await t.evaluate(`mto.click("戻る")`);
+      await t.sleep(230);
+      const back = await flying();
+      const backText = await shownText(".body", null);
+      await t.sleep(700);
+      check(hero, "アルバムと同じ並びの画面（左に大きな 2×2）", hero);
+      check(open.ok && open.w > 150, "開くとき動いている", open);
+      check(openText.length === 0, "開くとき、着くまで文字は出ない", openText);
+      check(back.ok, "戻るとき動いている", back);
+      check(backText.length === 0, "戻るとき、着くまで文字は出ない", backText);
+    });
+  }
+
   await step("再生中の画面を開くとき：広がり終わるまで、曲名も再生待ちも出ない", async () => {
     await t.evaluate(`mto.click("再生中の画面を開く")`);
     await t.sleep(250);

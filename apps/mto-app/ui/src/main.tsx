@@ -8,9 +8,11 @@ import "./styles.css";
 import { App } from "./App";
 import { applyMotion } from "./prefs";
 import { installEdgeFade } from "./edgefade";
+import { installTitleFit } from "./titlefit";
 
 applyMotion();
 installEdgeFade();
+installTitleFit();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

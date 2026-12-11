@@ -157,6 +157,7 @@ export function Home(p: HomeProps) {
         <div className="strip">
           {p.songs && p.songs.length > 0 && (
             <MixCard
+              card={`mix:${t.shuffleAll}`}
               title={t.shuffleAll}
               sub={t.songsN(count(p.songs.length))}
               covers={albumKeysOf(p.songs).slice(0, 4).map(cv)}
@@ -165,6 +166,7 @@ export function Home(p: HomeProps) {
           )}
           {recentSongs.length > 0 && (
             <MixCard
+              card={`mix:${t.recentSongs}`}
               title={t.recentSongs}
               sub={t.thisMonthSongs(count(recentSongs.length))}
               covers={albumKeysOf(recentSongs).slice(0, 4).map(cv)}
@@ -173,6 +175,7 @@ export function Home(p: HomeProps) {
           )}
           {forgotten && forgotten.length > 0 && (
             <MixCard
+              card={`mix:${t.forgottenSongs}`}
               title={t.forgottenSongs}
               sub={t.forgottenSongsSub(count(forgotten.length))}
               covers={albumKeysOf(forgotten).slice(0, 4).map(cv)}
@@ -219,7 +222,7 @@ export function Home(p: HomeProps) {
             <span className="newpl"><span><Icon name="add" size={32} />{t.newPlaylistCard}</span></span>
           </button>
           {(p.playlists ?? []).slice(0, ROW_MAX).map((pl) => (
-            <MixCard key={pl.id} title={pl.name} sub={t.songsN(count(pl.tracks))} covers={pl.album_keys.slice(0, 4).map(cv)} onClick={() => p.onOpenPlaylist(pl)} />
+            <MixCard key={pl.id} card={`playlist:${pl.id}`} title={pl.name} sub={t.songsN(count(pl.tracks))} covers={pl.album_keys.slice(0, 4).map(cv)} onClick={() => p.onOpenPlaylist(pl)} />
           ))}
         </div>
       </section>
@@ -425,10 +428,11 @@ export function AlbumCard({ a, cover, onOpen, onMenu, sub }: { a: AlbumView; cov
   );
 }
 
-function MixCard({ title, sub, covers, onClick }: { title: string; sub: string; covers: (string | null | undefined)[]; onClick: () => void }) {
+/** まとめ・プレイリストのカード。card は開く画面の印（ジャケットが開いた画面との間を動くのに使う）。 */
+function MixCard({ card, title, sub, covers, onClick }: { card: string; title: string; sub: string; covers: (string | null | undefined)[]; onClick: () => void }) {
   const four = [0, 1, 2, 3].map((i) => covers[i]);
   return (
-    <button type="button" className="alb" onClick={onClick} onPointerDown={(e) => tiltPress(e.currentTarget, e)}>
+    <button type="button" className="alb" data-card={card} onClick={onClick} onPointerDown={(e) => tiltPress(e.currentTarget, e)}>
       <span className="mx4">
         {four.map((u, i) => <i key={i} style={u ? { backgroundImage: `url(${u})` } : undefined} />)}
       </span>

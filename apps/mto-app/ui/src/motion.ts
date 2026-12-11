@@ -49,6 +49,17 @@ function flyOnTop(el: HTMLElement, from: DOMRect, ms: number, back = false): Ani
     transform: "none",
     maskImage: "none",
     opacity: "1",
+    gridTemplateColumns: cs.gridTemplateColumns,
+    gridTemplateRows: cs.gridTemplateRows,
+    gap: cs.gap,
+  });
+  // まとめの 2×2 は、中の 4 枚の見た目も写す（写しは元の場所の決まりから外れるため）。
+  const src = el.children;
+  [...node.children].forEach((c, i) => {
+    const o = src[i];
+    if (!(c instanceof HTMLElement) || !o) return;
+    const oc = getComputedStyle(o);
+    Object.assign(c.style, { display: oc.display, minHeight: "0", backgroundImage: oc.backgroundImage, backgroundColor: oc.backgroundColor, backgroundSize: oc.backgroundSize, backgroundPosition: oc.backgroundPosition, backgroundRepeat: oc.backgroundRepeat });
   });
   document.body.appendChild(node);
   const keep = el.style.visibility;
@@ -191,16 +202,19 @@ export function restoreScroll(el: HTMLElement, y: number) {
 export function pageRoot(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".body > .paged, .body > main.main");
 }
-const cards = (key: string) => [...document.querySelectorAll<HTMLElement>(`.body [data-album="${CSS.escape(key)}"]`)];
+// カードの印：アルバムは data-album（アルバムの key）、まとめ・プレイリストは data-card（"mix:題名" や "playlist:id"）。
+const cards = (key: string) => [...document.querySelectorAll<HTMLElement>(`.body [data-album="${CSS.escape(key)}"], .body [data-card="${CSS.escape(key)}"]`)];
+/** カードの中の、動かすジャケット（アルバムは 1 枚、まとめは 2×2）。 */
+const coverOf = (card: Element | undefined) => card?.querySelector<HTMLElement>(".cv, .mx4") ?? null;
 
 /** ジャケットを押してアルバムを開く直前に呼ぶ。 */
 export function albumOpen(key: string) {
   const root = pageRoot();
   const scroll = root?.scrollTop ?? 0;
   const list = cards(key);
-  const pressed = document.activeElement?.closest<HTMLElement>(`[data-album="${CSS.escape(key)}"]`);
+  const pressed = document.activeElement?.closest<HTMLElement>(`[data-album="${CSS.escape(key)}"], [data-card="${CSS.escape(key)}"]`);
   const nth = Math.max(0, pressed ? list.indexOf(pressed) : 0);
-  const el = list[nth]?.querySelector<HTMLElement>(".cv");
+  const el = coverOf(list[nth]);
   opened = { key, scroll, nth };
   cont = el ? { rect: el.getBoundingClientRect(), key, scroll, nth } : null;
 }
@@ -224,7 +238,7 @@ export function albumArrive(root: HTMLElement, isOpen: boolean, tries = 0) {
   backScroll = null;
   const target = isOpen
     ? root.querySelector<HTMLElement>("[data-cover]")
-    : from && (cards(from.key)[from.nth] ?? cards(from.key)[0])?.querySelector<HTMLElement>(".cv");
+    : from && coverOf(cards(from.key)[from.nth] ?? cards(from.key)[0]);
   // 戻り先のカードがまだ並んでいない（一覧があとから描かれる）ときは、描かれるまで数フレーム待つ。
   // 待つ間は画面を隠しておき、文字が先に出ないようにする。
   // スクロールの位置がまだ戻りきっていない（下のほうのカード）ときも同じ。戻る前に測ると画面の外と見て、ただのフェードになる。
@@ -248,11 +262,11 @@ export function albumArrive(root: HTMLElement, isOpen: boolean, tries = 0) {
   // 動くジャケットのほか（名前・操作・ほかのカード）は、ジャケットが着いてから薄く現れる。
   // 動くジャケットから画面の外側までたどり、途中のすべての兄弟（見出し・ほかのカード・名前・曲の一覧）を隠す。
   // 同じ区切りの見出し（「最近追加したアルバム」など）も漏らさない。
-  const keep = isOpen ? target : target.closest<HTMLElement>("[data-album]") ?? target;
+  const keep = isOpen ? target : target.closest<HTMLElement>("[data-album], [data-card]") ?? target;
   settleOthers(root, keep, CONT_MS);
   if (!isOpen) {
     // 戻ったジャケットの名前も、ジャケットが着いてから出す。
-    for (const c of keep?.querySelectorAll<HTMLElement>(":scope > :not(.cv)") ?? []) {
+    for (const c of keep?.querySelectorAll<HTMLElement>(":scope > :not(.cv):not(.mx4)") ?? []) {
       c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: CONT_MS, easing: "linear", fill: "backwards" });
     }
   }

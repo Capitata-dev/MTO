@@ -96,17 +96,17 @@ export default async function (t) {
     const name = await t.evaluate(`document.querySelector(".name-edit input").value`);
     check(name === "夜明けの手前", "名前はアルバム名", name);
     await t.press("Escape");
-    await t.waitFor(`document.querySelectorAll(".trow.pl").length === 4`, 5000);
+    await t.waitFor(`document.querySelectorAll(".pg .tr.pl").length === 4`, 5000);
     await t.sleep(400);
   });
 
   await step("プレイリストで再生、Delete で 1 曲外す、戻るとアルバム", async () => {
-    await t.doubleClick(".trow.pl:nth-of-type(2)");
+    await t.doubleClick(".pg .tr.pl:nth-of-type(2)");
     await t.waitFor(`mto.invoke("player_state").then((p) => p?.playing)`, 5000);
     await hold();
-    await t.evaluate(`document.querySelectorAll(".trow.pl")[3].focus(), true`);
+    await t.evaluate(`document.querySelectorAll(".pg .tr.pl")[3].focus(), true`);
     await t.press("Delete");
-    await t.waitFor(`document.querySelectorAll(".trow.pl").length === 3`, 5000);
+    await t.waitFor(`document.querySelectorAll(".pg .tr.pl").length === 3`, 5000);
     await t.evaluate(`mto.click("戻る")`);
     await t.waitFor(`document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`, 5000);
     await t.sleep(400);

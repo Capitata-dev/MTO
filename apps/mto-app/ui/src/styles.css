@@ -609,7 +609,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .pg .hero .big.mx4 { gap: 2px; box-shadow: none; background: transparent; }
 .pg .hero .big.mx4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; place-items: stretch; }
 .pg .hero .big.mx4 > i { display: block; min-height: 0; background: var(--f1) center / cover no-repeat; }
-.pg .ttl { font-size: 52px; font-weight: 200; line-height: 1.08; letter-spacing: 0.005em; margin-top: 10px; overflow-wrap: anywhere; }
+/* 大きな名前の折り返し：日本語は言葉の切れ目（文節）でだけ折り、行の長さをそろえる。入りきらない長い英単語だけは途中で折る。 */
+.pg .ttl { font-size: 52px; font-weight: 200; line-height: 1.08; letter-spacing: 0.005em; margin-top: 10px; word-break: auto-phrase; text-wrap: balance; overflow-wrap: break-word; }
 /* 長い題名は小さく（ttlClass）。それでも高すぎるときは、左の列だけをスクロールしてボタンを隠さない */
 .pg .ttl.m { font-size: 40px; }
 .pg .ttl.s { font-size: 32px; line-height: 1.15; }
@@ -865,3 +866,5 @@ button.alb:focus-visible > .cv, button.alb:focus-visible > .mx4, button.alb:focu
 
 /* 押せる範囲は 24 px 角より小さくしない（「操作の決まり」）。短い名前のリンクも同じ。 */
 button.lnk { min-width: 24px; }
+/* 見出しはどこでも、日本語を言葉の切れ目で折り返す。 */
+h1, h2, h3, .t-head, .t-title, .rt { word-break: auto-phrase; }
