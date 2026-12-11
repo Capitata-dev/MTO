@@ -143,6 +143,9 @@ export default async function (t) {
     const r = el.getBoundingClientRect();
     if (+cs.zIndex < 50) return { ok: false, why: "重なりの順が低い " + cs.zIndex };
     if (cs.maskImage !== "none" || cs.clipPath !== "none") return { ok: false, why: "自分に mask か clip がある" };
+    const line = (w, st) => parseFloat(w) > 0 && st !== "none";
+    if (line(cs.borderTopWidth, cs.borderTopStyle) || line(cs.outlineWidth, cs.outlineStyle) || (cs.boxShadow !== "none" && cs.boxShadow.includes("inset")))
+      return { ok: false, why: "枠・縁が付いている " + cs.borderTopWidth + " " + cs.outlineWidth + " " + cs.boxShadow };
     return { ok: true, w: Math.round(r.width) };
   })()`);
 
@@ -193,15 +196,21 @@ export default async function (t) {
     check(end.some((x) => x.startsWith("最近追加したアルバム")), "着いたあとは見出しが出ている", end.slice(0, 6));
   });
 
-  await step("「すべて見る」から開いて戻るときも同じ", async () => {
+  await step("「すべて見る」から開いて戻るときも、ジャケットが動き、着くまで文字は出ない", async () => {
     await t.evaluate(`mto.click("すべて見る")`);
     await t.waitFor(`!mto.has("おすすめ")`, 5000);
     await t.sleep(800);
-    await t.evaluate(`document.querySelector('.body [data-album="Northwind/Harbor Lights"]').click(), true`);
-    await t.sleep(900);
+    await t.evaluate(`(() => { const c = document.querySelector('.body [data-album="Northwind/Harbor Lights"]'); c.focus(); c.click(); return true; })()`);
+    await t.sleep(200);
+    const open = await flying();
+    await t.sleep(700);
     await t.evaluate(`mto.click("戻る")`);
-    await t.sleep(250);
+    await t.sleep(200);
+    const back = await flying();
+    await t.sleep(50);
     const mid = await shownText(".body", null);
+    check(open.ok, "開くときジャケットが動いている（ページが傾くのではなく）", open);
+    check(back.ok, "戻るときジャケットが動いている", back);
     await t.sleep(600);
     const end = await shownText(".body", null);
     check(mid.length === 0, "動いている間（250 ms）は出ていない", mid);
@@ -277,6 +286,31 @@ export default async function (t) {
     check(end.length > 3, "広がったあとは出ている", end.length);
     await t.press("Escape");
     await t.sleep(600);
+  });
+
+  await step("戻るボタンを続けて 2 回押しても（どの画面でも同じ場所にあるので）、戻るのは 1 つだけ", async () => {
+    // アルバム → アーティスト → アルバムと進み、同じ場所の戻るボタンを 0.12〜0.5 秒あけて 2 回押す。
+    const where = `document.querySelector(".body .pg.alp") ? "アルバム" : document.querySelector(".body .abk") ? "アーティスト" : "ホーム"`;
+    for (const gap of [120, 500]) {
+      await home();
+      await t.sleep(400);
+      await t.evaluate(`mto.click('[data-album="Hikari/夜明けの手前"] .a1')`);
+      await t.sleep(900);
+      await t.evaluate(`mto.click(".body .pg.alp .lnk")`);
+      await t.sleep(900);
+      await t.evaluate(`mto.click(".body [data-album] .a1")`);
+      await t.sleep(900);
+      const p = await t.evaluate(`mto.center(".body .backbar button")`);
+      for (let i = 0; i < 2; i++) {
+        await t.mouse("mouseMoved", p.x, p.y);
+        await t.mouse("mousePressed", p.x, p.y, 1);
+        await t.mouse("mouseReleased", p.x, p.y, 0);
+        await t.sleep(gap);
+      }
+      await t.sleep(900);
+      const after = await t.evaluate(where);
+      check(after === "アーティスト", `${gap} ms あけて 2 回押しても、アーティストまでしか戻らない`, after);
+    }
   });
 
   await step("設定の歯車：もう一度押すと閉じて、来た画面へ戻る", async () => {

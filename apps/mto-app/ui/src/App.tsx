@@ -1,7 +1,7 @@
 // 画面の骨組み（新しい構成）。上のバー（ロゴ・検索・設定）、真ん中にホーム（ほかの画面もここに出す）、
 // 右に機器のパネル（つながっている機器があるとき）、下に再生のバー。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { albumArrive, albumBack, albumOpen, pageEnter, pageLeave, pageRoot, playerArrive, restoreScroll, playerBack, playerLeave, playerOpen } from "./motion";
+import { albumArrive, albumBack, albumOpen, hasCard, pageEnter, pageLeave, pageRoot, playerArrive, restoreScroll, playerBack, playerLeave, playerOpen } from "./motion";
 import { currentWindow, LogicalSize, openDialog } from "./host";
 import { api, osNotify, type CdDriveView, type DeviceStatus, type DeviceView, type LibraryView, type NewSongs, type PlayerView, type ChargingPhone, type PlaylistSummary, type ScanProgress, type Settings, type SongRow } from "./api";
 import { Playlists } from "./Playlists";
@@ -51,6 +51,8 @@ type View =
   | { kind: "artist"; name: string };
 /** ホームのカードの印（motion.ts の cards）。ジャケットが動く画面だけ。 */
 const cardKey = (v: View): string | null => (v.kind === "album" ? v.key : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "mix" ? `mix:${v.title}` : null);
+/** カードが並ぶ画面。ここへ戻るときは、大きなジャケットが元のカードへ縮んで戻る。 */
+const CARD_PAGES = new Set<View["kind"]>(["albums", "list", "artist", "playlists"]);
 const pageKey = (v: View) => (v.kind === "album" ? `album:${v.key}` : v.kind === "artist" ? `artist:${v.name}` : v.kind === "playlist" ? `playlist:${v.id}` : v.kind === "list" ? `list:${v.title}` : v.kind === "mix" ? `mix:${v.title}` : v.kind);
 
 const deviceKey = (d: DeviceView) => d.id ?? d.info?.target ?? "";
@@ -110,11 +112,12 @@ export function App() {
       } else if (cur.kind === "now") {
         playerLeave();
         moving.current = "np-close";
-      } else if (cardKey(v) && cur.kind === "albums") {
+      } else if (cardKey(v) && how !== "back" && hasCard(cardKey(v)!)) {
         // アルバム・まとめ・プレイリストは、押したカードのジャケットが開いた画面の大きなジャケットへ動く。
+        // カードの並ぶ画面（ホーム・すべて見る・アーティスト・プレイリスト一覧）のどこから開いても同じ。
         albumOpen(cardKey(v)!);
         moving.current = "open";
-      } else if (cardKey(cur) && v.kind === "albums") {
+      } else if (cardKey(cur) && how === "back" && CARD_PAGES.has(v.kind)) {
         albumBack(cardKey(cur)!);
         moving.current = "back";
       } else {
@@ -822,7 +825,13 @@ export function App() {
   const overlay = (panelOpen || reviewOpen) && narrow;
   const closeReview = () => setReviewAt(null);
   const home = () => setView({ kind: "albums" });
+  // 戻るボタンはどの画面でも同じ場所にあるので、1 回のつもりの押し（連打・ダブルクリック・マウスの戻るボタンの二重）で
+  // 2 つ戻らないように、戻ってから動きが終わるまで（0.6 秒）は次の「戻る」を受けない。
+  const lastBack = useRef(0);
   const back = () => {
+    const now = performance.now();
+    if (now - lastBack.current < 600) return;
+    lastBack.current = now;
     const h = history.current.pop();
     restoreY.current = h ? h.y : null;
     setView(h?.v ?? { kind: "albums" }, "back");

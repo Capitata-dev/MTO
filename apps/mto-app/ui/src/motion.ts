@@ -14,16 +14,25 @@ function fadeIn(el: Element, delay = 0) {
   el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, delay, easing: "linear", fill: "backwards" });
 }
 
+/** ジャケットの写しにする、飾りのないただの箱（枠・縁・押したときの見た目を持たない）。 */
+function coverBox(el: HTMLElement): HTMLElement {
+  const node = document.createElement("div");
+  node.setAttribute("aria-hidden", "true");
+  for (const c of Array.from(el.children)) node.appendChild(c.cloneNode(true));
+  node.style.border = "0";
+  node.style.outline = "none";
+  node.style.boxSizing = "border-box";
+  return node;
+}
+
 /** ジャケットを、アプリのいちばん上の層で from から el の場所まで飛ばす（back なら el の場所から from へ）。
  *  画面の中で動かすと、スクロールする欄の端のフェードや、はみ出しを切る枠、曲の一覧の箱に削られるため、
  *  動いている間は写しを body の直下に出し、本物は隠しておく。着いたら本物に戻す。 */
 function flyOnTop(el: HTMLElement, from: DOMRect, ms: number, back = false): Animation {
   const to = el.getBoundingClientRect();
   const cs = getComputedStyle(el);
-  const node = el.cloneNode(true) as HTMLElement;
-  node.removeAttribute("id");
-  node.removeAttribute("data-cover");
-  node.setAttribute("aria-hidden", "true");
+  // 写しはただの箱にする（ボタンを複製すると、ボタンの決まりの白い縁が付くため）。中身（2×2 の 4 枚など）だけ写す。
+  const node = coverBox(el);
   Object.assign(node.style, {
     position: "fixed",
     left: `${to.left}px`,
@@ -207,6 +216,9 @@ const cards = (key: string) => [...document.querySelectorAll<HTMLElement>(`.body
 /** カードの中の、動かすジャケット（アルバムは 1 枚、まとめは 2×2）。 */
 const coverOf = (card: Element | undefined) => card?.querySelector<HTMLElement>(".cv, .mx4") ?? null;
 
+/** 今の画面に、この印のカードがあるか（あればジャケットを動かして開ける）。 */
+export const hasCard = (key: string) => cards(key).length > 0;
+
 /** ジャケットを押してアルバムを開く直前に呼ぶ。 */
 export function albumOpen(key: string) {
   const root = pageRoot();
@@ -380,7 +392,7 @@ export function playerBack() {
   const gcv = g.node.querySelector<HTMLElement>(".hro .cv");
   const bcv = bar.querySelector<HTMLElement>(".sg i");
   if (gcv && bcv && g.cover) {
-    const on = gcv.cloneNode(true) as HTMLElement;
+    const on = coverBox(gcv);
     const cs = getComputedStyle(gcv);
     Object.assign(on.style, { position: "fixed", left: `${g.cover.left}px`, top: `${g.cover.top}px`, width: `${g.cover.width}px`, height: `${g.cover.height}px`, margin: "0", zIndex: "60", pointerEvents: "none", backgroundImage: cs.backgroundImage, backgroundColor: cs.backgroundColor, backgroundSize: cs.backgroundSize, backgroundPosition: cs.backgroundPosition, boxShadow: cs.boxShadow });
     gcv.style.visibility = "hidden";
@@ -388,6 +400,8 @@ export function playerBack() {
     const fa = flyRect(on, bcv.getBoundingClientRect(), g.cover, NP_CLOSE_MS, true);
     fa.finished.then(() => on.remove(), () => on.remove());
   }
+  // 曲名・操作・再生待ちは、縮む画面の縁で途中から切れて見えないよう、縮み始める前に消す。
+  if (gcv) for (const o of othersOf(g.node, gcv)) o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: "linear", fill: "forwards" });
   // バーの曲名や操作は、ジャケットがバーに着いてから出す。
   bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SETTLE_MS, delay: NP_CLOSE_MS, easing: "linear", fill: "backwards" });
   a.finished.then(g.remove, g.remove);

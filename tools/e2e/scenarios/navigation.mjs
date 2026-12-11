@@ -20,9 +20,11 @@ export default async function (t) {
     }
     await t.sleep(450); // 画面の動きが終わるまで
   };
-  const backBtn = () => t.evaluate(`mto.click("戻る")`);
-  const esc = () => t.press("Escape");
-  const altLeft = () => t.evaluate(`mto.key("ArrowLeft", { altKey: true })`);
+  // 戻った直後（0.6 秒）の「戻る」は二重押しとして受けないので、人の操作と同じく少し間をあけて押す。
+  const gap = () => t.sleep(650);
+  const backBtn = async () => { await gap(); await t.evaluate(`mto.click("戻る")`); };
+  const esc = async () => { await gap(); await t.press("Escape"); };
+  const altLeft = async () => { await gap(); await t.evaluate(`mto.key("ArrowLeft", { altKey: true })`); };
   const openAlbum = (key) => t.evaluate(`mto.click('[data-album="${key}"] .a1')`);
 
   await step("起動", () => freshApp(t));

@@ -254,8 +254,11 @@ async function cdp() {
     if (w) {
       waits.delete(msg.id);
       msg.error ? w.rej(new Error(msg.error.message)) : w.res(msg.result);
+    } else if (msg.method) {
+      for (const fn of listeners.get(msg.method) ?? []) fn(msg.params);
     }
   };
+  const listeners = new Map();
   ws.onclose = () => {
     for (const w of waits.values()) w.rej(new Error("画面との接続が切れました（再読み込みか、アプリが止まった）"));
     waits.clear();
@@ -263,6 +266,12 @@ async function cdp() {
   };
   conn = {
     ws,
+    /** CDP の知らせを受ける。やめる関数を返す。 */
+    on: (method, fn) => {
+      if (!listeners.has(method)) listeners.set(method, new Set());
+      listeners.get(method).add(fn);
+      return () => listeners.get(method).delete(fn);
+    },
     send: (method, params = {}) =>
       new Promise((res, rej) => {
         const n = ++id;
@@ -297,6 +306,52 @@ export async function screenshot(file) {
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   fs.writeFileSync(file, Buffer.from(r.data, "base64"));
   return path.resolve(file);
+}
+
+/**
+ * 画面を録画する（CDP の screencast）。画面が変わるたびに 1 コマを dir に保存する。
+ * 返す関数を呼ぶと止まり、コマの数と、それぞれの時刻（録画を始めてからのミリ秒）を返す。
+ * 動きの途中を 1 コマずつ確かめるのに使う（sheet で並べて 1 枚にできる）。
+ */
+export async function record(dir) {
+  const c = await cdp();
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const times = [];
+  let t0 = null;
+  const off = c.on("Page.screencastFrame", (p) => {
+    const ts = p.metadata.timestamp * 1000;
+    if (t0 === null) t0 = ts;
+    fs.writeFileSync(path.join(dir, `f${String(times.length).padStart(4, "0")}.jpg`), Buffer.from(p.data, "base64"));
+    times.push(Math.round(ts - t0));
+    c.send("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {});
+  });
+  await c.send("Page.startScreencast", { format: "jpeg", quality: 85, everyNthFrame: 1 });
+  return async () => {
+    await c.send("Page.stopScreencast");
+    await sleep(100);
+    off();
+    fs.writeFileSync(path.join(dir, "times.json"), JSON.stringify(times));
+    return { frames: times.length, times };
+  };
+}
+
+/**
+ * 録画のコマを並べて 1 枚の絵にする（コマ送りの代わり）。from〜to ミリ秒の間から最大 count コマを等間隔に選ぶ。
+ * crop は [x, y, w, h]（画面の一部だけ見るとき）。左上から右へ、時刻の順に並ぶ。
+ */
+export function sheet(dir, out, { from = 0, to = Infinity, count = 12, cols = 4, width = 480, crop = null } = {}) {
+  const times = JSON.parse(fs.readFileSync(path.join(dir, "times.json"), "utf8"));
+  const idx = times.map((t, i) => [t, i]).filter(([t]) => t >= from && t <= to).map(([, i]) => i);
+  const pick = idx.length <= count ? idx : Array.from({ length: count }, (_, k) => idx[Math.round((k * (idx.length - 1)) / (count - 1))]);
+  const tmp = path.join(dir, "sheet");
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp);
+  pick.forEach((i, k) => fs.copyFileSync(path.join(dir, `f${String(i).padStart(4, "0")}.jpg`), path.join(tmp, `s${String(k).padStart(3, "0")}.jpg`)));
+  const rows = Math.ceil(pick.length / cols);
+  const vf = [crop ? `crop=${crop[2]}:${crop[3]}:${crop[0]}:${crop[1]}` : null, `scale=${width}:-1`, "pad=iw+8:ih+8:4:4:white", `tile=${cols}x${rows}`].filter(Boolean).join(",");
+  ff(["-y", "-loglevel", "error", "-framerate", "1", "-i", path.join(tmp, "s%03d.jpg"), "-vf", vf, "-frames:v", "1", out]);
+  return pick.map((i) => times[i]);
 }
 
 /** 本物のマウス操作（CDP の Input）。ドラッグなど、ポインターの動きが要るときに使う。 */
@@ -461,7 +516,7 @@ const commands = {
 };
 
 /** シナリオ（scenarios/*.mjs）に渡すもの。 */
-export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, drag, rightClick, doubleClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
+export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, record, sheet, drag, rightClick, doubleClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...args] = process.argv.slice(2);

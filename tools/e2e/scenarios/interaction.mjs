@@ -28,6 +28,7 @@ export default async function (t) {
     await t.press("Escape");
     // 開く前のアルバムの画面に戻る。
     await t.waitFor(`!document.querySelector(".stg") && !!document.querySelector(".pb") && document.querySelector(".pg.alp h1")?.innerText === "夜明けの手前"`, 5000);
+    await t.sleep(650); // 戻った直後（0.6 秒）の「戻る」は、二重押しとして受けない
     await t.evaluate(`(mto.has("戻る") && mto.click("戻る"), true)`);
     await t.waitFor(`mto.has("おすすめ")`);
   });
