@@ -1,13 +1,16 @@
 //! MusicBrainz（https://musicbrainz.org）で CD の曲名などを調べる。キーは要らない。
 //!
 //! - 送るのは CD の Disc ID と目次（TOC）だけ。
-//! - 決まりに従い、名前と連絡先（リポジトリの URL）を User-Agent に入れる。問い合わせは CD 1 枚につき 1 回。
+//! - 決まりに従い、名前と連絡先（リポジトリの URL）を User-Agent に入れる。
+//! - 問い合わせは、アプリ全体で 1 秒に 1 回まで（`pace`）。CD の検索、新しい曲の確認、ジャケットの検索が
+//!   重なっても、順番に送る。決まりを超えると 503 で断られる。
 //! - ジャケットは Cover Art Archive（https://coverartarchive.org）から取る。
 
 use crate::discid::Toc;
 use serde::Serialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const USER_AGENT: &str = concat!(
     "MusicTakeOut/",
@@ -92,33 +95,19 @@ fn agent() -> ureq::Agent {
 /// CD を調べる。見つからなければ空の一覧。
 pub fn lookup(toc: &Toc) -> Result<Vec<CdRelease>, LookupError> {
     let id = toc.musicbrainz_id();
-    let url = format!("https://musicbrainz.org/ws/2/discid/{id}");
     let toc_text = toc.musicbrainz_toc();
-    // 混んでいる（503）ときは少し待って3回まで試す。
-    let mut wait = Duration::from_millis(1200);
-    let mut attempt = 0;
-    let mut resp = loop {
-        let result = agent()
-            .get(&url)
-            .query("toc", &toc_text)
-            .query("inc", "artist-credits recordings release-groups")
-            .query("cdstubs", "no")
-            .query("fmt", "json")
-            .call();
-        match result {
-            Ok(r) => break r,
-            Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
-            Err(ureq::Error::StatusCode(503)) if attempt < 2 => {
-                attempt += 1;
-                std::thread::sleep(wait);
-                wait *= 2;
-            }
-            Err(e) => return Err(LookupError::Network(e.to_string())),
-        }
-    };
-    let body: Value = serde_json::from_reader(resp.body_mut().as_reader())
-        .map_err(|e| LookupError::Format(e.to_string()))?;
-    Ok(parse(&body, &id, toc.track_count()))
+    let body = request(
+        &format!("https://musicbrainz.org/ws/2/discid/{id}"),
+        &[
+            ("toc", &toc_text),
+            ("inc", "artist-credits recordings release-groups"),
+            ("cdstubs", "no"),
+            ("fmt", "json"),
+        ],
+    )?;
+    Ok(body
+        .map(|b| parse(&b, &id, toc.track_count()))
+        .unwrap_or_default())
 }
 
 /// MusicBrainz の答え（JSON）から、この CD にあたる盤を取り出す。
@@ -227,8 +216,31 @@ pub fn add_details(r: &mut CdRelease) -> Result<(), LookupError> {
 
 /// 問い合わせる。混んでいる（503）ときは少し待って3回まで試す。
 fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, LookupError> {
-    let mut wait = Duration::from_millis(1200);
-    for attempt in 0..3 {
+    request(url, query)?.ok_or_else(|| LookupError::Network("見つかりません（404）".into()))
+}
+
+/// MusicBrainz の決まり（1 秒に 1 回まで）を守るための間隔。少し余裕をみる。
+const PACE: Duration = Duration::from_millis(1100);
+/// 最後に問い合わせた時刻。アプリのどのスレッドからの問い合わせも、ここで順番を待つ。
+static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// 前の問い合わせから `PACE` たつまで待つ。待つあいだは次の問い合わせも並んで待つ。
+fn pace() {
+    let mut last = LAST_REQUEST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = *last {
+        let left = PACE.saturating_sub(t.elapsed());
+        if !left.is_zero() {
+            std::thread::sleep(left);
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+/// 1 回の問い合わせ。見つからない（404）ときは `None`。混んでいる（503）ときは、間をのばして 5 回まで試す。
+fn request(url: &str, query: &[(&str, &str)]) -> Result<Option<Value>, LookupError> {
+    let mut wait = Duration::from_secs(2);
+    for attempt in 0..5 {
+        pace();
         let mut req = agent().get(url);
         for (k, v) in query {
             req = req.query(*k, *v);
@@ -236,12 +248,15 @@ fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, LookupError> {
         match req.call() {
             Ok(mut resp) => {
                 return serde_json::from_reader(resp.body_mut().as_reader())
+                    .map(Some)
                     .map_err(|e| LookupError::Format(e.to_string()));
             }
-            Err(ureq::Error::StatusCode(503)) if attempt < 2 => {
+            Err(ureq::Error::StatusCode(404)) => return Ok(None),
+            Err(ureq::Error::StatusCode(503)) if attempt < 4 => {
                 std::thread::sleep(wait);
-                wait *= 2;
+                wait = (wait * 2).min(Duration::from_secs(8));
             }
+            Err(ureq::Error::StatusCode(503)) => break,
             Err(e) => return Err(LookupError::Network(e.to_string())),
         }
     }
@@ -410,7 +425,6 @@ pub fn search_albums(
         out.sort_by_key(|c| c.track_count as usize != n);
     }
     for c in out.iter_mut().take(detail) {
-        std::thread::sleep(Duration::from_millis(1100));
         if let Ok(b) = get_json(
             &format!("https://musicbrainz.org/ws/2/release/{}", c.release_id),
             &[("inc", "recordings artist-credits"), ("fmt", "json")],

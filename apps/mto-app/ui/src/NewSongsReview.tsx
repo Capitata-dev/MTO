@@ -1,6 +1,6 @@
 // 増えた曲の確認（右半分）。自動で当てはめられなかったフォルダーを1枚ずつ、
 // MusicBrainz の候補から選んでもらう。デザイン案の NewFolderReview の板と同じ。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AlbumCandidate, type NewAlbum, type NewSongs, type Review } from "./api";
 import { count, duration } from "./format";
 import { Icon } from "./ui";
@@ -32,21 +32,36 @@ export function NewSongsReview(p: {
   const [sel, setSel] = useState(0);
   const [query, setQuery] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  // 問い合わせは数秒かかり、重なることもある。最後に頼んだものの答えだけを使う。
+  const seq = useRef(0);
+  const lastQuery = useRef<string | null>(null);
 
   const load = (q: string | null) => {
-    setReview(null);
+    const n = ++seq.current;
+    lastQuery.current = q;
+    setLoading(true);
     setError(null);
     api.reviewCandidates(item.folder, q).then(
       (r) => {
+        if (n !== seq.current) return;
+        // 問い合わせに失敗しても、曲の一覧は出す。
         setReview(r);
+        setError(r.lookup_error);
         // いちばん合う候補を選んでおく。
         const best = r.candidates.reduce((b, c, i) => (matched(r, c) > matched(r, r.candidates[b]) ? i : b), 0);
         setSel(best);
+        setLoading(false);
       },
-      (e) => setError(String(e)),
+      (e) => {
+        if (n !== seq.current) return;
+        setError(String(e));
+        setLoading(false);
+      },
     );
   };
   useEffect(() => {
+    setReview(null);
     setQuery(null);
     load(null);
   }, [item.folder]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -59,7 +74,9 @@ export function NewSongsReview(p: {
 
   const sep = p.root.includes("\\") ? "\\" : "/";
   const path = item.path ?? `${p.root}${sep}${item.folder.split("/").join(sep)}`;
-  const cand = review?.candidates[sel];
+  const cand = loading ? undefined : review?.candidates[sel];
+  // MusicBrainz に断られたときは、技術的な理由は出さずに短く知らせる。
+  const errorText = error && (error.includes("MusicBrainz") ? t.mbOffline : error);
 
   const apply = async () => {
     if (!cand) return;
@@ -88,7 +105,7 @@ export function NewSongsReview(p: {
       <div>
         <p className="stl cnh">
           {t.candidates}
-          {review && <span className="tnum">{review.candidates.length}</span>}
+          {review && !loading && !error && <span className="tnum">{review.candidates.length}</span>}
           <button type="button" className="c-btn text dim2" onClick={() => setQuery(query === null ? item.title : null)}>{t.searchMore}</button>
         </p>
         {query !== null && (
@@ -98,14 +115,21 @@ export function NewSongsReview(p: {
             value={query}
             aria-label={t.searchMore}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && load(query)}
+            onKeyDown={(e) => e.key === "Enter" && load(query.trim() || null)}
           />
         )}
         <div className="cand" role="listbox" aria-label={t.candidates}>
-          {review?.candidates.map((c, i) => (
+          {loading && <span className="t-sub">…</span>}
+          {!loading && review?.candidates.map((c, i) => (
             <Candidate key={c.release_id} c={c} on={i === sel} right={t.candSongs(matched(review, c), c.track_count)} onClick={() => setSel(i)} />
           ))}
-          {error && <span className="t-sub">{error}</span>}
+          {!loading && errorText && (
+            <span className="t-sub err">
+              {errorText}{" "}
+              <button type="button" className="c-btn text dim2" onClick={() => load(lastQuery.current)}>{t.tryAgain}</button>
+            </span>
+          )}
+          {!loading && !error && review?.candidates.length === 0 && <span className="t-sub">{t.noCandidates}</span>}
         </div>
       </div>
 

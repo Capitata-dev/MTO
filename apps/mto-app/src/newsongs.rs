@@ -5,16 +5,21 @@
 //! - タグとジャケットがそろっていれば何もしない。足りなければアルバム名（なければフォルダー名）で探し、
 //!   曲数と全曲の長さ（差 3 秒以内）が合う候補が見つかればそのまま当てはめる。
 //! - 当てはめられなかったものは「増えた曲の確認」で候補から選んでもらう。
+//! - 曲名の分からないまま取り込んだ CD（アルバム名が「Audio CD …」）は、ファイルの長さから Disc ID を
+//!   組み直して調べる。増えた曲でなくても、読み直したときに一度だけ調べる（取り込みのときに
+//!   MusicBrainz につながらなかった盤を、あとから直すため）。
 
 use crate::{AppState, LoadedLibrary, Res, base64, blocking, ensure_library, err, rel_key};
+use mto_core::discid::Toc;
+use mto_core::layout::UNKNOWN_ARTIST;
 use mto_core::library::{self, Library};
-use mto_core::musicbrainz::{self, AlbumCandidate};
+use mto_core::musicbrainz::{self, AlbumCandidate, CandidateTrack, CdRelease, LookupError};
 use mto_core::overrides::{Overrides, TagOverride};
+use mto_core::rip::{self, RipMeta};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
 use tauri::State;
 
 /// 長さの差がこれ以内なら同じ曲とみる。
@@ -35,6 +40,9 @@ enum Status {
 
 /// フォルダー（相対パス）ごとの結果。確認を閉じるまで残す。
 static STATUS: LazyLock<Mutex<HashMap<String, Status>>> = LazyLock::new(Default::default);
+
+/// Disc ID で調べた、曲名の分からない盤のフォルダー。アプリを開いているあいだは調べ直さない。
+static DISCS_TRIED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 #[derive(Serialize)]
 pub struct NewAlbumView {
@@ -69,6 +77,96 @@ fn groups(lib: &Library, added: &[String]) -> BTreeMap<String, Vec<usize>> {
         v.sort_by(|&a, &b| order(&lib.tracks[a]).cmp(&order(&lib.tracks[b])));
     }
     out
+}
+
+/// 曲名の分からないまま取り込んだアルバムを、フォルダーごとに（曲の添え字の一覧）。
+fn unknown_rips(lib: &Library) -> BTreeMap<String, Vec<usize>> {
+    let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, t) in lib.tracks.iter().enumerate() {
+        if t.tags
+            .album
+            .as_deref()
+            .is_some_and(|a| RipMeta::unknown_disc_prefix(a).is_some())
+        {
+            out.entry(folder_key(t)).or_default().push(i);
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_by(|&a, &b| order(&lib.tracks[a]).cmp(&order(&lib.tracks[b])));
+    }
+    out
+}
+
+/// 曲名の分からないまま取り込んだ盤なら、ファイルから組み直した目次。`tracks` は曲順に並べたもの。
+fn rip_toc(tracks: &[&library::Track]) -> Option<Toc> {
+    let album = tracks.first()?.tags.album.as_deref()?;
+    let paths: Vec<&Path> = tracks.iter().map(|t| t.path.as_path()).collect();
+    rip::toc_from_rip(album, &paths)
+}
+
+/// Disc ID で調べた盤を、候補の形にする。長さは盤の長さ（取り込んだファイルの長さ）。
+fn disc_candidate(r: &CdRelease, tracks: &[&library::Track]) -> AlbumCandidate {
+    AlbumCandidate {
+        release_id: r.release_id.clone(),
+        title: r.title.clone(),
+        artist: r.artist.clone(),
+        date: r.date.clone(),
+        country: r.country.clone(),
+        track_count: r.tracks.len() as u32,
+        tracks: r
+            .tracks
+            .iter()
+            .zip(tracks)
+            .map(|(ct, t)| CandidateTrack {
+                disc: r.disc_number,
+                number: ct.number,
+                title: ct.title.clone(),
+                artist: ct.artist.clone(),
+                length_ms: Some(t.duration_ms),
+            })
+            .collect(),
+    }
+}
+
+/// 曲名の分からないまま取り込んだ盤なら、Disc ID で調べた候補（Disc ID がそのまま登録されている盤が先）。
+/// そうでなければ None。
+fn disc_candidates(
+    tracks: &[&library::Track],
+) -> Option<Result<Vec<(bool, AlbumCandidate)>, LookupError>> {
+    let toc = rip_toc(tracks)?;
+    Some(musicbrainz::lookup(&toc).map(|mut rs| {
+        rs.sort_by_key(|r| !r.exact);
+        rs.iter()
+            .filter(|r| r.tracks.len() == tracks.len())
+            .map(|r| (r.exact, disc_candidate(r, tracks)))
+            .collect()
+    }))
+}
+
+/// 曲名の分からない盤を Disc ID で調べ、そのまま登録されている盤があれば当てはめる。
+/// 曲名の分からない盤でなければ None。
+fn apply_disc(
+    tracks: &[&library::Track],
+    ov: &mut Overrides,
+    covers: Option<&mto_core::covers::CoverCache>,
+    has_cover: bool,
+) -> Option<Status> {
+    match disc_candidates(tracks)? {
+        Ok(cands) => match cands.into_iter().find(|(exact, _)| *exact) {
+            Some((_, c)) => {
+                set_overrides(ov, tracks, &c);
+                if !has_cover {
+                    set_cover(covers, tracks[0], &c.release_id);
+                }
+                Some(Status::Added)
+            }
+            None => Some(Status::Review),
+        },
+        Err(e) => {
+            eprintln!("曲名の分からない CD を調べられません: {e}");
+            Some(Status::Review)
+        }
+    }
 }
 
 fn folder_key(t: &library::Track) -> String {
@@ -153,14 +251,30 @@ pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
             .filter(|(f, _)| !status.contains_key(f))
             .collect()
     };
-    if todo.is_empty() {
+    // 増えた曲でない、曲名の分からない盤（増えた曲のほうは下でまとめて調べる）。
+    let discs: Vec<(String, Vec<usize>)> = if lookup {
+        let mut tried = DISCS_TRIED.lock().unwrap();
+        unknown_rips(&lib)
+            .into_iter()
+            .filter(|(f, _)| !todo.iter().any(|(t, _)| t == f) && tried.insert(f.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if todo.is_empty() && discs.is_empty() {
         return Ok(view(&lib, &added));
     }
     let l = lib.clone();
     let applied = blocking(move || {
         let mut ov = Overrides::load_from(&Overrides::default_path());
         let mut changed = false;
-        let mut first = true;
+        for (_, idx) in discs {
+            let tracks: Vec<&library::Track> = idx.iter().map(|&i| &l.tracks[i]).collect();
+            // ジャケットは取り込みのときに付かなかったはずなので、見つかれば付ける。
+            if apply_disc(&tracks, &mut ov, covers.as_deref(), false) == Some(Status::Added) {
+                changed = true;
+            }
+        }
         for (folder, idx) in todo {
             let tracks: Vec<&library::Track> = idx.iter().map(|&i| &l.tracks[i]).collect();
             let t0 = tracks[0];
@@ -180,11 +294,13 @@ pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
                 Status::Ok
             } else if !lookup {
                 Status::Review
+            } else if let Some(st) = {
+                DISCS_TRIED.lock().unwrap().insert(folder.clone());
+                apply_disc(&tracks, &mut ov, covers.as_deref(), has_cover)
+            } {
+                changed |= st == Status::Added;
+                st
             } else {
-                if !first {
-                    std::thread::sleep(Duration::from_millis(1100));
-                }
-                first = false;
                 let album = t0
                     .tags
                     .album
@@ -296,6 +412,8 @@ pub struct ReviewView {
     folder: String,
     files: Vec<ReviewFile>,
     candidates: Vec<AlbumCandidate>,
+    /// MusicBrainz に問い合わせられなかったとき。曲の一覧は出せるので、失敗にはしない。
+    lookup_error: Option<String>,
 }
 
 /// 確認する1枚の候補。`query` があればその語で探す（「検索…」）。
@@ -313,8 +431,22 @@ pub async fn review_candidates(
     blocking(move || {
         let tracks: Vec<&library::Track> = idx.iter().map(|&i| &lib.tracks[i]).collect();
         let t0 = tracks[0];
-        let (album, artist) = match query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        let query = query.filter(|q| !q.trim().is_empty());
+        let mut lookup_error = None;
+        // 曲名の分からない盤は、まず Disc ID で。見つからなければ名前で探してもらう。
+        let by_disc = match query {
+            None => match disc_candidates(&tracks).transpose() {
+                Ok(v) => v.unwrap_or_default(),
+                Err(e) => {
+                    lookup_error = Some(e.to_string());
+                    Vec::new()
+                }
+            },
+            Some(_) => Vec::new(),
+        };
+        let (album, artist) = match query.as_deref().map(str::trim) {
             Some(q) => (q.to_string(), None),
+            None if !by_disc.is_empty() || rip_toc(&tracks).is_some() => (String::new(), None),
             None => (
                 t0.tags
                     .album
@@ -326,12 +458,17 @@ pub async fn review_candidates(
                     .or_else(|| t0.tags.artist.clone()),
             ),
         };
-        let candidates =
-            musicbrainz::search_albums(&album, artist.as_deref(), Some(tracks.len()), 3)
-                .map_err(err)?
-                .into_iter()
-                .take(3)
-                .collect();
+        let candidates = if album.is_empty() {
+            by_disc.into_iter().map(|(_, c)| c).take(3).collect()
+        } else {
+            match musicbrainz::search_albums(&album, artist.as_deref(), Some(tracks.len()), 3) {
+                Ok(v) => v.into_iter().take(3).collect(),
+                Err(e) => {
+                    lookup_error = Some(e.to_string());
+                    Vec::new()
+                }
+            }
+        };
         Ok(ReviewView {
             files: tracks
                 .iter()
@@ -347,6 +484,7 @@ pub async fn review_candidates(
                 .collect(),
             folder,
             candidates,
+            lookup_error,
         })
     })
     .await
@@ -378,8 +516,15 @@ pub async fn apply_candidate(
     let l = lib.clone();
     let f = folder.clone();
     blocking(move || {
-        let c = musicbrainz::release_candidate(&release_id).map_err(err)?;
         let tracks: Vec<&library::Track> = idx.iter().map(|&i| &l.tracks[i]).collect();
+        // Disc ID で見つけた盤は、2 枚組でもこの CD にあたる 1 枚の曲を当てはめる。
+        let by_disc = disc_candidates(&tracks)
+            .and_then(Result::ok)
+            .and_then(|cs| cs.into_iter().find(|(_, c)| c.release_id == release_id));
+        let c = match by_disc {
+            Some((_, c)) => c,
+            None => musicbrainz::release_candidate(&release_id).map_err(err)?,
+        };
         let mut ov = Overrides::load_from(&Overrides::default_path());
         set_overrides(&mut ov, &tracks, &c);
         ov.save_to(&Overrides::default_path()).map_err(err)?;
@@ -428,12 +573,25 @@ pub async fn album_candidates(
         .find(|a| a.key == key)
         .ok_or("アルバムが見つかりません")?
         .clone();
-    let _ = lib;
     blocking(move || {
-        let q = query
-            .filter(|q| !q.trim().is_empty())
-            .unwrap_or_else(|| a.title.clone());
-        let artist = (a.artist.trim() != "").then(|| a.artist.clone());
+        let query = query.filter(|q| !q.trim().is_empty());
+        if query.is_none() {
+            let tracks: Vec<&library::Track> =
+                a.track_indexes.iter().map(|&i| &lib.tracks[i]).collect();
+            if let Some(found) = disc_candidates(&tracks) {
+                return Ok(found
+                    .map_err(err)?
+                    .into_iter()
+                    .map(|(_, c)| c)
+                    .take(5)
+                    .collect());
+            }
+        }
+        let typed = query.is_some();
+        let q = query.unwrap_or_else(|| a.title.clone());
+        // 自分で入れた語で探すときと、アーティストが分からないときは、アーティストで絞らない。
+        let artist = (!typed && !a.artist.trim().is_empty() && a.artist != UNKNOWN_ARTIST)
+            .then(|| a.artist.clone());
         musicbrainz::search_albums(&q, artist.as_deref(), Some(a.tracks), 3)
             .map(|v| v.into_iter().take(5).collect())
             .map_err(err)

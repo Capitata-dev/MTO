@@ -488,21 +488,32 @@ export function App() {
     if (mode === "nothing" || !d.id || !d.info || !d.settings) return;
     const key = deviceKey(d);
     // 同期の途中で外れてつなぎ直したときは、同期の画面が続きを受け持つ。
-    if (syncRef.current?.deviceKey === key) return;
+    // 終わった同期の結果が残っているだけなら、それを閉じて今の様子を出す。
+    const last = syncRef.current;
+    if (last?.deviceKey === key) {
+      if ((!last.outcome && !last.error) || last.outcome?.disconnected) return;
+      setSync(null);
+    }
     let st: DeviceStatus;
     try {
       st = await api.deviceStatus(d.info.target, d.id, d.info.total_bytes, d.info.free_bytes);
     } catch {
-      return; // ライブラリがまだないときなど。機器パネルで知らせる。
+      // ライブラリがまだないときなど。理由は機器の欄で知らせる。
+      showDevice(key);
+      return;
     }
-    if (st.next_tracks === 0 && !st.remove_tracks && !st.playlists_pending) return;
+    // 同期するものがなくても、つないだ機器の欄は出す（通知は出さない）。
+    if (st.next_tracks === 0 && !st.remove_tracks && !st.playlists_pending) {
+      showDevice(key);
+      return;
+    }
     const name = deviceName(d);
     const freeAfter = st.free_bytes - st.next_bytes + (st.remove_bytes ?? 0);
     // 画面の中には通知を出さず、右半分にその機器を出す（同期の内容・空きの不足・同期の様子はそこで見せる）。
     // Windows の通知は、アプリが前に出ていないときだけ（設定の「通知：機器を接続したとき」がオフなら出さない）。
     const notify = settings?.notify.connect !== false;
     if (freeAfter < 0) {
-      openDevice(key);
+      showDevice(key);
       if (notify) osNotify(`dev:${key}`, t.ntFailed(name), t.deviceFull, [{ id: "open", label: t.ntOpen }]);
       return;
     }
@@ -513,13 +524,13 @@ export function App() {
       return;
     }
     if (mode === "auto" && !busy && !st.ffmpeg_missing) {
-      setSelected(key);
+      showDevice(key);
       osNotify(`dev:${key}`, t.ntSyncing(name), st.next_tracks > 0 ? t.ntConnect(count(st.next_tracks), bytesText(st.next_bytes)) : "");
       void startSyncFor(d);
       return;
     }
     // 「同期の内容を表示」：右半分に同期の内容を出す。
-    openDevice(key);
+    showDevice(key);
     setPreviewKey(key);
     if (!notify) return;
     osNotify(`dev:${key}`, name, t.ntConnect(count(st.next_tracks), bytesText(st.next_bytes)), [{ id: "sync", label: t.sync }, { id: "open", label: t.ntOpen }]);
@@ -604,8 +615,12 @@ export function App() {
   }, []);
 
   const dismissPop = (key: string) => setPops((ps) => ps.filter((p) => p.key !== key));
-  const openDevice = (key: string) => {
-    if (!syncing || sync?.deviceKey === key) setSelected(key);
+  /** つないだ機器の欄を出す。CD の取り込み・設定・再生中の画面では機器の欄が隠れるので、ホームに戻る（取り込みは続く）。 */
+  const showDevice = (key: string) => {
+    if (syncRef.current && !syncRef.current.outcome && !syncRef.current.error && syncRef.current.deviceKey !== key) return;
+    setSelected(key);
+    const v = viewRef.current.kind;
+    if (v === "cd" || v === "settings" || v === "now") setView({ kind: "albums" });
   };
 
   const closeSync = () => {
