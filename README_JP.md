@@ -101,7 +101,7 @@ Music Take-Out は、アカウントを必要とせず、利用状況に関す�
 
 ### Music Take-Out
 
-[Releases](https://github.com/Capitata-dev/MTO/releases/latest) から `Music.Take-Out_0.1.1_x64-setup.exe` をダウンロードして実行してください。
+[Releases](https://github.com/Capitata-dev/MTO/releases/latest) から `Music.Take-Out_0.1.2_x64-setup.exe` をダウンロードして実行してください。
 
 - 対応 OS は Windows 11 です。
 - インストールには管理者権限が必要です。

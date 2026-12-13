@@ -145,7 +145,7 @@ Take-Out stores, and where, is described in [the privacy notice](PRIVACY.md).
 
 ### Music Take-Out
 
-Download `Music.Take-Out_0.1.1_x64-setup.exe` from
+Download `Music.Take-Out_0.1.2_x64-setup.exe` from
 [Releases](https://github.com/Capitata-dev/MTO/releases/latest) and run it.
 
 - Supported OS: Windows 11.
