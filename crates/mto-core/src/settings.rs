@@ -324,6 +324,30 @@ pub fn phone_link_key(folder: &std::path::Path) -> String {
 }
 
 impl Settings {
+    /// 機器の「同期するアルバム」と、最後に見たアルバムを書き換える。`f` が None を返すものはそのまま。
+    /// 同じものが 2 つになったら 1 つにする。
+    pub fn map_albums(&mut self, f: impl Fn(&str) -> Option<String>) {
+        let apply = |list: &mut Vec<String>| {
+            let mut seen = std::collections::HashSet::new();
+            let mapped: Vec<String> = list
+                .iter()
+                .map(|a| f(a).unwrap_or_else(|| a.clone()))
+                .collect();
+            *list = mapped
+                .into_iter()
+                .filter(|a| seen.insert(a.clone()))
+                .collect();
+        };
+        for d in self.devices.values_mut() {
+            if let Scope::Albums { albums } = &mut d.scope {
+                apply(albums);
+            }
+            if let Some(s) = &mut d.last_seen {
+                apply(&mut s.synced_albums);
+            }
+        }
+    }
+
     /// 既定の置き場所。
     /// この PC の ID。なければ作る（保存は呼んだ側が行う）。
     pub fn ensure_pc_id(&mut self) -> String {

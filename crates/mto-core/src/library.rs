@@ -88,6 +88,8 @@ pub struct Track {
     /// タグを直して読んだか（文字化けを直した、独自の項目から読んだ、など）。
     /// そのときは、機器に送るコピーに標準の形（UTF-8）でタグを書き直す。
     pub tags_repaired: bool,
+    /// 曲の手がかり（音声の中身から求める値。`audio_key`）。読めなければ None。
+    pub key: Option<String>,
 }
 
 /// 並べ方には使わないタグ。
@@ -104,6 +106,8 @@ pub struct ExtraTags {
     pub mood: Option<String>,
     /// 元の WAV の RIFF INFO の文字コード（UTF-8 以外のとき。`Shift_JIS` など）。
     pub info_encoding: Option<&'static str>,
+    /// MusicBrainz のリリースの ID（`MUSICBRAINZ_ALBUMID`）。
+    pub mb_release: Option<String>,
 }
 
 impl Track {
@@ -233,6 +237,9 @@ pub fn scan_reuse(
         {
             let mut t = (*old).clone();
             t.rel_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+            if t.key.is_none() {
+                t.key = crate::audio_key::audio_key(path, t.format);
+            }
             progress(i + 1, total, &t);
             lib.tracks.push(t);
             continue;
@@ -251,8 +258,10 @@ pub fn scan_reuse(
             tag_error: None,
             extra: ExtraTags::default(),
             tags_repaired: false,
+            key: None,
         };
         read_tags(&mut track);
+        track.key = crate::audio_key::audio_key(path, track.format);
         progress(i + 1, total, &track);
         lib.tracks.push(track);
     }
@@ -321,6 +330,10 @@ fn read_tags(track: &mut Track) {
                 .and_then(parse_bpm),
             mood: clean(tag.get_string(ItemKey::Mood).map(str::to_string)),
             info_encoding: None,
+            mb_release: clean(
+                tag.get_string(ItemKey::MusicBrainzReleaseId)
+                    .map(|s| s.trim().to_ascii_lowercase()),
+            ),
         };
     }
 
@@ -615,6 +628,7 @@ mod tests {
                 ..Default::default()
             },
             tags_repaired: false,
+            key: None,
         };
         let lib = vec![t("A / B", "OST", 2, 2), t("C", "Other", 1, 2)];
         assert_eq!(

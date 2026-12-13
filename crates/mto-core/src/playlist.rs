@@ -189,6 +189,48 @@ pub struct PlaylistStore {
 }
 
 impl PlaylistStore {
+    /// 曲を指す値（プレイリストの曲、再生の記録、同期で追加した曲）を書き換える。
+    /// `f` が None を返すものはそのまま。
+    pub fn map_tracks(&mut self, f: impl Fn(&str) -> Option<String>) {
+        let one = |s: &mut String| {
+            if let Some(n) = f(s) {
+                *s = n;
+            }
+        };
+        for l in &mut self.lists {
+            match &mut l.kind {
+                PlaylistKind::Manual { tracks } => tracks.iter_mut().for_each(one),
+                PlaylistKind::Auto {
+                    current, previous, ..
+                } => {
+                    current.iter_mut().for_each(one);
+                    previous.iter_mut().for_each(one);
+                }
+            }
+        }
+        for s in &mut self.sync_added {
+            s.tracks.iter_mut().for_each(one);
+        }
+        let rekey = |m: &mut BTreeMap<String, u64>| {
+            *m = std::mem::take(m)
+                .into_iter()
+                .map(|(k, v)| (f(&k).unwrap_or(k), v))
+                .fold(BTreeMap::new(), |mut acc, (k, v)| {
+                    let e = acc.entry(k).or_insert(v);
+                    *e = (*e).max(v);
+                    acc
+                });
+        };
+        rekey(&mut self.played);
+        self.play_counts = std::mem::take(&mut self.play_counts)
+            .into_iter()
+            .map(|(k, v)| (f(&k).unwrap_or(k), v))
+            .fold(BTreeMap::new(), |mut acc, (k, v)| {
+                *acc.entry(k).or_insert(0) += v;
+                acc
+            });
+    }
+
     /// 既定の置き場所（設定ファイルと同じフォルダ）。
     pub fn default_path() -> PathBuf {
         crate::settings::Settings::default_path().with_file_name("playlists.json")

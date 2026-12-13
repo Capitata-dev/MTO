@@ -734,6 +734,7 @@ mod tests {
                 tag_error: None,
                 extra: Default::default(),
                 tags_repaired: false,
+                key: None,
             });
         }
         (
