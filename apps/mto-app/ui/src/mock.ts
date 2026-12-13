@@ -292,6 +292,7 @@ const favs = new Set<string>();
 // ---- 増えた曲（?new=1） ----
 type NewSt = "pending" | "ok" | "added" | "review";
 const keyOf = (title: string) => albums.find((x) => x.title === title)?.key ?? title;
+let mbFailed = 0;
 let newAlbums: { folder: string; title: string; artist: string | null; songs: number; status: NewSt; album_key: string }[] =
   flag("new", "0") === "1"
     ? [
@@ -350,6 +351,10 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         candidates: a.query
           ? [candidate("c4", String(a.query), "Mio", "2023", "JP", 12)]
           : [candidate("c1", "Sunday Paper", "Mio", "2023", "JP", 12), candidate("c2", "Sunday Paper (Deluxe)", "Mio", "2024", "JP", 15), candidate("c3", "Sunday Papers", "Mio Kato", "2019", "US", 10)],
+        // ?mbfail=n：最初の n 回の問い合わせは MusicBrainz に断られる。
+        ...(Number(flag("mbfail", "0")) > mbFailed++
+          ? { lookup_error: "MusicBrainz につながりません: http status: 503", candidates: [] }
+          : { lookup_error: null }),
       };
       case "candidate_cover": return cover(a.releaseId === "c3" ? ["#8ab0a0", "#4a6a5a", "#20302a"] : ["#d8c27a", "#9a8040", "#5a4a1a"]);
       case "apply_candidate":

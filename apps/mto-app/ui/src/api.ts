@@ -46,7 +46,8 @@ export interface NewSongs { root: string; albums: NewAlbum[]; songs: number }
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
-export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[] }
+/** lookup_error: MusicBrainz に問い合わせられなかった（曲の一覧は出せる）。 */
+export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[]; lookup_error: string | null }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
 /** MTO Link とつなぐ様子（none: まだ / connecting: つないでいる / setup: USB の準備がまだ / failed: つなげなかった）。 */
 /** MTO Link とペアにするときに出すもの。 */

@@ -234,10 +234,9 @@ pub async fn cd_info(
                         Ok(r) => (r, None),
                         Err(e) => (Vec::new(), Some(e.to_string())),
                     };
-                    // 作曲者などは候補ごとにもう1回問い合わせる。MusicBrainz は1秒に1回までなので間を空ける。
+                    // 作曲者などは候補ごとにもう1回問い合わせる（間隔は musicbrainz が守る）。
                     // 取れなくても取り込みはできるので、失敗は無視する。
                     for r in releases.iter_mut().take(4) {
-                        std::thread::sleep(std::time::Duration::from_millis(1100));
                         let _ = musicbrainz::add_details(r);
                     }
                     let l = Arc::new(Looked {
@@ -319,9 +318,7 @@ pub async fn cd_search(cd: State<'_, CdState>, drive: String, query: String) -> 
         let hits = musicbrainz::search_albums(&query, None, None, 0).map_err(err)?;
         let mut out = Vec::new();
         for h in hits.iter().filter(|h| h.track_count as usize >= n).take(4) {
-            std::thread::sleep(std::time::Duration::from_millis(1100));
             if let Ok(Some(mut r)) = musicbrainz::release_for_disc(&h.release_id, &disc_id, n) {
-                std::thread::sleep(std::time::Duration::from_millis(1100));
                 let _ = musicbrainz::add_details(&mut r);
                 out.push(r);
             }

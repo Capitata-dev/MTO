@@ -60,5 +60,15 @@ export default async function (t) {
     await t.waitFor(`!mto.has(".dvb")`, 15000);
   });
 
+  await step("同期の結果を残したまま設定を開き、同期するものがない機器をつなぎ直しても、機器の欄が出る", async () => {
+    await t.evaluate(`mto.click("設定")`);
+    await t.waitFor(`!mto.has(".dvb")`);
+    t.plug(DEV);
+    await t.waitFor(`mto.has(".dvb")`, 15000);
+    check(await t.evaluate(`!mto.has("新しい機器を登録")`), "登録済みなので登録の画面は出ない");
+    t.unplug(DEV);
+    await t.waitFor(`!mto.has(".dvb")`, 15000);
+  });
+
   console.log("通知:", t.notifications().map((n) => n[1]).join(" / ") || "なし");
 }

@@ -14,6 +14,9 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+/// 曲名の分からない盤のアルバム名の頭。後ろに Disc ID の頭 8 文字が続く。
+const UNKNOWN_ALBUM_PREFIX: &str = "Audio CD ";
+
 /// 取り込む1曲の情報（タグとファイル名に使う）。
 #[derive(Debug, Clone, Default)]
 pub struct RipMeta {
@@ -78,7 +81,7 @@ impl RipMeta {
     /// 調べられなかったときの仮の情報。`disc_id` の頭をアルバム名に入れて、盤ごとに分かれるようにする。
     pub fn unknown(disc_id: &str, number: u32, track_total: u32) -> RipMeta {
         RipMeta {
-            album: format!("Audio CD {}", &disc_id[..disc_id.len().min(8)]),
+            album: format!("{UNKNOWN_ALBUM_PREFIX}{}", &disc_id[..disc_id.len().min(8)]),
             album_artist: layout::UNKNOWN_ARTIST.to_string(),
             title: format!("Track {number:02}"),
             artist: layout::UNKNOWN_ARTIST.to_string(),
@@ -88,6 +91,13 @@ impl RipMeta {
             disc_total: 1,
             ..Default::default()
         }
+    }
+
+    /// `unknown` で付けたアルバム名なら、そこに入れた Disc ID の頭（8 文字）。
+    pub fn unknown_disc_prefix(album: &str) -> Option<&str> {
+        album
+            .strip_prefix(UNKNOWN_ALBUM_PREFIX)
+            .filter(|p| p.chars().count() == 8)
     }
 
     /// ライブラリの中での置き場所（`アルバムアーティスト/アルバム/01 曲名.flac`）。
@@ -591,6 +601,89 @@ pub fn write_tags(path: &Path, meta: &RipMeta, cover: Option<&[u8]>) -> io::Resu
     Ok(())
 }
 
+/// 曲名の分からないまま取り込んだ盤の目次を、取り込んだファイルの長さから組み直す。
+/// `album` はアルバム名、`files` は 1 曲目から順に並べた全曲のファイル（FLAC か WAV）。
+/// 取り込みは曲の始まりから次の曲の始まりまでを書くので、長さを足していけば目次になる。
+/// 組み直した Disc ID の頭がアルバム名に入れたものと合うときだけ返す（曲が欠けている、
+/// 編集されている、1 曲目の前に隠しトラックがある盤などは合わない）。
+pub fn toc_from_rip(album: &str, files: &[&Path]) -> Option<crate::discid::Toc> {
+    use crate::discid::{SAMPLES_PER_SECTOR, Toc};
+    let prefix = RipMeta::unknown_disc_prefix(album)?;
+    if files.is_empty() || files.len() > 99 {
+        return None;
+    }
+    let mut starts = Vec::with_capacity(files.len());
+    let mut at = 0u32;
+    for f in files {
+        let samples = cd_samples(f)?;
+        if samples == 0 || samples % SAMPLES_PER_SECTOR as u64 != 0 {
+            return None;
+        }
+        starts.push(at);
+        at = at.checked_add(u32::try_from(samples / SAMPLES_PER_SECTOR as u64).ok()?)?;
+    }
+    let toc = Toc {
+        first_track: 1,
+        last_track: files.len() as u8,
+        starts,
+        lead_out: at,
+    };
+    toc.musicbrainz_id().starts_with(prefix).then_some(toc)
+}
+
+/// CD と同じ形（44.1kHz・16bit・2ch）のファイルの、正確なサンプル数。ほかの形なら None。
+fn cd_samples(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    let mut f = File::open(path).ok()?;
+    let mut head = [0u8; 42];
+    f.read_exact(&mut head).ok()?;
+    if &head[0..4] == b"fLaC" {
+        // 最初のメタデータは STREAMINFO（34 バイト）。8 バイト目から。
+        if head[4] & 0x7f != 0 {
+            return None;
+        }
+        let si = &head[8..42];
+        let rate = (u32::from(si[10]) << 12) | (u32::from(si[11]) << 4) | (u32::from(si[12]) >> 4);
+        let channels = ((si[12] >> 1) & 0x07) + 1;
+        let bits = (((si[12] & 0x01) << 4) | (si[13] >> 4)) + 1;
+        let total = (u64::from(si[13] & 0x0f) << 32)
+            | (u64::from(si[14]) << 24)
+            | (u64::from(si[15]) << 16)
+            | (u64::from(si[16]) << 8)
+            | u64::from(si[17]);
+        return (rate == 44_100 && channels == 2 && bits == 16).then_some(total);
+    }
+    if &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+        f.seek(SeekFrom::Start(12)).ok()?;
+        let mut cd_format = false;
+        loop {
+            let mut ch = [0u8; 8];
+            f.read_exact(&mut ch).ok()?;
+            let size = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]);
+            match &ch[0..4] {
+                b"fmt " => {
+                    let mut fmt = [0u8; 16];
+                    f.read_exact(&mut fmt).ok()?;
+                    let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+                    let rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+                    let bits = u16::from_le_bytes([fmt[14], fmt[15]]);
+                    cd_format = channels == 2 && rate == 44_100 && bits == 16;
+                    f.seek(SeekFrom::Current(
+                        i64::from(size) - 16 + i64::from(size & 1),
+                    ))
+                    .ok()?;
+                }
+                b"data" => return cd_format.then_some(u64::from(size) / 4),
+                _ => {
+                    f.seek(SeekFrom::Current(i64::from(size) + i64::from(size & 1)))
+                        .ok()?;
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,6 +810,39 @@ mod tests {
         // 中断しても書きかけは残らない。
         assert!(rip_track(&mut src, &toc, 1, &t1, &|| true, &mut |_, _| {}).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 曲名の分からないまま取り込んだ盤は、ファイルの長さから目次と Disc ID を組み直せる。
+    #[test]
+    fn rebuilds_the_toc_of_an_unknown_rip() {
+        use crate::discid::Toc;
+        let dir = std::env::temp_dir().join(format!("mto-rip-{}", uuid::Uuid::new_v4()));
+        let toc = Toc {
+            first_track: 1,
+            last_track: 3,
+            starts: vec![0, 100, 175],
+            lead_out: 260,
+        };
+        let id = toc.musicbrainz_id();
+        let album = RipMeta::unknown(&id, 1, 3).album;
+        assert_eq!(RipMeta::unknown_disc_prefix(&album), Some(&id[..8]));
+        let mut src = Flaky {
+            fails: Default::default(),
+        };
+        let exts = ["flac", "wav", "flac"];
+        let files: Vec<PathBuf> = (1..=3u8)
+            .map(|n| {
+                let t = dir.join(format!("{n:02}.{}", exts[n as usize - 1]));
+                rip_track(&mut src, &toc, n, &t, &|| false, &mut |_, _| {}).unwrap()
+            })
+            .collect();
+        let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        assert_eq!(toc_from_rip(&album, &refs), Some(toc));
+        // 曲が欠けている、別の盤の名前、仮の名前でないときは組み直さない。
+        assert_eq!(toc_from_rip(&album, &refs[..2]), None);
+        assert_eq!(toc_from_rip("Audio CD AAAAAAAA", &refs), None);
+        assert_eq!(toc_from_rip("盤", &refs), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
