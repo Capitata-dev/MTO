@@ -34,7 +34,7 @@ PC に接続した機器に、ライブラリの曲を同期できます。対�
 - **Android スマートフォンと、MTP に対応した DAP:** 機器の USB の設定で「ファイル転送」を選び、MTP で接続します。
 - **MTO Link をインストールした Android スマートフォン:** USB の設定を「充電のみ」から変えずに、Android Open Accessory で接続します。
 
-機器を接続すると、同期で追加・削除される曲と、同期後の空き容量を確認できます。同期するアルバムは、機器ごとに「ドラッグして入れたアルバム」と「すべてのアルバム」から選べます。2 回目以降の同期では、前回の同期のあとに追加・変更された曲だけを転送します。機器を接続したときの動作は、「何もしない」「同期の内容を表示」「自動で同期」から選べます。
+機器を接続すると、同期で追加・削除される曲と、同期後の空き容量を確認できます。同期するアルバムは、機器ごとに「ドラッグして追加したアルバム」と「すべてのアルバム」から選べます。2 回目以降の同期では、前回の同期のあとに追加・変更された曲だけを転送します。機器を接続したときの動作は、「何もしない」「同期の内容を表示」「自動で同期」から選べます。
 
 一度登録した機器は、ドライブ文字や接続する USB ポートが変わっても、同じ機器として自動で識別します。
 
@@ -111,7 +111,7 @@ Music Take-Out は、アカウントを必要とせず、利用状況に関す�
 
 ### MTO Link
 
-スマートフォンを PC に接続し、Music Take-Out の「MTO Link を入れる…」から Android のバージョンを選ぶと、QR コードが表示されます。スマートフォンのカメラで読み取って、ダウンロードしてください。[Releases](https://github.com/Capitata-dev/MTO/releases/latest) からもダウンロードできます。
+スマートフォンを PC に接続し、Music Take-Out の「MTO Link をインストール…」から Android のバージョンを選ぶと、QR コードが表示されます。スマートフォンのカメラで読み取って、ダウンロードしてください。[Releases](https://github.com/Capitata-dev/MTO/releases/latest) からもダウンロードできます。
 
 | Android | アプリ | ファイル |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ Music Take-Out は、アカウントを必要とせず、利用状況に関す�
 <p align="center">
   <img src="docs/images/link-pick-ja.png" alt="スマートフォンの Android のバージョンを選ぶ画面" width="49%">
   <img src="docs/images/link-qr-ja.png" alt="MTO Link の QR コードと手順" width="49%"><br>
-  <sub>MTO Link を入れる</sub>
+  <sub>MTO Link をインストール</sub>
 </p>
 
 ## ビルド
@@ -142,12 +142,11 @@ cargo build
 
 開発中に画面を起動するには、`apps\mto-app` で `.\ui\node_modules\.bin\tauri.cmd dev` を実行します。
 
-インストーラーは、`fetch-ffmpeg.ps1` を実行したあとで、次のコマンドで作成します。
+インストーラーは、`fetch-ffmpeg.ps1` を実行したあとで、次のコマンドで作成します。`target\setup\` に作成されます。
 
 ```powershell
 cargo build --release --bin winusb-swap --manifest-path third_party\winusb-swap\Cargo.toml
-cd apps\mto-app
-.\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
+.\scripts\build-setup.ps1
 ```
 
 MTO Link は、`apps\mto-android` で `.\gradlew.bat :app:assembleStandardDebug` を実行して作成します。MTO Link Retro は `assembleRetroDebug` で作成します。JDK 17 と Android SDK が必要です。
@@ -158,6 +157,7 @@ MTO Link は、`apps\mto-android` で `.\gradlew.bat :app:assembleStandardDebug`
 | `crates/mto-device` | Windows での機器の操作。ドライブ、Windows Portable Devices による MTP、MTO Link との AOA 通信、モバイル連携、CD の読み取り。 |
 | `crates/mto-cli` | `mto` コマンド。 |
 | `apps/mto-app` | Music Take-Out の画面。Tauri と React。 |
+| `apps/mto-setup` | インストーラーとアンインストーラー。Rust で作り、画面は WebView2 で表示します。 |
 | `apps/mto-android` | MTO Link と MTO Link Retro。Kotlin。 |
 | `third_party/aoa-link`、`third_party/winusb-swap` | サブモジュール。[aoa-link](https://github.com/Capitata-dev/aoa-link) は PC とスマートフォンの AOA 通信、[winusb-swap](https://github.com/Capitata-dev/winusb-swap) は Windows での WinUSB ドライバーの一時的な割り当て。 |
 | `tools/e2e` | アプリ全体のテスト。 |
