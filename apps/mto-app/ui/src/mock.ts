@@ -302,7 +302,7 @@ let newAlbums: { folder: string; title: string; artist: string | null; songs: nu
         { folder: "新しいフォルダー (3)", title: "新しいフォルダー (3)", artist: null, songs: 12, status: "pending", album_key: "new3" },
       ]
     : [];
-const newView = () => ({ root: settings.library ?? "", albums: newAlbums, songs: newAlbums.reduce((n, x) => n + x.songs, 0) });
+const newView = (applied = false) => ({ root: settings.library ?? "", albums: newAlbums, songs: newAlbums.reduce((n, x) => n + x.songs, 0), discs: false, applied });
 const MAP = ["Morning Light", "Paper Planes", "Sunday Paper", "Laundry", "Window Seat", "Small Talk", "Coffee Stain", "Late Bus", "Crossword", "Porch Light", "Ink", "Goodnight"];
 const LEN = [192, 245, 228, 176, 261, 199, 213, 230, 184, 207, 240, 255];
 function candidate(id: string, title: string, artist: string, date: string, country: string, n: number) {
@@ -345,7 +345,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "new_songs": return newView();
       case "lookup_new_songs":
         newAlbums = newAlbums.map((x) => (x.status !== "pending" ? x : { ...x, status: x.artist ? "added" : "review" }));
-        return newView();
+        return newView(newAlbums.some((x) => x.status === "added"));
       case "review_candidates": return {
         folder: a.folder,
         files: Array.from({ length: 12 }, (_, i) => ({ id: `n/${i}`, file: `Track${String(i + 1).padStart(2, "0")}.flac`, duration_ms: LEN[i] * 1000 })),

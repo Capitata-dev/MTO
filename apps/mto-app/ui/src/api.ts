@@ -42,7 +42,8 @@ export interface DeviceSettings {
 export interface ScanProgress { done: number; total: number; albums: number }
 /** 増えた曲（フォルダーごと）。pending は調べる前、ok はもともと情報がそろっていたもの。 */
 export interface NewAlbum { folder: string; path?: string; title: string; artist: string | null; songs: number; status: "pending" | "ok" | "added" | "review"; album_key: string }
-export interface NewSongs { root: string; albums: NewAlbum[]; songs: number }
+/** discs: 曲名の分からない盤で、まだ調べていないものがある。applied: この調べで曲名を当てはめた。 */
+export interface NewSongs { root: string; albums: NewAlbum[]; songs: number; discs: boolean; applied: boolean }
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
