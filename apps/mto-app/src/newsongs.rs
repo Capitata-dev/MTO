@@ -63,6 +63,10 @@ pub struct NewSongsView {
     root: String,
     albums: Vec<NewAlbumView>,
     songs: usize,
+    /// 曲名の分からない盤で、まだ調べていないものがある（増えた曲がなくても調べる）。
+    discs: bool,
+    /// この調べで曲名を当てはめた（ライブラリを読み直す）。
+    applied: bool,
 }
 
 /// 増えた曲をフォルダーごとに（曲の添え字の一覧）。
@@ -223,7 +227,15 @@ fn view(lib: &Library, added: &[String]) -> NewSongsView {
         root: lib.root.to_string_lossy().into_owned(),
         songs: albums.iter().map(|a| a.songs).sum(),
         albums,
+        discs: false,
+        applied: false,
     }
+}
+
+/// 曲名の分からない盤で、アプリを開いてからまだ調べていないものがあるか。
+fn untried_discs(lib: &Library) -> bool {
+    let tried = DISCS_TRIED.lock().unwrap();
+    unknown_rips(lib).keys().any(|f| !tried.contains(f))
 }
 
 fn added_list(state: &AppState) -> Vec<String> {
@@ -234,7 +246,9 @@ fn added_list(state: &AppState) -> Vec<String> {
 #[tauri::command]
 pub async fn new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
     let (lib, _) = ensure_library(&state, false).await?;
-    Ok(view(&lib, &added_list(&state)))
+    let mut v = view(&lib, &added_list(&state));
+    v.discs = state.snapshot().scan.lookup_new && untried_discs(&lib);
+    Ok(v)
 }
 
 /// まだ調べていないフォルダーを調べ、合うものは当てはめる。終わったら一覧を返す。
@@ -338,7 +352,9 @@ pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
     })
     .await?;
     let lib = if applied { reapply(&state).await? } else { lib };
-    Ok(view(&lib, &added))
+    let mut v = view(&lib, &added);
+    v.applied = applied;
+    Ok(v)
 }
 
 /// 全曲の長さが合うか（曲数も同じ）。

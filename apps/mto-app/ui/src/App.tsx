@@ -303,10 +303,11 @@ export function App() {
   const refreshNew = useCallback(async () => {
     try {
       let v = await api.newSongs();
-      if (v.albums.some((a) => a.status === "pending")) {
+      // 増えた曲か、まだ調べていない曲名の分からない盤があれば調べる。
+      if (v.discs || v.albums.some((a) => a.status === "pending")) {
         v = await api.lookupNewSongs();
         // 当てはめた情報でアルバムの名前が変わる。
-        if (v.albums.some((a) => a.status === "added")) setLibrary(await api.loadLibrary(false));
+        if (v.applied) setLibrary(await api.loadLibrary(false));
       }
       setNewSongs(v.albums.length > 0 ? v : null);
     } catch (e) {
