@@ -31,7 +31,7 @@ pub fn audio_key(path: &Path, format: AudioFormat) -> Option<String> {
         | AudioFormat::Aac
         | AudioFormat::WavPack
         | AudioFormat::Ape
-        | AudioFormat::Dff => untagged(&mut f, len),
+        | AudioFormat::Dff => untagged(&mut f, len, format == AudioFormat::Mp3),
     }
     .ok()??;
     Some(format!("sha256:{}", hex(&digest)))
@@ -203,7 +203,9 @@ fn dsf_data(f: &mut File) -> io::Result<Option<[u8; 32]>> {
 }
 
 /// 先頭の ID3v2 と、末尾の ID3v1、APEv2、Lyrics3 を除いた残り（MP3、AAC、WavPack、APE、DFF）。
-fn untagged(f: &mut File, len: u64) -> io::Result<Option<[u8; 32]>> {
+/// MP3 は、先頭の Xing / Info / VBRI のフレーム（再生時間などの情報。タグを書き換えるソフトが
+/// 書き直すことがある）も除く。
+fn untagged(f: &mut File, len: u64, mp3: bool) -> io::Result<Option<[u8; 32]>> {
     let mut start = 0u64;
     // ID3v2 は続けて複数あることがある。
     loop {
@@ -217,6 +219,9 @@ fn untagged(f: &mut File, len: u64) -> io::Result<Option<[u8; 32]>> {
             .fold(0u64, |n, &b| (n << 7) | (b & 0x7f) as u64);
         let footer = if h[5] & 0x10 != 0 { 10 } else { 0 };
         start += 10 + size + footer;
+    }
+    if mp3 && let Some(n) = vbr_frame_len(f, start)? {
+        start += n;
     }
     let mut end = len;
     loop {
@@ -265,6 +270,46 @@ fn untagged(f: &mut File, len: u64) -> io::Result<Option<[u8; 32]>> {
     hash_range(f, start, end - start).map(Some)
 }
 
+/// `pos` にある MP3 のフレームが Xing / Info / VBRI のフレームなら、その長さ。
+fn vbr_frame_len(f: &mut File, pos: u64) -> io::Result<Option<u64>> {
+    f.seek(SeekFrom::Start(pos))?;
+    let mut h = [0u8; 4];
+    if f.read_exact(&mut h).is_err() || h[0] != 0xff || h[1] & 0xe0 != 0xe0 {
+        return Ok(None);
+    }
+    let version = (h[1] >> 3) & 3; // 3: MPEG-1、2: MPEG-2、0: MPEG-2.5
+    let layer = (h[1] >> 1) & 3; // 1: Layer III
+    if layer != 1 || version == 1 {
+        return Ok(None);
+    }
+    const MPEG1: [u32; 15] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const MPEG2: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let bi = (h[2] >> 4) as usize;
+    let si = ((h[2] >> 2) & 3) as usize;
+    if bi == 0 || bi == 15 || si == 3 {
+        return Ok(None);
+    }
+    let rate: u32 = match version {
+        3 => [44100, 48000, 32000][si],
+        2 => [22050, 24000, 16000][si],
+        _ => [11025, 12000, 8000][si],
+    };
+    let bitrate = if version == 3 { MPEG1[bi] } else { MPEG2[bi] } * 1000;
+    let coef = if version == 3 { 144 } else { 72 };
+    let len = (coef * bitrate / rate + ((h[2] >> 1) & 1) as u32) as usize;
+    if len < 40 {
+        return Ok(None);
+    }
+    let mut body = vec![0u8; len - 4];
+    if f.read_exact(&mut body).is_err() {
+        return Ok(None);
+    }
+    let has = |m: &[u8]| body.windows(4).take(40).any(|w| w == m);
+    Ok((has(b"Xing") || has(b"Info") || has(b"VBRI")).then_some(len as u64))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +351,29 @@ mod tests {
         assert_eq!(a, audio_key(&tagged, AudioFormat::Mp3).unwrap());
         let other = tmp("c.mp3", &b"\xff\xfb\x90\x00 other frames".repeat(50));
         assert_ne!(a, audio_key(&other, AudioFormat::Mp3).unwrap());
+    }
+
+    #[test]
+    fn mp3_key_ignores_the_xing_frame() {
+        let audio = b"\xff\xfb\x90\x00 audio frames".repeat(50);
+        // MPEG-1 Layer III、128 kbps、44.1 kHz のフレームは 417 バイト。
+        let mut xing = vec![0xff, 0xfb, 0x90, 0x00];
+        xing.extend([0u8; 32]);
+        xing.extend(b"Xing");
+        xing.resize(417, 0);
+        let mut a = xing.clone();
+        a.extend(&audio);
+        let mut lame = xing;
+        lame[100..104].copy_from_slice(b"LAME");
+        let mut b = id3v2(&[0u8; 64]);
+        b.extend(&lame);
+        b.extend(&audio);
+        let ka = audio_key(&tmp("a.mp3", &a), AudioFormat::Mp3).unwrap();
+        assert_eq!(ka, audio_key(&tmp("b.mp3", &b), AudioFormat::Mp3).unwrap());
+        assert_eq!(
+            ka,
+            audio_key(&tmp("c.mp3", &audio), AudioFormat::Mp3).unwrap()
+        );
     }
 
     #[test]
