@@ -94,7 +94,7 @@ export function RegisterDialog(props: {
   const info = device.info;
   const total = info?.total_bytes ?? existing?.last_seen?.total_bytes ?? 0;
   const sub = [info?.device_name, info?.storage_name, total > 0 ? bytesText(total) : null].filter(Boolean).join(" · ");
-  const found = candidates.filter((c) => c.songs > 0).map((c) => `${c.path || t.topLevel}（${t.songsN(count(c.songs))}）`);
+  const found = candidates.filter((c) => c.songs > 0).map((c): [string, string] => [c.path || t.topLevel, t.songsN(count(c.songs))]);
 
   return (
     <Dialog
@@ -136,7 +136,7 @@ export function RegisterDialog(props: {
             <span className="k">{t.saveTo}</span>
             <span className="v16" style={{ gap: 6 }}>
               <Field width="w2" icon="folder" value={folder} label={t.saveTo} placeholder={t.topLevel} onChange={setFolder} />
-              {found.length > 0 && <span className="t-sub mute">{t.foldersWithSongs(found.join("、"))}</span>}
+              {found.length > 0 && <span className="t-sub mute">{t.foldersWithSongs(found)}</span>}
             </span>
           </div>
           <div className="f">

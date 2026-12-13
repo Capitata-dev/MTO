@@ -132,7 +132,10 @@ impl DeviceStorage for DriveStorage {
             if n != size {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "読み元が予告した大きさより短い",
+                    mto_core::msg!(
+                        "読み元が予告した大きさより短い",
+                        "Source was shorter than announced"
+                    ),
                 ));
             }
             f.flush()?;

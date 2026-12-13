@@ -557,7 +557,10 @@ pub fn execute_with(
                 Decision::Encode(e) => match cache {
                     None => Err(io::Error::new(
                         io::ErrorKind::NotFound,
-                        "変換が必要ですが FFmpeg がありません",
+                        crate::msg!(
+                            "変換が必要ですが FFmpeg がありません",
+                            "Conversion needed, but FFmpeg isn’t available"
+                        ),
                     )),
                     Some(c) => {
                         if !c.is_cached(track, e) {
@@ -606,7 +609,10 @@ pub fn execute_with(
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                         Err(e) => out.failed.push((
                             old_path.clone(),
-                            format!("古いファイルを消せませんでした: {e}"),
+                            crate::msg!(
+                                "古いファイルを削除できませんでした: {e}",
+                                "Couldn’t delete the old file: {e}"
+                            ),
                         )),
                     }
                     manifest.files.remove(&old.to_lowercase());
@@ -646,8 +652,10 @@ pub fn execute_with(
                 Ok(()) => out.removed += 1,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => {
-                    out.failed
-                        .push((p.clone(), format!("消せませんでした: {err}")));
+                    out.failed.push((
+                        p.clone(),
+                        crate::msg!("削除できませんでした: {err}", "Couldn’t delete: {err}"),
+                    ));
                     continue;
                 }
             }

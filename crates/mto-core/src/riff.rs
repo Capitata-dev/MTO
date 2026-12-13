@@ -93,7 +93,7 @@ pub fn write_info(
     if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "WAV ではありません",
+            crate::msg!("WAV ではありません", "Not a WAV file"),
         ));
     }
     let mut out = Vec::with_capacity(data.len() + 512);

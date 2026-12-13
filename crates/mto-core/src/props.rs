@@ -102,7 +102,7 @@ pub fn write(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> 
     }
     let tag = file
         .tag_mut(tag_type)
-        .ok_or_else(|| io::Error::other("タグを作れません"))?;
+        .ok_or_else(|| io::Error::other(crate::msg!("タグを作れません", "Can’t create tags")))?;
     for (name, value) in changes {
         let Some((_, key)) = FIELDS.iter().find(|(n, _)| n == name) else {
             continue;
@@ -116,7 +116,10 @@ pub fn write(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> 
                     Some(value.parse::<u32>().map_err(|_| {
                         io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            format!("「{value}」は数ではありません"),
+                            crate::msg!(
+                                "「{value}」は数ではありません",
+                                "“{value}” isn’t a number"
+                            ),
                         )
                     })?)
                 };

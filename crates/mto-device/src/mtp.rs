@@ -344,7 +344,10 @@ impl Device {
                     let _ = stream.Revert();
                     return Err(windows::core::Error::new(
                         windows::Win32::Foundation::E_UNEXPECTED,
-                        "読み元が予告した大きさより短い",
+                        mto_core::msg!(
+                            "読み元が予告した大きさより短い",
+                            "Source was shorter than announced"
+                        ),
                     ));
                 }
                 let mut off = 0;

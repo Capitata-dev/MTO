@@ -192,9 +192,12 @@ impl Links {
         }
         self.connect(serial)?;
         let s = self.sessions.lock().unwrap();
-        let x = s
-            .get(serial)
-            .ok_or_else(|| io::Error::other("スマホとつなげませんでした"))?;
+        let x = s.get(serial).ok_or_else(|| {
+            io::Error::other(mto_core::msg!(
+                "スマホとつなげませんでした",
+                "Couldn’t connect to the phone"
+            ))
+        })?;
         Ok(Box::new(Shared(x.storage.clone())))
     }
 
@@ -215,10 +218,16 @@ impl Links {
                 .lock()
                 .unwrap()
                 .insert(serial.to_owned(), Failed::new(String::new(), true));
-            return Err(io::Error::other("USB の準備がまだです"));
+            return Err(io::Error::other(mto_core::msg!(
+                "USB の準備がまだです",
+                "USB setup isn’t done yet"
+            )));
         }
         if !self.connecting.lock().unwrap().insert(serial.to_owned()) {
-            return Err(io::Error::other("スマホとつないでいるところです"));
+            return Err(io::Error::other(mto_core::msg!(
+                "スマホとつないでいるところです",
+                "Already connecting to the phone"
+            )));
         }
         let r = (|| {
             let storage = AoaStorage::connect(serial)?;
@@ -264,9 +273,12 @@ impl Links {
 
     /// 鍵で確かめ合う。ペアにしていなければ、画面に数字を出してスマホで入力してもらい、鍵を保存する。
     fn authenticate(&self, storage: &AoaStorage, serial: &str) -> io::Result<()> {
-        let app = APP
-            .get()
-            .ok_or_else(|| io::Error::other("アプリの準備ができていません"))?;
+        let app = APP.get().ok_or_else(|| {
+            io::Error::other(mto_core::msg!(
+                "アプリの準備ができていません",
+                "The app isn’t ready yet"
+            ))
+        })?;
         let state = app.state::<AppState>();
         let mut pc_id = String::new();
         state

@@ -145,7 +145,9 @@ impl CoverCache {
 
     /// フォルダーのジャケットを差し替える（画像は 600px の JPEG にして持つ）。
     pub fn set_custom(&self, folder: &Path, image: &[u8]) -> io::Result<()> {
-        let jpg = thumbnail_jpeg(image, 600).ok_or_else(|| io::Error::other("画像を読めません"))?;
+        let jpg = thumbnail_jpeg(image, 600).ok_or_else(|| {
+            io::Error::other(crate::msg!("画像を読めません", "Can’t read the image"))
+        })?;
         let p = self.custom_path(folder);
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;

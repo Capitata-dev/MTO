@@ -9,6 +9,11 @@ import { App } from "./App";
 import { applyMotion } from "./prefs";
 import { installEdgeFade } from "./edgefade";
 import { installTitleFit } from "./titlefit";
+import { api } from "./api";
+import { isJa } from "./text";
+
+// アプリの中から出るエラーの文も、画面と同じ言語にする。
+void api.setLanguage(!isJa).catch(console.error);
 
 applyMotion();
 installEdgeFade();

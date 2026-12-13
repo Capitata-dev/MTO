@@ -19,9 +19,9 @@
     <string name="album_songs">%1$s · %2$d曲</string>
 
     <string name="connected">接続済み</string>
-    <string name="seconds_to_start">秒後に同期を開始</string>
+    <string name="seconds_to_start">秒後に同期を開始します</string>
     <string name="skip">今回は同期しない</string>
-    <string name="skipped_state">今回は同期しない · ケーブルを抜くまで</string>
+    <string name="skipped_state">今回は同期しない</string>
     <string name="sync_now">今すぐ同期</string>
 
     <string name="syncing">同期中</string>
@@ -30,7 +30,7 @@
     <string name="cancel">中止</string>
 
     <string name="consent_state">許可が必要</string>
-    <string name="consent_label">ほかの方法で追加した曲</string>
+    <string name="consent_label">外部で追加した曲</string>
     <string name="consent_detail">置き換え %1$d曲 · 削除 %2$d曲</string>
     <string name="consent_button">確認…</string>
 
@@ -38,8 +38,8 @@
     <string name="done_detail">%1$s · 削除 %2$d曲</string>
     <string name="done_detail_nodelete">%1$s</string>
 
-    <string name="canceled_state">同期を中止</string>
-    <string name="canceled_detail">%1$d / %2$d曲を転送</string>
+    <string name="canceled_state">同期を中止しました</string>
+    <string name="canceled_detail">%1$d / %2$d曲を転送しました</string>
 
     <string name="section_sync">同期</string>
     <string name="section_registration">登録</string>
@@ -51,7 +51,7 @@
     <string name="not_registered">未登録</string>
     <string name="unregister">登録を解除…</string>
     <string name="unregister_title">登録を解除</string>
-    <string name="unregister_text">曲は消えません。次に接続すると、PC には未登録の機器として出ます。</string>
+    <string name="unregister_text">曲は削除されません。次に接続すると、PC には未登録の機器として表示されます。</string>
     <string name="unregister_ok">解除</string>
     <string name="unregister_cancel">キャンセル</string>
     <string name="version">バージョン</string>
@@ -70,21 +70,21 @@
     <string name="channel_link">接続</string>
     <string name="channel_consent">確認</string>
     <string name="n_waiting_title">%1$s と同期します</string>
-    <string name="n_waiting_text">%1$d秒後に開始</string>
+    <string name="n_waiting_text">%1$d秒後に開始します</string>
     <string name="n_skipped_title">今回は同期しません</string>
-    <string name="n_skipped_text">「今すぐ同期」で始めます</string>
+    <string name="n_skipped_text">「今すぐ同期」で開始します</string>
     <string name="n_syncing_title">%1$s と同期中</string>
     <string name="n_syncing_left">%1$d / %2$d曲 · 残り約 %3$s</string>
     <string name="n_consent_title">許可が必要です</string>
     <string name="n_consent_text">ほかのアプリで追加した %1$d曲</string>
     <string name="n_done_title">同期が完了しました</string>
-    <string name="n_done_added">%1$d曲を追加 · %2$s</string>
+    <string name="n_done_added">%1$d曲を追加しました · %2$s</string>
     <string name="n_done_none">変更はありません</string>
     <string name="n_canceled_title">同期を中止しました</string>
     <string name="n_canceled_text">%2$d曲中 %1$d曲を転送済み</string>
     <string name="n_connected">%1$s に接続中</string>
     <string name="pair_state">ペアにする</string>
-    <string name="pair_hint">PC に表示されている数字を入力</string>
+    <string name="pair_hint">PC に表示されている数字を入力してください</string>
     <string name="pair_wrong">数字が違います</string>
     <string name="pair_cancel">キャンセル</string>
     <string name="n_pair_title">%1$s とペアにする</string>

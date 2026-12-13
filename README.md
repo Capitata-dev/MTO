@@ -100,7 +100,7 @@ Install the companion app MTO Link on your Android phone, and a sync starts
 as soon as you connect it to your PC, with the USB setting left at
 **Charging only**. MTO Link communicates with the PC over USB using Android
 Open Accessory. Before the sync starts, you can choose **Sync now** or
-**Not this time** on either the phone or the PC.
+**Skip this time** on either the phone or the PC.
 
 The first time you connect, enter the six-digit number shown on the PC into
 MTO Link to pair the PC and the phone. After that, MTO Link communicates
@@ -157,7 +157,7 @@ the first time you run it.
 
 ### MTO Link
 
-Connect your phone to the PC, choose **Get MTO Link…** in Music Take-Out and
+Connect your phone to the PC, choose **Install MTO Link…** in Music Take-Out and
 select your Android version to show a QR code. Scan it with your phone's
 camera to download the app. You can also download it from
 [Releases](https://github.com/Capitata-dev/MTO/releases/latest).
@@ -170,7 +170,7 @@ camera to download the app. You can also download it from
 <p align="center">
   <img src="docs/images/link-pick.png" alt="Choosing the Android version of the phone" width="49%">
   <img src="docs/images/link-qr.png" alt="The QR code for MTO Link, with the steps" width="49%"><br>
-  <sub>Get MTO Link</sub>
+  <sub>Install MTO Link</sub>
 </p>
 
 ## Build
@@ -196,12 +196,12 @@ Music Take-Out builds without it, but conversion is then unavailable.
 To run the app during development, run `.\ui\node_modules\.bin\tauri.cmd dev`
 in `apps\mto-app`.
 
-To build the installer, run these commands after `fetch-ffmpeg.ps1`:
+To build the installer, run these commands after `fetch-ffmpeg.ps1`. It is
+written to `target\setup\`.
 
 ```powershell
 cargo build --release --bin winusb-swap --manifest-path third_party\winusb-swap\Cargo.toml
-cd apps\mto-app
-.\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
+.\scripts\build-setup.ps1
 ```
 
 To build MTO Link, run `.\gradlew.bat :app:assembleStandardDebug` in
@@ -214,6 +214,7 @@ JDK 17 and the Android SDK.
 | `crates/mto-device` | Device access on Windows: drives, MTP through Windows Portable Devices, AOA communication with MTO Link, Phone Link and CD reading. |
 | `crates/mto-cli` | The `mto` command. |
 | `apps/mto-app` | The Music Take-Out app. Tauri and React. |
+| `apps/mto-setup` | The installer and uninstaller. Rust, with the screens drawn by WebView2. |
 | `apps/mto-android` | MTO Link and MTO Link Retro. Kotlin. |
 | `third_party/aoa-link`, `third_party/winusb-swap` | Submodules. [aoa-link](https://github.com/Capitata-dev/aoa-link): AOA communication between a PC and a phone. [winusb-swap](https://github.com/Capitata-dev/winusb-swap): temporary WinUSB driver assignment on Windows. |
 | `tools/e2e` | End-to-end tests of the app. |

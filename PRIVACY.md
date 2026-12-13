@@ -77,6 +77,13 @@ every file sent over Phone Link under `%USERPROFILE%\CrossDevice`.
   leaves them alone, like songs copied by hand.
 - Deleting `%LOCALAPPDATA%\MusicTakeOut` removes everything Music Take-Out
   keeps on the PC.
+- Uninstalling Music Take-Out deletes what it keeps in
+  `%LOCALAPPDATA%\MusicTakeOut`, and leaves other files you put there and your
+  songs. Unless you clear the option, the uninstaller first copies your
+  settings, playlists, the record of your songs and albums (`identity.json`),
+  the copies of the players' records and the covers you chose to
+  `Documents\Music Take-Out`. The copied settings include your phones' pairing
+  keys.
 
 ## Other software
 

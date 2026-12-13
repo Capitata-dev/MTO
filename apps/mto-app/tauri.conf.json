@@ -28,8 +28,7 @@
     }
   },
   "bundle": {
-    "active": true,
-    "targets": ["nsis"],
+    "active": false,
     "publisher": "Capitata",
     "homepage": "https://capitata.dev",
     "copyright": "Copyright 2026 Capitata and Music Take-Out's contributors",
@@ -37,13 +36,6 @@
     "category": "Music",
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "license": "FSL-1.1-ALv2",
-    "licenseFile": "../../LICENSE.md",
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "languages": ["Japanese", "English"],
-        "displayLanguageSelector": false
-      }
-    }
+    "licenseFile": "../../LICENSE.md"
   }
 }

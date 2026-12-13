@@ -33,7 +33,7 @@ export default async function (t) {
   });
 
   await step("ドラッグしたアルバムに戻しても、機器の曲は消えない", async () => {
-    await setScope(t, "ドラッグして入れたアルバム");
+    await setScope(t, "ドラッグして追加したアルバム");
     const scope = await t.evaluate(`Object.values((await mto.invoke("get_settings")).devices)[0].scope`);
     check(scope.kind === "albums" && scope.albums.length === 5, "機器に入っている5枚が対象に残る", scope);
     await t.sleep(1000);

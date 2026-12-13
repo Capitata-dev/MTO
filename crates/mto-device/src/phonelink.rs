@@ -232,11 +232,17 @@ impl PhoneLinkStorage {
         match p.first().map(String::as_str) {
             Some(MARKER_DIR) => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "モバイル連携では .mto を読み書きしません",
+                mto_core::msg!(
+                    "モバイル連携では .mto を読み書きしません",
+                    "Phone Link doesn’t read or write .mto"
+                ),
             )),
             Some(n) if n.eq_ignore_ascii_case(RECYCLE_BIN) => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "スマホのごみ箱には書きません",
+                mto_core::msg!(
+                    "スマホのごみ箱には書きません",
+                    "Won’t write to the phone’s trash"
+                ),
             )),
             _ => Ok(()),
         }
@@ -249,7 +255,10 @@ impl PhoneLinkStorage {
         } else {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "スマホのごみ箱フォルダが見えません",
+                mto_core::msg!(
+                    "スマホのごみ箱フォルダーが見えません",
+                    "Can’t see the phone’s trash folder"
+                ),
             ))
         }
     }
@@ -269,7 +278,7 @@ impl PhoneLinkStorage {
 
 impl DeviceStorage for PhoneLinkStorage {
     fn label(&self) -> String {
-        format!("{} / モバイル連携", self.root.name)
+        mto_core::msg!("{} / モバイル連携", "{} / Phone Link", self.root.name)
     }
 
     /// PC 側の控えが C: を使うので、C: の空きを返す（スマホの空きは分からない）。
@@ -315,7 +324,10 @@ impl DeviceStorage for PhoneLinkStorage {
         if n != size {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "読み元が予告した大きさより短い",
+                mto_core::msg!(
+                    "読み元が予告した大きさより短い",
+                    "Source was shorter than announced"
+                ),
             ));
         }
         f.flush()?;

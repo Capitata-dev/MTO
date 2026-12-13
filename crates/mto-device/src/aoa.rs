@@ -266,17 +266,24 @@ enum Held {
 }
 
 fn swap_err(e: winusb_swap::Error) -> io::Error {
-    io::Error::other(format!("WinUSB の付け替えに失敗しました: {e}"))
+    io::Error::other(mto_core::msg!(
+        "WinUSB の付け替えに失敗しました: {e}",
+        "Couldn’t switch the driver to WinUSB: {e}"
+    ))
 }
 
 fn link_err(e: aoa_link::Error) -> io::Error {
     match e {
-        aoa_link::Error::Timeout => {
-            io::Error::new(io::ErrorKind::TimedOut, "スマホから応答がありません")
-        }
+        aoa_link::Error::Timeout => io::Error::new(
+            io::ErrorKind::TimedOut,
+            mto_core::msg!("スマホから応答がありません", "No response from the phone"),
+        ),
         aoa_link::Error::Closed => io::Error::new(
             io::ErrorKind::ConnectionAborted,
-            "スマホとのつながりが切れました",
+            mto_core::msg!(
+                "スマホとのつながりが切れました",
+                "Lost connection to the phone"
+            ),
         ),
         aoa_link::Error::Io(e) => e,
         other => io::Error::other(other.to_string()),
@@ -313,7 +320,10 @@ fn hold(instance_id: &str, via_service: bool) -> io::Result<(Held, DeviceInfo)> 
         if t.elapsed() > Duration::from_secs(10) {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "WinUSB を付けた機器が見えません",
+                mto_core::msg!(
+                    "WinUSB を付けた機器が見えません",
+                    "Can’t see the device after switching to WinUSB"
+                ),
             ));
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -359,7 +369,10 @@ fn usb_err(e: impl std::fmt::Display) -> io::Error {
 fn not_accessory() -> io::Error {
     io::Error::new(
         io::ErrorKind::TimedOut,
-        "スマホがアクセサリーモードになりません",
+        mto_core::msg!(
+            "スマホがアクセサリーモードになりません",
+            "The phone didn’t switch to accessory mode"
+        ),
     )
 }
 
@@ -372,7 +385,10 @@ fn kick(instance_id: &str, via_service: bool) -> io::Result<()> {
     accessory::start(&interface, &identity()).map_err(|e| match e {
         aoa_link::Error::NotSupported => io::Error::new(
             io::ErrorKind::Unsupported,
-            "このスマホは AOA に対応していません",
+            mto_core::msg!(
+                "このスマホは AOA に対応していません",
+                "This phone doesn’t support AOA"
+            ),
         ),
         other => link_err(other),
     })?;
@@ -404,7 +420,10 @@ fn attach(
             trace("アクセサリーモードが終わった");
             return Err(io::Error::new(
                 io::ErrorKind::ConnectionReset,
-                "スマホがアクセサリーモードを終えました",
+                mto_core::msg!(
+                    "スマホがアクセサリーモードを終えました",
+                    "The phone left accessory mode"
+                ),
             ));
         }
     }
@@ -413,7 +432,7 @@ fn attach(
     let link = Link::open(&device, APP_ID, timeout).map_err(|e| match e {
         aoa_link::Error::Timeout => io::Error::new(
             io::ErrorKind::TimedOut,
-            "スマホの MTO アプリが応答しません。アプリが入っているか、スマホの画面を確かめてください",
+            mto_core::msg!("スマホの MTO アプリが応答しません。アプリが入っているか、スマホの画面を確かめてください", "MTO Link isn’t responding. Check that it’s installed and look at the phone’s screen."),
         ),
         other => link_err(other),
     })?;
@@ -501,7 +520,10 @@ impl AoaStorage {
                 let phone = wait_phone(serial, Duration::from_secs(10)).map_err(|_| {
                     io::Error::new(
                         io::ErrorKind::NotFound,
-                        format!("スマホ（シリアル番号 {serial}）が見つかりません"),
+                        mto_core::msg!(
+                            "スマホ（シリアル番号 {serial}）が見つかりません",
+                            "Can’t find the phone (serial {serial})"
+                        ),
                     )
                 })?;
                 kick(&phone, via_service)?;
@@ -522,8 +544,9 @@ impl AoaStorage {
         if !(MIN_PROTOCOL..=PROTOCOL).contains(&info["protocol"].as_u64().unwrap_or(0)) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!(
+                mto_core::msg!(
                     "スマホの MTO アプリの約束の版が違います（{}）。アプリを更新してください",
+                    "MTO Link on the phone uses a different protocol version ({}). Update the app.",
                     info["protocol"]
                 ),
             ));
@@ -612,7 +635,10 @@ impl AoaStorage {
         let link = guard.as_mut().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::ConnectionAborted,
-                "スマホとのつながりが切れました",
+                mto_core::msg!(
+                    "スマホとのつながりが切れました",
+                    "Lost connection to the phone"
+                ),
             )
         })?;
         let stream = self.next_stream.get();
@@ -647,7 +673,7 @@ impl AoaStorage {
                 if left.is_zero() {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "スマホから答えがありません",
+                        mto_core::msg!("スマホから答えがありません", "No reply from the phone"),
                     ));
                 }
                 match link.receiver.recv(left).map_err(link_err)? {
@@ -657,7 +683,10 @@ impl AoaStorage {
                             answer = Some(serde_json::from_slice(&payload).map_err(|e| {
                                 io::Error::new(
                                     io::ErrorKind::InvalidData,
-                                    format!("スマホの答えが読めません: {e}"),
+                                    mto_core::msg!(
+                                        "スマホの答えが読めません: {e}",
+                                        "Can’t read the phone’s reply: {e}"
+                                    ),
                                 )
                             })?);
                         } else {
@@ -668,14 +697,20 @@ impl AoaStorage {
                     Some(Event::Bye { reason }) => {
                         return Err(io::Error::new(
                             io::ErrorKind::ConnectionAborted,
-                            format!("スマホがつながりを閉じました: {reason}"),
+                            mto_core::msg!(
+                                "スマホがつながりを閉じました: {reason}",
+                                "The phone closed the connection: {reason}"
+                            ),
                         ));
                     }
                     Some(_) => {} // ほかのストリームの残り
                 }
             }
             let answer = answer.ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "スマホの答えが空です")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    mto_core::msg!("スマホの答えが空です", "The phone’s reply was empty"),
+                )
             })?;
             if answer["ok"].as_bool() != Some(true) {
                 return Err(answer_error(&answer));
@@ -740,7 +775,12 @@ fn hmac(key: &[u8], msg: &[u8]) -> [u8; 32] {
 
 fn random(n: usize) -> io::Result<Vec<u8>> {
     let mut b = vec![0u8; n];
-    getrandom::fill(&mut b).map_err(|e| io::Error::other(format!("乱数を作れません: {e}")))?;
+    getrandom::fill(&mut b).map_err(|e| {
+        io::Error::other(mto_core::msg!(
+            "乱数を作れません: {e}",
+            "Can’t generate random numbers: {e}"
+        ))
+    })?;
     Ok(b)
 }
 
@@ -844,7 +884,7 @@ impl AoaStorage {
         if a["mac"].as_str() != Some(want.as_str()) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "スマホの鍵が合いません",
+                mto_core::msg!("スマホの鍵が合いません", "The phone’s key doesn’t match"),
             ));
         }
         Ok(true)
@@ -884,7 +924,7 @@ impl AoaStorage {
                 "canceled" => {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
-                        "スマホでキャンセルされました",
+                        mto_core::msg!("スマホでキャンセルされました", "Canceled on the phone"),
                     ));
                 }
                 // 違えすぎた：数字を出し直す。
@@ -905,7 +945,7 @@ impl AoaStorage {
         let _ = self.call(json!({"op": "pair_cancel"}), Body::None, ANSWER_TIMEOUT);
         Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "ペアにするのをやめました",
+            mto_core::msg!("ペアにするのをやめました", "Pairing canceled"),
         ))
     }
 }
@@ -915,26 +955,44 @@ fn answer_error(a: &Value) -> io::Error {
     let msg = a["message"].as_str().unwrap_or_default();
     match a["kind"].as_str().unwrap_or_default() {
         "not_found" => io::Error::new(io::ErrorKind::NotFound, msg.to_owned()),
-        "needs_consent" => io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "ほかの経路で入れたファイルなので、スマホでの確認が必要です",
-        ),
+        "needs_consent" => io::Error::new(io::ErrorKind::PermissionDenied, NeedsConsent),
         "denied" => io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("スマホが断りました: {msg}"),
+            mto_core::msg!("スマホが断りました: {msg}", "The phone refused: {msg}"),
         ),
-        "no_space" => io::Error::new(io::ErrorKind::StorageFull, "スマホの空きが足りません"),
+        "no_space" => io::Error::new(
+            io::ErrorKind::StorageFull,
+            mto_core::msg!("スマホの空きが足りません", "Not enough space on the phone"),
+        ),
         "bad_request" => io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("要求の形が違います: {msg}"),
+            mto_core::msg!("要求の形が違います: {msg}", "Malformed request: {msg}"),
         ),
-        _ => io::Error::other(format!("スマホで失敗しました: {msg}")),
+        _ => io::Error::other(mto_core::msg!(
+            "スマホで失敗しました: {msg}",
+            "Failed on the phone: {msg}"
+        )),
     }
 }
 
+/// スマホでの確認が必要な失敗。文ではなく型で見分ける（文は言語で変わる）。
+#[derive(Debug)]
+struct NeedsConsent;
+
+impl std::fmt::Display for NeedsConsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&mto_core::msg!(
+            "ほかの経路で入れたファイルなので、スマホでの確認が必要です",
+            "These files were added another way. Confirm on the phone."
+        ))
+    }
+}
+
+impl std::error::Error for NeedsConsent {}
+
 /// `needs_consent` の失敗か（確かめれば進められる）。
 pub fn needs_consent(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::PermissionDenied && e.to_string().starts_with("ほかの経路で")
+    e.get_ref().is_some_and(|x| x.is::<NeedsConsent>())
 }
 
 impl DeviceStorage for AoaStorage {
@@ -988,7 +1046,7 @@ impl DeviceStorage for AoaStorage {
         if data.len() as u64 != size {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "大きさが合いません",
+                mto_core::msg!("大きさが合いません", "Size mismatch"),
             ));
         }
         let sha = hex(&Sha256::digest(&data));
@@ -1022,7 +1080,7 @@ impl DeviceStorage for AoaStorage {
         if n_total != size {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "大きさが合いません",
+                mto_core::msg!("大きさが合いません", "Size mismatch"),
             ));
         }
         self.write(path, size, hex(&h.finalize()), Body::File(src))

@@ -326,6 +326,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
   }
   const r = ((): unknown => {
     switch (cmd) {
+      case "set_language": return null;
       case "get_settings": return settings;
       case "set_library": settings = { ...settings, library: a.path as string }; return settings;
       case "set_library_extra": settings = { ...settings, library_extra: a.paths as string[] }; return settings;

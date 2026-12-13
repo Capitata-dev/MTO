@@ -54,7 +54,10 @@ impl Ffmpeg {
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "FFmpeg が見つかりません。--ffmpeg で場所を指定するか、MTO_FFMPEG に設定してください",
+            crate::msg!(
+                "FFmpeg が見つかりません。--ffmpeg で場所を指定するか、MTO_FFMPEG に設定してください",
+                "FFmpeg not found. Set its location with --ffmpeg or MTO_FFMPEG."
+            ),
         ))
     }
 
@@ -181,8 +184,9 @@ impl Ffmpeg {
             Ok(())
         } else {
             let msg = String::from_utf8_lossy(&out.stderr);
-            Err(io::Error::other(format!(
+            Err(io::Error::other(crate::msg!(
                 "FFmpeg が失敗しました: {}",
+                "FFmpeg failed: {}",
                 msg.trim()
             )))
         }

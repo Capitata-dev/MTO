@@ -632,10 +632,10 @@ fn resolve(
 ) -> Res<Vec<(String, TrackInfo)>> {
     let ts: Vec<&library::Track> = match album {
         Some(key) => {
-            let a = albums
-                .iter()
-                .find(|a| a.key == key)
-                .ok_or("アルバムが見つかりません")?;
+            let a = albums.iter().find(|a| a.key == key).ok_or(mto_core::msg!(
+                "アルバムが見つかりません",
+                "Album not found"
+            ))?;
             let mut ts: Vec<&library::Track> =
                 a.track_indexes.iter().map(|&i| &lib.tracks[i]).collect();
             ts.sort_by_key(|t| {
@@ -654,7 +654,7 @@ fn resolve(
         }
     };
     if ts.is_empty() {
-        return Err("曲が見つかりません".into());
+        return Err(mto_core::msg!("曲が見つかりません", "Song not found"));
     }
     Ok(ts.iter().map(|t| (rel_key(t), info_of(t))).collect())
 }

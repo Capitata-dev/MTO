@@ -6,6 +6,7 @@ pub mod covers;
 pub mod discid;
 pub mod format;
 pub mod identity;
+pub mod lang;
 pub mod layout;
 pub mod library;
 pub mod library_cache;

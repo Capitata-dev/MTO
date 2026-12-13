@@ -27,7 +27,7 @@ Pull requests are welcome.
    it on your first pull request.
 4. `scripts\verify.ps1` passes, and new behaviour has a test.
 5. A change that writes to players says which players it was tried on, and
-   how they connect (MTP or USB storage).
+   how they connect (MTP, USB storage or MTO Link).
 6. The window and messages are in English and Japanese; follow the wording of
    the existing text.
 

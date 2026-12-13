@@ -425,9 +425,10 @@ pub async fn review_candidates(
 ) -> Res<ReviewView> {
     let (lib, _) = ensure_library(&state, false).await?;
     let added = added_list(&state);
-    let idx = groups(&lib, &added)
-        .remove(&folder)
-        .ok_or("このフォルダーの曲が見つかりません")?;
+    let idx = groups(&lib, &added).remove(&folder).ok_or(mto_core::msg!(
+        "このフォルダーの曲が見つかりません",
+        "No songs found in this folder"
+    ))?;
     blocking(move || {
         let tracks: Vec<&library::Track> = idx.iter().map(|&i| &lib.tracks[i]).collect();
         let t0 = tracks[0];
@@ -509,9 +510,10 @@ pub async fn apply_candidate(
 ) -> Res<NewSongsView> {
     let (lib, _) = ensure_library(&state, false).await?;
     let added = added_list(&state);
-    let idx = groups(&lib, &added)
-        .remove(&folder)
-        .ok_or("このフォルダーの曲が見つかりません")?;
+    let idx = groups(&lib, &added).remove(&folder).ok_or(mto_core::msg!(
+        "このフォルダーの曲が見つかりません",
+        "No songs found in this folder"
+    ))?;
     let covers = state.covers.clone();
     let l = lib.clone();
     let f = folder.clone();
@@ -548,10 +550,10 @@ pub fn dismiss_new_songs(state: State<'_, AppState>) {
 #[tauri::command]
 pub async fn set_album_image(state: State<'_, AppState>, key: String, path: String) -> Res<()> {
     let (lib, albums) = ensure_library(&state, false).await?;
-    let covers = state
-        .covers
-        .clone()
-        .ok_or("ジャケットの置き場所がありません")?;
+    let covers = state.covers.clone().ok_or(mto_core::msg!(
+        "ジャケットの置き場所がありません",
+        "Nowhere to save the cover"
+    ))?;
     blocking(move || {
         let dir = album_dir(&lib, &albums, &key)?;
         let img = std::fs::read(&path).map_err(err)?;
@@ -571,7 +573,10 @@ pub async fn album_candidates(
     let a = albums
         .iter()
         .find(|a| a.key == key)
-        .ok_or("アルバムが見つかりません")?
+        .ok_or(mto_core::msg!(
+            "アルバムが見つかりません",
+            "Album not found"
+        ))?
         .clone();
     blocking(move || {
         let query = query.filter(|q| !q.trim().is_empty());
@@ -607,13 +612,16 @@ pub async fn set_album_cover_from(
     release_id: String,
 ) -> Res<()> {
     let (lib, albums) = ensure_library(&state, false).await?;
-    let covers = state
-        .covers
-        .clone()
-        .ok_or("ジャケットの置き場所がありません")?;
+    let covers = state.covers.clone().ok_or(mto_core::msg!(
+        "ジャケットの置き場所がありません",
+        "Nowhere to save the cover"
+    ))?;
     blocking(move || {
         let dir = album_dir(&lib, &albums, &key)?;
-        let img = musicbrainz::front_cover(&release_id).ok_or("ジャケットが見つかりません")?;
+        let img = musicbrainz::front_cover(&release_id).ok_or(mto_core::msg!(
+            "ジャケットが見つかりません",
+            "Cover not found"
+        ))?;
         covers.set_custom(&dir, &img).map_err(err)
     })
     .await
@@ -625,5 +633,5 @@ fn album_dir(lib: &Library, albums: &[library::AlbumInfo], key: &str) -> Res<Pat
         .find(|a| a.key == key)
         .and_then(|a| a.track_indexes.first())
         .and_then(|&i| lib.tracks[i].path.parent().map(Path::to_path_buf))
-        .ok_or_else(|| "アルバムが見つかりません".to_string())
+        .ok_or_else(|| mto_core::msg!("アルバムが見つかりません", "Album not found").to_string())
 }

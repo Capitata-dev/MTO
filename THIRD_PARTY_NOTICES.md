@@ -28,6 +28,13 @@ The window is drawn by the Microsoft Edge WebView2 Runtime, a Windows
 prerequisite that Windows 11 already has. Music Take-Out does not bundle it;
 Tauri's `webview2-com` bindings are under the MIT License.
 
+## The installer: brotli, sha2, winreg
+
+The installer (apps/mto-setup) unpacks the app with brotli (Copyright Dropbox,
+Inc., BSD-3-Clause and MIT License), checks it with sha2 (MIT License or Apache
+License 2.0) and registers it with winreg (MIT License). It draws its screens
+with wry and tao, as the window does.
+
 ## The windows crate
 
 Music Take-Out talks to drives and to MTP devices (Windows Portable Devices)

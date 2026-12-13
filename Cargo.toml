@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/mto-app"]
+members = ["crates/*", "apps/mto-app", "apps/mto-setup"]
 # aoa-link and winusb-swap are their own repositories (submodules), not members.
 exclude = ["third_party"]
 

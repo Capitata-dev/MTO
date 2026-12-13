@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Issues are public. Remove anything private before you submit.
-        Issue は公開されます。送る前に、知られたくない内容は消してください。
+        Issue は公開されます。送信する前に、知られたくない内容は削除してください。
   - type: textarea
     id: request
     attributes:

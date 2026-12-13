@@ -274,7 +274,10 @@ pub mod memory {
                 if self.files.borrow().contains_key(&k) {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
-                        "同じ名前のファイルがあります",
+                        crate::msg!(
+                            "同じ名前のファイルがあります",
+                            "A file with the same name exists"
+                        ),
                     ));
                 }
                 self.dirs
@@ -295,7 +298,7 @@ pub mod memory {
             if data.len() as u64 != size {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "大きさが合いません",
+                    crate::msg!("大きさが合いません", "Size mismatch"),
                 ));
             }
             self.files
