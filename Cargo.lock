@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "mto-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "mto-core",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "mto-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lofty",
  "mto-core",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "mto-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chardetng",
@@ -2397,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "mto-device"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aoa-link",
  "getrandom 0.3.4",
