@@ -169,10 +169,10 @@ async fn ensure_library_with(
         return Ok(l);
     }
     let settings = state.snapshot();
-    let root = settings
-        .library
-        .clone()
-        .ok_or("ライブラリのフォルダを選んでください")?;
+    let root = settings.library.clone().ok_or(mto_core::msg!(
+        "ライブラリのフォルダーを選択してください",
+        "Choose a library folder"
+    ))?;
     let extras = settings.library_extra.clone();
     // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
     let prev = state.cached_library().map(|(l, _)| l);
@@ -196,7 +196,10 @@ async fn ensure_library_with(
             return Ok((l, true));
         }
         if !root_path.is_dir() {
-            return Err(format!("フォルダーが見つかりません: {r}"));
+            return Err(mto_core::msg!(
+                "フォルダーが見つかりません: {r}",
+                "Folder not found: {r}"
+            ));
         }
         let reuse = raw.as_deref().or(prev.as_deref());
         let mut keys = std::collections::HashSet::new();
@@ -221,8 +224,10 @@ async fn ensure_library_with(
         for x in &extras {
             let x = Path::new(x);
             if !x.is_dir() {
-                lib.errors
-                    .push((x.to_path_buf(), "フォルダーが見つかりません".to_string()));
+                lib.errors.push((
+                    x.to_path_buf(),
+                    mto_core::msg!("フォルダーが見つかりません", "Folder not found").to_string(),
+                ));
                 continue;
             }
             base.set(lib.tracks.len());
@@ -330,6 +335,12 @@ fn follow_moves(
 
 // ---- 設定 ----
 
+/// エラーの文などを画面と同じ言語にする。画面が起動したときに呼ぶ。
+#[tauri::command]
+fn set_language(english: bool) {
+    mto_core::lang::set_english(english);
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
     state.snapshot()
@@ -417,7 +428,12 @@ fn open_doc(which: String) -> Res<()> {
         "github" => REPO.to_string(),
         "capitata" => "https://capitata.dev".to_string(),
         "ffmpeg" => "https://ffmpeg.org/download.html".to_string(),
-        _ => return Err("開けない文書です".into()),
+        _ => {
+            return Err(mto_core::msg!(
+                "開けない文書です",
+                "Can’t open this document"
+            ));
+        }
     };
     std::process::Command::new("explorer.exe")
         .arg(url)
@@ -573,10 +589,10 @@ fn rel_key(t: &library::Track) -> String {
 #[tauri::command]
 async fn album_detail(state: State<'_, AppState>, key: String) -> Res<AlbumDetail> {
     let (lib, albums) = ensure_library(&state, false).await?;
-    let album = albums
-        .iter()
-        .find(|a| a.key == key)
-        .ok_or("アルバムが見つかりません")?;
+    let album = albums.iter().find(|a| a.key == key).ok_or(mto_core::msg!(
+        "アルバムが見つかりません",
+        "Album not found"
+    ))?;
     let mut ts: Vec<&library::Track> = album
         .track_indexes
         .iter()
@@ -656,7 +672,10 @@ async fn album_plan(
         .devices
         .get(&id)
         .cloned()
-        .ok_or("この機器はまだ登録されていません")?;
+        .ok_or(mto_core::msg!(
+            "この機器はまだ登録されていません",
+            "This device isn’t set up yet"
+        ))?;
     let (full, _) = ensure_library(&state, false).await?;
     check_route(&state.snapshot(), &target, &id)?;
     let extra = lists::device_extra_tracks(&state, &dev);
@@ -879,7 +898,10 @@ fn update_device(
 #[tauri::command]
 fn remove_device(state: State<'_, AppState>, id: String) -> Res<Settings> {
     if state.syncing.load(Ordering::SeqCst) {
-        return Err("同期中は登録を解除できません".into());
+        return Err(mto_core::msg!(
+            "同期中は登録を解除できません",
+            "Can’t remove a device while syncing"
+        ));
     }
     state.update(|s| {
         s.devices.remove(&id);
@@ -1002,11 +1024,20 @@ async fn aoa_remember_mtp(state: State<'_, AppState>, target: String, retro: boo
     let pnp = target
         .strip_prefix("mtp:")
         .and_then(|t| t.split('|').next())
-        .ok_or_else(|| err("MTP の機器ではありません"))?
+        .ok_or_else(|| {
+            err(mto_core::msg!(
+                "MTP の機器ではありません",
+                "Not an MTP device"
+            ))
+        })?
         .to_owned();
     let serial = blocking(move || {
-        mto_device::aoa::serial_of_mtp(&pnp)
-            .ok_or_else(|| err("スマートフォンを見つけられませんでした"))
+        mto_device::aoa::serial_of_mtp(&pnp).ok_or_else(|| {
+            err(mto_core::msg!(
+                "スマートフォンを見つけられませんでした",
+                "Couldn’t find the phone"
+            ))
+        })
     })
     .await?;
     state.update(|s| {
@@ -1051,7 +1082,10 @@ async fn aoa_setup(app: AppHandle) -> Res<()> {
         .join("winusb-swap")
         .join("winusb-swap.exe");
     if !tool.is_file() {
-        return Err("winusb-swap.exe が見つかりません。インストーラーで入れ直してください".into());
+        return Err(mto_core::msg!(
+            "winusb-swap.exe が見つかりません。Music Take-Out を再インストールしてください",
+            "winusb-swap.exe not found. Reinstall Music Take-Out."
+        ));
     }
     let me = std::env::current_exe().map_err(err)?;
     let q = |p: &Path| p.to_string_lossy().replace('\'', "''");
@@ -1071,7 +1105,10 @@ async fn aoa_setup(app: AppHandle) -> Res<()> {
         if mto_device::aoa::service_installed() {
             Ok(())
         } else {
-            Err(format!("USB の準備ができませんでした（{st}）"))
+            Err(mto_core::msg!(
+                "USB の準備ができませんでした（{st}）",
+                "USB setup failed ({st})"
+            ))
         }
     })
     .await
@@ -1081,19 +1118,24 @@ async fn aoa_setup(app: AppHandle) -> Res<()> {
 /// その機器を USB で一度同期して、PC に記録の控えがあることが要る。
 #[tauri::command]
 fn link_phone_link(state: State<'_, AppState>, target: String, id: String) -> Res<Settings> {
-    let folder = target
-        .strip_prefix("phonelink:")
-        .ok_or("モバイル連携の送り先を指定してください")?;
+    let folder = target.strip_prefix("phonelink:").ok_or(mto_core::msg!(
+        "モバイル連携の送り先を指定してください",
+        "Choose a Phone Link target"
+    ))?;
     if !state.snapshot().devices.contains_key(&id) {
-        return Err("この機器はまだ登録されていません".into());
+        return Err(mto_core::msg!(
+            "この機器はまだ登録されていません",
+            "This device isn’t set up yet"
+        ));
     }
     if PcManifest::load(&PcManifest::path_for(&id))
         .map_err(err)?
         .is_none()
     {
-        return Err(
-            "この PC にこの機器の同期の記録がありません。先に USB で一度同期してください".into(),
-        );
+        return Err(mto_core::msg!(
+            "この PC にこの機器の同期の記録がありません。先に USB で一度同期してください",
+            "This PC has no sync record for this device. Sync once over USB first."
+        ));
     }
     let key = mto_core::settings::phone_link_key(Path::new(folder));
     state.update(|s| {
@@ -1106,10 +1148,16 @@ fn link_phone_link(state: State<'_, AppState>, target: String, id: String) -> Re
 #[tauri::command]
 async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String) -> Res<String> {
     if state.syncing.load(Ordering::SeqCst) {
-        return Err("同期中は結び付けられません".into());
+        return Err(mto_core::msg!(
+            "同期中は結び付けられません",
+            "Can’t link while syncing"
+        ));
     }
     if !mtp_target.starts_with("mtp:") {
-        return Err("MTP の送り先を指定してください".into());
+        return Err(mto_core::msg!(
+            "MTP の送り先を指定してください",
+            "Choose an MTP target"
+        ));
     }
     let id = blocking(move || {
         // MTP と AOA は同時に使えないので、先に MTP から読んで閉じる。
@@ -1117,7 +1165,10 @@ async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String
             let storage = link::open(&mtp_target).map_err(err)?;
             let m = marker::read_marker(storage.as_ref())
                 .map_err(err)?
-                .ok_or("この機器はまだ登録されていません。先に MTP で一度同期してください")?;
+                .ok_or(mto_core::msg!(
+                    "この機器はまだ登録されていません。先に MTP で一度同期してください",
+                    "This device isn’t set up yet. Sync once over MTP first."
+                ))?;
             (m, Manifest::load(storage.as_ref()).map_err(err)?)
         };
         let aoa = link::open(&format!("aoa:{serial}")).map_err(err)?;
@@ -1127,7 +1178,10 @@ async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String
     })
     .await?;
     if !state.snapshot().devices.contains_key(&id) {
-        return Err("目印は写しましたが、この PC ではこの機器が登録されていません".into());
+        return Err(mto_core::msg!(
+            "目印は写しましたが、この PC ではこの機器が登録されていません",
+            "Marker copied, but this device isn’t set up on this PC"
+        ));
     }
     Ok(id)
 }
@@ -1198,7 +1252,10 @@ fn set_song_included(
 #[tauri::command]
 fn set_device_upsample(state: State<'_, AppState>, id: String, rate: Option<u32>) -> Res<Settings> {
     if rate.is_some_and(|r| !(44_100..=768_000).contains(&r)) {
-        return Err("サンプルレートは 44100 から 768000 の間で選んでください".into());
+        return Err(mto_core::msg!(
+            "サンプルレートは 44100 から 768000 の間で選択してください",
+            "Choose a sample rate between 44100 and 768000"
+        ));
     }
     state.update(|s| {
         if let Some(d) = s.devices.get_mut(&id) {
@@ -1295,10 +1352,10 @@ fn check_route(settings: &Settings, target: &str, id: &str) -> Res<()> {
     if let Some(folder) = target.strip_prefix("phonelink:") {
         let key = mto_core::settings::phone_link_key(Path::new(folder));
         if settings.links.get(&key).map(String::as_str) != Some(id) {
-            return Err(
-                "このスマホのモバイル連携は、まだこの機器と結び付けていません。USB でつないで一度同期してから結び付けてください"
-                    .into(),
-            );
+            return Err(mto_core::msg!(
+                "このスマホのモバイル連携は、まだこの機器と結び付けていません。USB でつないで一度同期してから結び付けてください",
+                "This phone’s Phone Link isn’t linked to this device yet. Sync once over USB, then link it."
+            ));
         }
     }
     Ok(())
@@ -1346,7 +1403,10 @@ fn prepare(
     let (manifest, pc) = if wireless {
         let p = PcManifest::load(&pc_path)
             .map_err(err)?
-            .ok_or("この PC にこの機器の同期の記録がありません。先に USB で一度同期してください")?;
+            .ok_or(mto_core::msg!(
+                "この PC にこの機器の同期の記録がありません。先に USB で一度同期してください",
+                "This PC has no sync record for this device. Sync once over USB first."
+            ))?;
         (p.current.clone(), p)
     } else {
         let m = Manifest::load(storage.as_ref()).map_err(err)?;
@@ -1386,11 +1446,10 @@ async fn device_status(
     free: u64,
 ) -> Res<DeviceStatus> {
     let settings = state.snapshot();
-    let dev = settings
-        .devices
-        .get(&id)
-        .cloned()
-        .ok_or("この機器はまだ登録されていません")?;
+    let dev = settings.devices.get(&id).cloned().ok_or(mto_core::msg!(
+        "この機器はまだ登録されていません",
+        "This device isn’t set up yet"
+    ))?;
     let (full, albums) = ensure_library(&state, false).await?;
     check_route(&settings, &target, &id)?;
     let extra = lists::device_extra_tracks(&state, &dev);
@@ -1754,7 +1813,10 @@ async fn start_sync(
 ) -> Res<OutcomeView> {
     let skip_encode = skip_encode.unwrap_or(false);
     if state.syncing.swap(true, Ordering::SeqCst) {
-        return Err("ほかの同期が動いています".into());
+        return Err(mto_core::msg!(
+            "ほかの同期が動いています",
+            "Another sync is running"
+        ));
     }
     state.cancel.store(false, Ordering::SeqCst);
     let settings = state.snapshot();
@@ -1770,11 +1832,10 @@ async fn start_sync(
         (bool, bool),
     );
     let result: Res<Done> = async {
-        let dev = settings
-            .devices
-            .get(&id)
-            .cloned()
-            .ok_or("この機器はまだ登録されていません")?;
+        let dev = settings.devices.get(&id).cloned().ok_or(mto_core::msg!(
+            "この機器はまだ登録されていません",
+            "This device isn’t set up yet"
+        ))?;
         check_route(&settings, &target, &id)?;
         let (full, _) = ensure_library(&state, false).await?;
         let cancel = state.cancel.clone();
@@ -2216,8 +2277,9 @@ fn playlist_files(
         }
         let name = playlist::file_name(&p.name);
         if out.iter().any(|(w, _)| w.eq_ignore_ascii_case(&name)) {
-            problems.push(format!(
+            problems.push(mto_core::msg!(
                 "{}: 同じ名前のプレイリストがほかにあります",
+                "{}: another playlist has the same name",
                 p.name
             ));
             continue;
@@ -2278,7 +2340,10 @@ fn write_playlists(
         path.push(name.clone());
         let ours = old.iter().any(|o| o.eq_ignore_ascii_case(&name));
         if !ours && storage.exists(&path).unwrap_or(false) {
-            problems.push(format!("{name}: 同じ名前のファイルが機器にあります"));
+            problems.push(mto_core::msg!(
+                "{name}: 同じ名前のファイルが機器にあります",
+                "{name}: a file with the same name is on the device"
+            ));
             continue;
         }
         match storage.write_bytes(&path, &data) {
@@ -2367,6 +2432,7 @@ fn main() {
         .manage(cd::CdState::default())
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
+            set_language,
             cd::cd_search,
             set_song_included,
             set_library_extra,

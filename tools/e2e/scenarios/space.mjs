@@ -1,4 +1,4 @@
-// 空きが足りない機器。同期は押せず、「空きが足りません」と「同期の対象を変更…」が出る。
+// 空きが足りない機器。同期は押せず、「空き容量が足りません」と「同期の対象を変更…」が出る。
 import { check, freshApp, step } from "./lib.mjs";
 
 export default async function (t) {
@@ -14,7 +14,7 @@ export default async function (t) {
   });
 
   await step("空きが足りないと出て、同期は押せない", async () => {
-    await t.waitFor(`mto.has("空きが足りません")`, 15000);
+    await t.waitFor(`mto.has("空き容量が足りません")`, 15000);
     check(await t.evaluate(`mto.has("同期の対象を変更…")`), "「同期の対象を変更…」が出る");
     const songs = t.deviceFiles(DEV).filter((f) => /\.(flac|mp3)$/.test(f));
     check(songs.length === 0, "何も送らない", songs);

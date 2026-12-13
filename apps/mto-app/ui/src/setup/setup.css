@@ -1,0 +1,32 @@
+/* インストーラーの窓（640 × 440）。決まりはアプリと同じ（styles.css の頭）。
+   左に手順の名前を並べ（今の手順だけ明るく）、右に中身、右下にボタン。 */
+.su {
+  width: 640px; height: 440px; display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr) 72px;
+  grid-template-areas: "top top" "steps main" "steps foot";
+  background: var(--bg);
+}
+.su-top { grid-area: top; display: flex; align-items: center; justify-content: space-between; padding-left: 24px; }
+.su-top .logo { font-size: 20px; color: var(--text-2); }
+/* 窓の枠を付けていないので、上の帯で動かし、右端に最小化と閉じるを置く（アプリの .c-win と同じ）。 */
+.su-win { display: flex; align-self: stretch; }
+.su-win > button { width: 46px; height: 100%; display: grid; place-items: center; border: 0; padding: 0; background: transparent; color: var(--text-3); cursor: pointer; }
+.su-win > button:hover { background: var(--f1); color: var(--text); }
+.su-win > button.x:hover { background: #e5534b; color: var(--text); }
+.su-win > button:disabled { opacity: 0.4; cursor: not-allowed; background: transparent; }
+.su-steps { grid-area: steps; display: flex; flex-direction: column; gap: 12px; padding: 24px 0 0 24px; }
+.su-steps span { font-size: 15px; font-weight: 300; line-height: 23px; color: var(--text-3); }
+.su-steps span.past { color: var(--text-2); }
+.su-steps span.on { color: var(--text); font-weight: 400; }
+.su-main { grid-area: main; display: flex; flex-direction: column; gap: 16px; padding: 24px 40px 0 16px; min-height: 0; }
+.su-ver { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+.su-license { flex: 1; min-height: 0; overflow: auto; margin: 0; white-space: pre-wrap; font-family: inherit; user-select: text; }
+.su-opt { display: flex; flex-direction: column; gap: 8px; }
+.su-opt > .t-sub { padding-left: 26px; }
+.su-prog { height: 4px; margin-top: 8px; }
+.su-error { overflow-wrap: anywhere; user-select: text; }
+.su-foot { grid-area: foot; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 40px 0 16px; }
+/* ブラウザーで見るときは、窓の大きさの板を真ん中に置く（窓の中では窓いっぱい）。 */
+.su-page { min-height: 100%; display: grid; place-items: center; background: #050506; }
+html, body { overflow: hidden; }

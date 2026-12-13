@@ -279,7 +279,10 @@ fn read_tags(track: &mut Track) {
             track.channels = Some(ch);
             track.bit_depth = Some(1);
         }
-        track.tag_error = Some("DSD のタグ読み取りは未対応".into());
+        track.tag_error = Some(crate::msg!(
+            "DSD のタグの読み取りには対応していません",
+            "Reading DSD tags isn’t supported"
+        ));
         return;
     }
     let file = match lofty::read_from_path(&track.path) {

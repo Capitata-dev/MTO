@@ -3,8 +3,8 @@
 # check the draft on GitHub, then publish it by hand. The version in the tag
 # must match apps/mto-app/tauri.conf.json. Actions are pinned by commit, as in
 # checks.yml; the release is made with the gh command that the runner has.
-# FFmpeg and winusb-swap go into the installer through tauri.installer.conf.json,
-# so that an ordinary build still works without them.
+# The installer is our own setup program (apps/mto-setup) with the app, FFmpeg and
+# winusb-swap appended; scripts/build-setup.ps1 builds it.
 # The same release also carries the phone apps, MTO-Link.apk (Android 11 and later)
 # and MTO-Link-Retro.apk (Android 5.0 to 10): the PC app's QR codes point at
 # releases/latest/download/<those names>. They are signed with the keystore in the
@@ -52,10 +52,7 @@ jobs:
         run: cargo build --release --bin winusb-swap
       - name: Installer
         shell: pwsh
-        working-directory: apps/mto-app
-        run: |
-          npm ci --prefix ui
-          .\ui\node_modules\.bin\tauri.cmd build --config tauri.installer.conf.json
+        run: .\scripts\build-setup.ps1
       - name: Phone apps
         shell: pwsh
         working-directory: apps/mto-android
@@ -82,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = Get-ChildItem target/release/bundle/nsis/*.exe | ForEach-Object FullName
+          $files = Get-ChildItem target/setup/*.exe | ForEach-Object FullName
           if (-not $files) { throw "No installer was built" }
           $files = @($files) + "target/apk/MTO-Link.apk", "target/apk/MTO-Link-Retro.apk"
           gh release create $env:GITHUB_REF_NAME $files --draft --verify-tag --title "Music Take-Out $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes "Preview. See README for what it does and how to install."

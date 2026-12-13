@@ -1,0 +1,30 @@
+[package]
+name = "mto-setup"
+description = "Music Take-Out: the setup program (install, update, uninstall)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 配るのは mto-setup だけ。mto-setup-pack は、作った mto-setup の後ろにアプリ一式をつなげる道具。
+[[bin]]
+name = "mto-setup"
+path = "src/main.rs"
+# 管理者として動く印が付くので、テストはライブラリーの側に置く。
+test = false
+
+[[bin]]
+name = "mto-setup-pack"
+path = "src/pack.rs"
+
+[dependencies]
+brotli = "9.1.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+tao = "0.38.0"
+wry = "0.58.2"
+winreg = "0.56.0"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

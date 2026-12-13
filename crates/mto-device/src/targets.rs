@@ -150,7 +150,7 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
-                    "モバイル連携のスマホが見つかりません。スマホ連携で「エクスプローラーにモバイルデバイスを表示」をオンにしてください",
+                    mto_core::msg!("モバイル連携のスマホが見つかりません。スマホ連携で「エクスプローラーにモバイルデバイスを表示」をオンにしてください", "Phone Link phone not found. In Phone Link, turn on “Show mobile device in File Explorer”."),
                 )
             })?;
         return Ok(Box::new(crate::phonelink::PhoneLinkStorage::new(root)));
@@ -164,13 +164,19 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
-                    format!("ドライブ {letter} が見つかりません"),
+                    mto_core::msg!(
+                        "ドライブ {letter} が見つかりません",
+                        "Drive {letter} not found"
+                    ),
                 )
             })?;
         if vol.kind != msc::DriveKind::Removable {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "取り外せるドライブにだけ書きます",
+                mto_core::msg!(
+                    "取り外せるドライブにだけ書きます",
+                    "Only removable drives can be written to"
+                ),
             ));
         }
         let label = if vol.label.is_empty() {
@@ -189,7 +195,10 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
-                    "機器が見つかりません。つなぎ直してください",
+                    mto_core::msg!(
+                        "機器が見つかりません。再接続してください",
+                        "Device not found. Reconnect it."
+                    ),
                 )
             })?;
         let dev = mtp::Device::open(pnp).map_err(win)?;
@@ -198,7 +207,7 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
             .map_err(win)?
             .into_iter()
             .find(|s| s.object_id == storage_id)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」にしてください"))?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, mto_core::msg!("保存領域が見えません。画面ロックを解除し、USB を「ファイル転送」にしてください", "Can’t see the storage. Unlock the phone and set USB to “File transfer”.")))?;
         return Ok(Box::new(MtpStorage::new(
             dev,
             &storage,
@@ -207,7 +216,7 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("送り先の形が違います: {target}"),
+        mto_core::msg!("送り先の形が違います: {target}", "Invalid target: {target}"),
     ))
 }
 
@@ -282,7 +291,7 @@ fn open_test(folder: &str) -> io::Result<Box<dyn DeviceStorage>> {
     if !d.is_dir() || name.starts_with('_') {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("ドライブ {name} が見つかりません"),
+            mto_core::msg!("ドライブ {name} が見つかりません", "Drive {name} not found"),
         ));
     }
     Ok(Box::new(DriveStorage::at_folder(

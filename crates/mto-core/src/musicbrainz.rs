@@ -68,8 +68,14 @@ pub enum LookupError {
 impl std::fmt::Display for LookupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LookupError::Network(e) => write!(f, "MusicBrainz につながりません: {e}"),
-            LookupError::Format(e) => write!(f, "MusicBrainz の答えを読めません: {e}"),
+            LookupError::Network(e) => f.write_str(&crate::msg!(
+                "MusicBrainz に接続できません: {e}",
+                "Can’t reach MusicBrainz: {e}"
+            )),
+            LookupError::Format(e) => f.write_str(&crate::msg!(
+                "MusicBrainz の答えを読めません: {e}",
+                "Can’t read the MusicBrainz response: {e}"
+            )),
         }
     }
 }
@@ -216,7 +222,9 @@ pub fn add_details(r: &mut CdRelease) -> Result<(), LookupError> {
 
 /// 問い合わせる。混んでいる（503）ときは少し待って3回まで試す。
 fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, LookupError> {
-    request(url, query)?.ok_or_else(|| LookupError::Network("見つかりません（404）".into()))
+    request(url, query)?.ok_or_else(|| {
+        LookupError::Network(crate::msg!("見つかりません（404）", "Not found (404)"))
+    })
 }
 
 /// MusicBrainz の決まり（1 秒に 1 回まで）を守るための間隔。少し余裕をみる。
@@ -260,7 +268,10 @@ fn request(url: &str, query: &[(&str, &str)]) -> Result<Option<Value>, LookupErr
             Err(e) => return Err(LookupError::Network(e.to_string())),
         }
     }
-    Err(LookupError::Network("MusicBrainz が混んでいます".into()))
+    Err(LookupError::Network(crate::msg!(
+        "MusicBrainz が混んでいます",
+        "MusicBrainz is busy"
+    )))
 }
 
 /// リリースの答えから、詳しい情報を写す。

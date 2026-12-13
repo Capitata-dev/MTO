@@ -140,7 +140,6 @@ export function WaitCard({ wait, onGo, onSkip }: { wait: SyncWait | "skipped"; o
     return (
       <div className="ebox" role="status">
         <span className="hd"><Icon name="pause" className="dim3" />{t.linkSkip}</span>
-        <span className="t-sub">{t.linkUntilUnplug}</span>
         <div className="bt">
           <Button kind="primary" large onClick={onGo}>{t.linkSyncNow}</Button>
         </div>

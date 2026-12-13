@@ -190,7 +190,7 @@ pub async fn cd_info(
     drive: String,
 ) -> Res<DiscView> {
     if cd.ripping.load(Ordering::SeqCst) {
-        return Err("取り込み中です".into());
+        return Err(mto_core::msg!("取り込み中です", "Import in progress"));
     }
     let settings = state.snapshot();
     let library = settings.cd.dir.clone().or(settings.library.clone());
@@ -203,7 +203,7 @@ pub async fn cd_info(
         let reader = CdReader::open(&drive).map_err(err)?;
         let toc = match reader.read_toc() {
             Ok(t) => t,
-            Err(e) if e.to_string().contains("音楽の入っていない") => {
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
                 return Ok(DiscView::NoAudio);
             }
             Err(_) => return Ok(DiscView::NoDisc),
@@ -400,7 +400,10 @@ pub fn cd_tray(drive: String) -> Option<bool> {
 #[tauri::command(async)]
 pub fn cd_toggle_tray(cd: State<'_, CdState>, drive: String) -> Res<bool> {
     if cd.ripping.load(Ordering::SeqCst) {
-        return Err("取り込み中はトレーを開けません".into());
+        return Err(mto_core::msg!(
+            "取り込み中はトレーを開けません",
+            "Can’t open the tray while importing"
+        ));
     }
     let open = CdReader::tray_open(&drive).unwrap_or(false);
     let reader = CdReader::open(&drive).map_err(err)?;
@@ -437,12 +440,15 @@ pub async fn cd_rip(
         .dir
         .clone()
         .or(settings.library.clone())
-        .ok_or("ライブラリのフォルダを選んでください")?;
+        .ok_or(mto_core::msg!(
+            "ライブラリのフォルダーを選択してください",
+            "Choose a library folder"
+        ))?;
     let format = settings.cd.format;
     let covers = settings.cd.covers;
     let known = loaded_library(&state);
     if cd.ripping.swap(true, Ordering::SeqCst) {
-        return Err("取り込み中です".into());
+        return Err(mto_core::msg!("取り込み中です", "Import in progress"));
     }
     cd.cancel.store(false, Ordering::SeqCst);
     let looked = cd.last.lock().unwrap().clone();

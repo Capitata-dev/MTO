@@ -31,7 +31,7 @@ export default async function (t) {
   await step("準備：5 枚を機器に入れ、アルバムを選ぶ設定にし、プレイリストと手で選んだジャケットを作る", async () => {
     await freshApp(t);
     await registerDevice(t, DEV);
-    for (const label of ["すべてのアルバム", null, "ドラッグして入れたアルバム"]) {
+    for (const label of ["すべてのアルバム", null, "ドラッグして追加したアルバム"]) {
       if (label === null) {
         await t.waitFor(`mto.has("同期") && !mto.find("同期").disabled`, 10000);
         await t.evaluate(`mto.click("同期")`);

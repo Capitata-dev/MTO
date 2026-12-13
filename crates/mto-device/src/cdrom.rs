@@ -153,7 +153,12 @@ impl CdReader {
             .chars()
             .next()
             .filter(char::is_ascii_alphabetic)
-            .ok_or_else(|| io::Error::other(format!("ドライブ {drive} が分かりません")))?;
+            .ok_or_else(|| {
+                io::Error::other(mto_core::msg!(
+                    "ドライブ {drive} が分かりません",
+                    "Unknown drive {drive}"
+                ))
+            })?;
         let path = to_wide(&format!(r"\\.\{}:", letter.to_ascii_uppercase()));
         let handle = unsafe {
             CreateFileW(
@@ -193,8 +198,9 @@ impl CdReader {
         let mut raw = vec![0u8; std::mem::size_of::<CdromToc>()];
         self.ioctl(IOCTL_CDROM_READ_TOC, &[], &mut raw)
             .map_err(|e| {
-                io::Error::other(format!(
-                    "CD の目次を読めません（盤が入っていないかもしれません）: {e}"
+                io::Error::other(mto_core::msg!(
+                    "CD の目次を読めません（盤が入っていないかもしれません）: {e}",
+                    "Can’t read the CD’s table of contents (no disc?): {e}"
                 ))
             })?;
         // SAFETY: CdromToc は u8 だけでできていて、どのバイト列でも正しい値になる。
@@ -213,8 +219,13 @@ impl CdReader {
             })
             .collect();
         let lead_out = lba(&toc.tracks[count.min(99)]);
-        Toc::from_entries(&entries, lead_out)
-            .ok_or_else(|| io::Error::other("音楽の入っていない CD です"))
+        // 音楽の入っていない CD は Unsupported で返す（呼ぶ側は文ではなく種類で見分ける）。
+        Toc::from_entries(&entries, lead_out).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                mto_core::msg!("音楽の入っていない CD です", "No audio tracks on this CD"),
+            )
+        })
     }
 
     /// トレーを開く。
@@ -316,8 +327,9 @@ impl SectorSource for CdReader {
         let want = count as usize * SECTOR_BYTES;
         let got = self.ioctl(IOCTL_CDROM_RAW_READ, input, &mut buf[..want])? as usize;
         if got != want {
-            return Err(io::Error::other(format!(
-                "{want} バイトのはずが {got} バイトしか読めませんでした"
+            return Err(io::Error::other(mto_core::msg!(
+                "{want} バイトのはずが {got} バイトしか読めませんでした",
+                "Read only {got} of {want} bytes"
             )));
         }
         Ok(())

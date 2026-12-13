@@ -142,9 +142,10 @@ pub fn spawn(shared: Arc<Shared>, cons: HeapCons<f32>) -> Res<()> {
 
 fn open_shared(rate: Option<u32>, shared: Arc<Shared>, cons: Cons) -> Res<(cpal::Stream, u32)> {
     let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or("音を出す機器が見つかりません")?;
+    let device = host.default_output_device().ok_or(mto_core::msg!(
+        "音を出す機器が見つかりません",
+        "No audio output device found"
+    ))?;
     let mut supported = device.default_output_config().map_err(err)?;
     // 周波数を指定されたら、機器が受けられるときだけ使う（共有モードでは Windows の設定の周波数だけのことが多い）。
     if let Some(r) = rate
@@ -177,7 +178,10 @@ fn open_shared(rate: Option<u32>, shared: Arc<Shared>, cons: Cons) -> Res<(cpal:
         cpal::SampleFormat::I16 => build::<i16>(&device, &config, cons, shared),
         cpal::SampleFormat::I32 => build::<i32>(&device, &config, cons, shared),
         cpal::SampleFormat::U16 => build::<u16>(&device, &config, cons, shared),
-        f => Err(format!("この出力の形式には対応していません: {f}")),
+        f => Err(mto_core::msg!(
+            "この出力の形式には対応していません: {f}",
+            "Unsupported output format: {f}"
+        )),
     }?;
     stream.play().map_err(err)?;
     Ok((stream, rate))
@@ -294,7 +298,10 @@ mod exclusive {
                     }
                 }
             }
-            let (format, sample, rate) = chosen.ok_or("機器が受けられる形がありません")?;
+            let (format, sample, rate) = chosen.ok_or(mto_core::msg!(
+                "機器が受けられる形がありません",
+                "The device accepts no supported format"
+            ))?;
             let (_, min) = client.get_device_period().map_err(s)?;
             // 10 ミリ秒くらい（機器の最小より短くはしない）。
             let period = client

@@ -47,7 +47,10 @@ fn pick<'a>(
         Some(key) => albums
             .iter()
             .find(|a| &a.key == key)
-            .ok_or("アルバムが見つかりません")?
+            .ok_or(mto_core::msg!(
+                "アルバムが見つかりません",
+                "Album not found"
+            ))?
             .track_indexes
             .iter()
             .map(|&i| &lib.tracks[i])
@@ -59,7 +62,7 @@ fn pick<'a>(
             .collect(),
     };
     if ts.is_empty() {
-        return Err("曲が見つかりません".into());
+        return Err(mto_core::msg!("曲が見つかりません", "Song not found"));
     }
     Ok(ts)
 }
@@ -138,13 +141,19 @@ pub async fn props_save(
     changes: BTreeMap<String, String>,
 ) -> Res<()> {
     if state.syncing.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("同期中はタグを書き換えられません".into());
+        return Err(mto_core::msg!(
+            "同期中はタグを書き換えられません",
+            "Can’t edit tags while syncing"
+        ));
     }
     let (lib, albums): (Arc<Library>, _) = ensure_library(&state, false).await?;
     blocking(move || {
         let ts = pick(&lib, &albums, &album, &ids)?;
         if !ts.iter().all(|t| props::editable(t.format)) {
-            return Err("WAV と AIFF のタグは書き換えられません".into());
+            return Err(mto_core::msg!(
+                "WAV と AIFF のタグは書き換えられません",
+                "WAV and AIFF tags can’t be changed"
+            ));
         }
         for t in ts {
             props::write(&t.path, &changes).map_err(|e| format!("{}: {e}", t.path.display()))?;

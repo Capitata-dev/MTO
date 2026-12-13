@@ -256,7 +256,10 @@ fn positions(lib: &Library) -> HashMap<String, usize> {
 
 async fn summary_of(state: &AppState, lib: &Arc<Library>, id: &str) -> Res<PlaylistSummary> {
     let store = state.playlists.lock().unwrap();
-    let p = store.get(id).ok_or("プレイリストが見つかりません")?;
+    let p = store.get(id).ok_or(mto_core::msg!(
+        "プレイリストが見つかりません",
+        "Playlist not found"
+    ))?;
     Ok(summarize(p, lib, &positions(lib)))
 }
 
@@ -295,7 +298,10 @@ pub async fn playlist_tracks(state: State<'_, AppState>, id: String) -> Res<Vec<
         .unwrap()
         .get(&id)
         .map(|p| p.tracks().to_vec())
-        .ok_or("プレイリストが見つかりません")?;
+        .ok_or(mto_core::msg!(
+            "プレイリストが見つかりません",
+            "Playlist not found"
+        ))?;
     blocking(move || {
         let pos = positions(&lib);
         Ok(ids
@@ -309,7 +315,7 @@ pub async fn playlist_tracks(state: State<'_, AppState>, id: String) -> Res<Vec<
 
 fn check_name(name: &str) -> Res<()> {
     if name.trim().is_empty() {
-        return Err("名前を入れてください".into());
+        return Err(mto_core::msg!("名前を入力してください", "Enter a name"));
     }
     Ok(())
 }
@@ -341,7 +347,10 @@ pub async fn playlist_set_tracks(
     let mut ok = false;
     state.update_playlists(|s| ok = s.set_tracks(&id, ids, now_secs()))?;
     if !ok {
-        return Err("自分で作ったプレイリストだけ曲を変えられます".into());
+        return Err(mto_core::msg!(
+            "自分で作ったプレイリストだけ曲を変えられます",
+            "Only your own playlists can be edited"
+        ));
     }
     summary_of(&state, &lib, &id).await
 }
@@ -410,7 +419,10 @@ pub async fn playlist_add(
         }
     })?;
     if !ok {
-        return Err("自分で作ったプレイリストだけ曲を足せます".into());
+        return Err(mto_core::msg!(
+            "自分で作ったプレイリストだけ曲を足せます",
+            "Songs can be added only to your own playlists"
+        ));
     }
     summary_of(&state, &lib, &id).await
 }

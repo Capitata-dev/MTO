@@ -20,7 +20,7 @@
     <string name="connected">Connected</string>
     <string name="seconds_to_start">s until sync starts</string>
     <string name="skip">Skip this time</string>
-    <string name="skipped_state">Skipped · until you unplug</string>
+    <string name="skipped_state">Skipped this time</string>
     <string name="sync_now">Sync now</string>
 
     <string name="syncing">Syncing</string>
@@ -29,7 +29,7 @@
     <string name="cancel">Cancel</string>
 
     <string name="consent_state">Permission needed</string>
-    <string name="consent_label">Songs added another way</string>
+    <string name="consent_label">Songs added elsewhere</string>
     <string name="consent_detail">Replace %1$d · Delete %2$d</string>
     <string name="consent_button">Review…</string>
 
@@ -83,7 +83,7 @@
     <string name="n_canceled_text">%1$d of %2$d songs sent</string>
     <string name="n_connected">Connected to %1$s</string>
     <string name="pair_state">Pairing</string>
-    <string name="pair_hint">Enter the number shown on the PC</string>
+    <string name="pair_hint">Enter the number shown on your PC</string>
     <string name="pair_wrong">Wrong number</string>
     <string name="pair_cancel">Cancel</string>
     <string name="n_pair_title">Pair with %1$s</string>

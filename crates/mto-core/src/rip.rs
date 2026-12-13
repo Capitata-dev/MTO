@@ -324,7 +324,10 @@ impl FlacWriter {
         });
         let enc = unsafe { FLAC__stream_encoder_new() };
         if enc.is_null() {
-            return Err(io::Error::other("FLAC の書き出しを始められません"));
+            return Err(io::Error::other(crate::msg!(
+                "FLAC の書き出しを始められません",
+                "Can’t start FLAC encoding"
+            )));
         }
         let mut w = FlacWriter {
             enc,
@@ -344,7 +347,10 @@ impl FlacWriter {
                 && FLAC__stream_encoder_set_total_samples_estimate(enc, total_frames) != 0
         };
         if !ok {
-            return Err(io::Error::other("FLAC の設定に失敗しました"));
+            return Err(io::Error::other(crate::msg!(
+                "FLAC の設定に失敗しました",
+                "FLAC setup failed"
+            )));
         }
         let data = &mut *w.sink as *mut Sink as *mut c_void;
         let status = unsafe {
@@ -358,8 +364,9 @@ impl FlacWriter {
             )
         };
         if status != FLAC__STREAM_ENCODER_INIT_STATUS_OK {
-            return Err(io::Error::other(format!(
-                "FLAC の書き出しを始められません（{status}）"
+            return Err(io::Error::other(crate::msg!(
+                "FLAC の書き出しを始められません（{status}）",
+                "Can’t start FLAC encoding ({status})"
             )));
         }
         Ok(w)
@@ -379,7 +386,7 @@ impl FlacWriter {
             FLAC__stream_encoder_process_interleaved(self.enc, self.samples.as_ptr(), frames)
         };
         if ok == 0 {
-            return Err(self.error("FLAC に書けません"));
+            return Err(self.error(&crate::msg!("FLAC に書けません", "Can’t write FLAC")));
         }
         Ok(())
     }
@@ -389,7 +396,10 @@ impl FlacWriter {
         let ok = unsafe { FLAC__stream_encoder_finish(self.enc) };
         self.finished = true;
         if ok == 0 {
-            return Err(self.error("FLAC を書き終えられません"));
+            return Err(self.error(&crate::msg!(
+                "FLAC を書き終えられません",
+                "Can’t finish writing FLAC"
+            )));
         }
         self.sink.out.flush()?;
         drop(std::mem::replace(
@@ -405,7 +415,10 @@ impl FlacWriter {
             return e;
         }
         let state = unsafe { FLAC__stream_encoder_get_state(self.enc) };
-        io::Error::other(format!("{what}（libFLAC の状態 {state}）"))
+        io::Error::other(crate::msg!(
+            "{what}（libFLAC の状態 {state}）",
+            "{what} (libFLAC state {state})"
+        ))
     }
 }
 
@@ -437,14 +450,11 @@ pub struct Unreadable {
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = self.seconds as u32;
-        write!(
-            f,
-            "{} 曲目の {}:{:02} 付近を読めません: {}",
-            self.track,
-            s / 60,
-            s % 60,
-            self.detail
-        )
+        let (track, m, ss, detail) = (self.track, s / 60, s % 60, &self.detail);
+        f.write_str(&crate::msg!(
+            "{track} 曲目の {m}:{ss:02} 付近を読めません: {detail}",
+            "Can’t read track {track} near {m}:{ss:02}: {detail}"
+        ))
     }
 }
 
@@ -479,16 +489,22 @@ pub fn rip_track(
     progress: &mut dyn FnMut(u32, u32),
 ) -> io::Result<PathBuf> {
     use crate::discid::{SAMPLES_PER_SECTOR, SECTOR_BYTES};
-    let (start, end) = toc
-        .track_range(number)
-        .ok_or_else(|| io::Error::other(format!("{number} 曲目はありません")))?;
+    let (start, end) = toc.track_range(number).ok_or_else(|| {
+        io::Error::other(crate::msg!(
+            "{number} 曲目はありません",
+            "No track {number}"
+        ))
+    })?;
     let total = end - start;
     let mut w = AnyWriter::create(target, total as u64 * SAMPLES_PER_SECTOR as u64)?;
     let mut buf = vec![0u8; CHUNK_SECTORS as usize * SECTOR_BYTES];
     let mut lba = start;
     while lba < end {
         if cancel() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "中断しました"));
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                crate::msg!("中断しました", "Interrupted"),
+            ));
         }
         let n = CHUNK_SECTORS.min(end - lba);
         let bytes = n as usize * SECTOR_BYTES;

@@ -196,6 +196,7 @@ export interface PreviewView { tracks: number; duration_ms: number; songs: SongR
 export interface AutoSettings { name: string; rule: AutoRule; size: number; refresh: Refresh; excludePrevious: boolean }
 
 export const api = {
+  setLanguage: (english: boolean) => invoke<void>("set_language", { english }),
   playlists: () => invoke<PlaylistSummary[]>("playlists_list"),
   librarySongs: () => invoke<SongPage>("library_songs"),
   playlistTracks: (id: string) => invoke<SongRow[]>("playlist_tracks", { id }),

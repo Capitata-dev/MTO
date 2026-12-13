@@ -66,8 +66,8 @@ export default async function (t) {
     await t.rightClick("header .search input");
     await t.waitFor(`mto.has("[role=menu]")`, 3000);
     const items = await t.evaluate(`[...document.querySelectorAll("[role=menuitem]")].map((x) => x.innerText.split("\\n")[0].trim())`);
-    check(JSON.stringify(items) === JSON.stringify(["切り取り", "コピー", "貼り付け", "すべて選ぶ"]), "編集のメニュー", items);
-    await t.evaluate(`mto.click("すべて選ぶ")`);
+    check(JSON.stringify(items) === JSON.stringify(["切り取り", "コピー", "貼り付け", "すべて選択"]), "編集のメニュー", items);
+    await t.evaluate(`mto.click("すべて選択")`);
     const sel = await t.evaluate(`(() => { const i = document.querySelector("header .search input"); return i.selectionEnd - i.selectionStart; })()`);
     check(sel === 3, "すべて選ばれた", sel);
     await t.evaluate(`mto.type("ライブラリを検索", "")`);
