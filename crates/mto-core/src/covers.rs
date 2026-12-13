@@ -134,6 +134,15 @@ impl CoverCache {
         self.dir.join("custom").join(format!("{k:016x}.jpg"))
     }
 
+    /// 差し替えたジャケットを、移ったフォルダーに付け替える。
+    pub fn move_custom(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let (a, b) = (self.custom_path(from), self.custom_path(to));
+        if a.exists() && !b.exists() {
+            std::fs::rename(a, b)?;
+        }
+        Ok(())
+    }
+
     /// フォルダーのジャケットを差し替える（画像は 600px の JPEG にして持つ）。
     pub fn set_custom(&self, folder: &Path, image: &[u8]) -> io::Result<()> {
         let jpg = thumbnail_jpeg(image, 600).ok_or_else(|| io::Error::other("画像を読めません"))?;

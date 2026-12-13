@@ -119,6 +119,7 @@ mod tests {
             tag_error: None,
             extra: ExtraTags::default(),
             tags_repaired: false,
+            key: None,
         };
         let mut lib = Library {
             root: PathBuf::from("C:/m"),

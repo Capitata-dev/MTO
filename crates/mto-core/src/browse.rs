@@ -353,6 +353,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             tags_repaired: false,
+            key: None,
         }
     }
 

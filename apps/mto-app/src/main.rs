@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cd;
+mod ids;
 mod link;
 mod lists;
 mod newsongs;
@@ -97,6 +98,8 @@ struct AppState {
     playlists: Mutex<PlaylistStore>,
     /// 今つながっている登録済みの機器の ID（つながったばかりの機器を見分けるため）。
     connected: Mutex<HashSet<String>>,
+    /// 曲とアルバムの MTO ID（`identity.json`）。
+    ids: Arc<Mutex<ids::Ids>>,
 }
 
 impl AppState {
@@ -107,14 +110,26 @@ impl AppState {
     fn update(&self, f: impl FnOnce(&mut Settings)) -> Res<Settings> {
         let mut s = self.settings.lock().unwrap();
         f(&mut s);
-        s.save_to(&self.settings_path).map_err(err)?;
+        // ファイルには、アルバムを MTO ID で書く。
+        self.ids
+            .lock()
+            .unwrap()
+            .settings_to_disk(&s)
+            .save_to(&self.settings_path)
+            .map_err(err)?;
         Ok(s.clone())
     }
 
     fn update_playlists(&self, f: impl FnOnce(&mut PlaylistStore)) -> Res<()> {
         let mut s = self.playlists.lock().unwrap();
         f(&mut s);
-        s.save_to(&self.playlists_path).map_err(err)
+        // ファイルには、曲を MTO ID で書く。
+        self.ids
+            .lock()
+            .unwrap()
+            .playlists_to_disk(&s)
+            .save_to(&self.playlists_path)
+            .map_err(err)
     }
 
     fn cached_library(&self) -> Option<(Arc<Library>, Arc<Vec<AlbumInfo>>)> {
@@ -161,9 +176,8 @@ async fn ensure_library_with(
     let extras = settings.library_extra.clone();
     // 前に読んだもの（このプロセスで読んだもの、なければ控え）。
     let prev = state.cached_library().map(|(l, _)| l);
-    let own = state.own_files.clone();
     let r = root.clone();
-    let (lib, albums, added) = blocking(move || {
+    let (lib, had_prev) = blocking(move || {
         let root_path = Path::new(&r);
         let cache_path = library_cache::default_path();
         // 控えはファイルのタグのまま（アプリの中だけの情報を重ねる前）。読み直しで使い回すのはこちら。
@@ -179,8 +193,7 @@ async fn ensure_library_with(
             l.tracks
                 .retain(|t| roots.iter().any(|x| t.path.starts_with(x)));
             ov.apply(&mut l);
-            let albums = l.albums();
-            return Ok((Arc::new(l), Arc::new(albums), Vec::new()));
+            return Ok((l, true));
         }
         if !root_path.is_dir() {
             return Err(format!("フォルダーが見つかりません: {r}"));
@@ -217,29 +230,38 @@ async fn ensure_library_with(
             let prefix = library::folder_prefix(x, &lib.top_names());
             lib.add_folder(other, &prefix);
         }
-        // 前に読んだときになかった曲（増えた曲の確認に使う）。初めて読むときは数えない。
-        let added: Vec<String> = match &prev {
-            Some(p) => {
-                let old: std::collections::HashSet<&Path> =
-                    p.tracks.iter().map(|t| t.path.as_path()).collect();
-                let own = own.lock().unwrap();
-                lib.tracks
-                    .iter()
-                    .filter(|t| !old.contains(t.path.as_path()) && !own.contains(&t.path))
-                    .map(rel_key)
-                    .collect()
-            }
-            None => Vec::new(),
-        };
         if let Err(e) = library_cache::save(&lib, &cache_path) {
             eprintln!("ライブラリの控えを書けません: {e}");
         }
         // アプリの中だけの情報は、控えを書いたあとで重ねる（控えはファイルのタグのまま）。
         ov.apply(&mut lib);
-        let albums = lib.albums();
-        Ok((Arc::new(lib), Arc::new(albums), added))
+        Ok((lib, prev.is_some()))
     })
     .await?;
+    // 曲とアルバムを MTO ID に結び付ける（docs/identity.md）。
+    let ids = state.ids.clone();
+    let own = state.own_files.clone();
+    let (lib, albums, added, moved, renamed) = blocking(move || {
+        let mut ids = ids.lock().unwrap();
+        let first = ids.map.tracks.is_empty() || !had_prev;
+        let r = ids.reconcile(&lib);
+        // 新しく MTO ID を付けた曲が「増えた曲」。移っただけの曲は入らない。初めて読むときは数えない。
+        let own = own.lock().unwrap();
+        let added: Vec<String> = if first {
+            Vec::new()
+        } else {
+            r.new_tracks
+                .iter()
+                .map(|&i| &lib.tracks[i])
+                .filter(|t| !own.contains(&t.path))
+                .map(rel_key)
+                .collect()
+        };
+        let albums = lib.albums();
+        Ok((Arc::new(lib), Arc::new(albums), added, r.moved, r.renamed))
+    })
+    .await?;
+    follow_moves(state, &lib, &moved, &renamed)?;
     if !added.is_empty() {
         let mut a = state.added.lock().unwrap();
         for id in added {
@@ -254,6 +276,56 @@ async fn ensure_library_with(
         albums: albums.clone(),
     });
     Ok((lib, albums))
+}
+
+/// 場所が変わった曲と、名前が変わったアルバムに、記録を付け替える。
+fn follow_moves(
+    state: &AppState,
+    lib: &Library,
+    moved: &[(String, String)],
+    renamed: &[(String, String)],
+) -> Res<()> {
+    if !moved.is_empty() {
+        let m: HashMap<&str, &str> = moved
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        state.update_playlists(|p| p.map_tracks(|t| m.get(t).map(|s| s.to_string())))?;
+        {
+            let mut a = state.added.lock().unwrap();
+            for x in a.iter_mut() {
+                if let Some(n) = m.get(x.as_str()) {
+                    *x = n.to_string();
+                }
+            }
+        }
+        // 差し替えたジャケットは、フォルダーごとに付け替える。
+        if let Some(c) = &state.covers {
+            let dirs: HashSet<(PathBuf, PathBuf)> = moved
+                .iter()
+                .filter_map(|(a, b)| {
+                    let dir = |r: &str| {
+                        let r = r.replace('/', std::path::MAIN_SEPARATOR_STR);
+                        lib.root.join(r).parent().map(Path::to_path_buf)
+                    };
+                    Some((dir(a)?, dir(b)?)).filter(|(x, y)| x != y)
+                })
+                .collect();
+            for (a, b) in dirs {
+                if let Err(e) = c.move_custom(&a, &b) {
+                    eprintln!("ジャケットを付け替えられません: {e}");
+                }
+            }
+        }
+    }
+    if !renamed.is_empty() {
+        let m: HashMap<&str, &str> = renamed
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        state.update(|s| s.map_albums(|a| m.get(a).map(|s| s.to_string())))?;
+    }
+    Ok(())
 }
 
 // ---- 設定 ----
@@ -2238,9 +2310,12 @@ fn write_playlists(
 
 fn main() {
     let settings_path = Settings::default_path();
-    let settings = Settings::load_from(&settings_path).unwrap_or_default();
+    let ids = ids::Ids::load();
+    let mut settings = Settings::load_from(&settings_path).unwrap_or_default();
+    ids.settings_from_disk(&mut settings);
     let playlists_path = PlaylistStore::default_path();
-    let playlists = PlaylistStore::load_from(&playlists_path).unwrap_or_default();
+    let mut playlists = PlaylistStore::load_from(&playlists_path).unwrap_or_default();
+    ids.playlists_from_disk(&mut playlists);
     let covers = CoverCache::new(covers::default_dir(), 360)
         .ok()
         .map(Arc::new);
@@ -2287,6 +2362,7 @@ fn main() {
             playlists_path,
             playlists: Mutex::new(playlists),
             connected: Mutex::new(HashSet::new()),
+            ids: Arc::new(Mutex::new(ids)),
         })
         .manage(cd::CdState::default())
         .manage(player::PlayerState::default())

@@ -10,7 +10,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const VERSION: u32 = 1;
+/// 2: 曲の手がかりと MusicBrainz のリリースの ID を足した（1 の控えは使わず、タグを読み直す）。
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct CachedTrack {
@@ -43,6 +44,10 @@ struct CachedTrack {
     mood: Option<String>,
     info_encoding: Option<String>,
     tags_repaired: bool,
+    #[serde(default)]
+    mb_release: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +93,8 @@ fn to_cached(t: &Track) -> CachedTrack {
         mood: t.extra.mood.clone(),
         info_encoding: t.extra.info_encoding.map(str::to_string),
         tags_repaired: t.tags_repaired,
+        mb_release: t.extra.mb_release.clone(),
+        key: t.key.clone(),
     }
 }
 
@@ -128,8 +135,10 @@ fn from_cached(c: CachedTrack, root: &Path) -> Track {
                 .info_encoding
                 .and_then(|e| encoding_rs::Encoding::for_label(e.as_bytes()))
                 .map(|e| e.name()),
+            mb_release: c.mb_release,
         },
         tags_repaired: c.tags_repaired,
+        key: c.key,
     }
 }
 
@@ -200,6 +209,7 @@ mod tests {
             tag_error: None,
             extra: ExtraTags::default(),
             tags_repaired: false,
+            key: None,
         };
         t.tags.title = Some("x".into());
         t.extra.info_encoding = Some("Shift_JIS");
