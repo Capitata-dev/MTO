@@ -47,6 +47,9 @@ export interface NewSongs { root: string; albums: NewAlbum[]; songs: number; dis
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
+/** folder: 当てはめたときにアルバムが入るフォルダー。 */
+export interface MatchCandidate extends AlbumCandidate { folder: string }
+export interface AlbumMatch { files: ReviewFile[]; candidates: MatchCandidate[]; lookup_error: string | null }
 /** lookup_error: MusicBrainz に問い合わせられなかった（曲の一覧は出せる）。 */
 export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[]; lookup_error: string | null }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
@@ -293,8 +296,8 @@ export const api = {
   applyCandidate: (folder: string, releaseId: string) => invoke<NewSongs>("apply_candidate", { folder, releaseId }),
   dismissNewSongs: () => invoke<void>("dismiss_new_songs"),
   setAlbumImage: (key: string, path: string) => invoke<void>("set_album_image", { key, path }),
-  albumCandidates: (key: string, query: string | null) => invoke<AlbumCandidate[]>("album_candidates", { key, query }),
-  setAlbumCoverFrom: (key: string, releaseId: string) => invoke<void>("set_album_cover_from", { key, releaseId }),
+  albumMatch: (key: string, query: string | null) => invoke<AlbumMatch>("album_match", { key, query }),
+  albumApply: (key: string, releaseId: string) => invoke<void>("album_apply", { key, releaseId }),
   setFavorite: (id: string, on: boolean, name: string) => invoke<string[]>("set_favorite", { id, on, name }),
   mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),

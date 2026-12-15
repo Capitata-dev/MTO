@@ -1,9 +1,9 @@
 // 曲の情報・アルバムの情報。タブは使わず 1 列に並べる（NewSongInfo の板）：ジャケット、項目、並べ替え用の名前と ID、ファイル。
 // 1曲・アルバム全体のどちらでも開く。曲ごとに値が違う項目は「（複数の値）」と出し、触らなければそのまま残す。
-import { useEffect, useState } from "react";
-import { api, type AlbumCandidate, type PropsView } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, type AlbumMatch, type PropsView } from "./api";
 import { coverChanged } from "./Library";
-import { Candidate } from "./NewSongsReview";
+import { Candidate, TrackMap, matched } from "./NewSongsReview";
 import { openDialog } from "./host";
 import { bytesText, duration, when } from "./format";
 import { Button, Dialog, Disclosure, Message } from "./ui";
@@ -28,7 +28,7 @@ const MORE: [string, string][] = [
   ["mb_recording", t.fMbRecording],
 ];
 
-export function PropsDialog(props: { album: string | null; ids: string[]; title: string; onClose: () => void; onSaved: () => void }) {
+export function PropsDialog(props: { album: string | null; ids: string[]; title: string; onClose: () => void; onSaved: (moved?: { title: string; artist: string }) => void }) {
   const [view, setView] = useState<PropsView | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [cover, setCover] = useState<string | null>(null);
@@ -44,7 +44,6 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
   }, [view?.album_key]);
 
   // ジャケットの差し替え（アルバムのときだけ）。
-  const [cands, setCands] = useState<AlbumCandidate[] | null>(null);
   const [coverBusy, setCoverBusy] = useState(false);
   const coverDone = async (key: string) => {
     setCover(await api.albumCover(key));
@@ -63,7 +62,6 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       setCoverBusy(false);
     }
   };
-  const findOnMb = () => withCover(async (key) => setCands(await api.albumCandidates(key, null)));
   const chooseImage = () =>
     withCover(async (key) => {
       const f = await openDialog({ multiple: false, directory: false, filters: [{ name: t.propsCover, extensions: ["jpg", "jpeg", "png", "webp", "bmp", "gif"] }] });
@@ -71,12 +69,8 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       await api.setAlbumImage(key, f);
       await coverDone(key);
     });
-  const pickCand = (c: AlbumCandidate) =>
-    withCover(async (key) => {
-      await api.setAlbumCoverFrom(key, c.release_id);
-      setCands(null);
-      await coverDone(key);
-    });
+  // MusicBrainz で照合（アルバムのときだけ）。開いているあいだは、項目の代わりに候補を出す。
+  const [mb, setMb] = useState(false);
 
   const readOnly = !view?.editable || busy;
   const value = (k: string) => edits[k] ?? view?.values[k] ?? "";
@@ -122,8 +116,23 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
     }
   };
 
-  const f = view?.file;
   const sub = view && view.count > 1 ? `${props.title} · ${t.songsN(String(view.count))}` : props.title;
+  if (mb && view?.album_key)
+    return (
+      <MbMatch
+        albumKey={view.album_key}
+        title={props.title}
+        sub={sub}
+        onBack={() => setMb(false)}
+        onClose={props.onClose}
+        onApplied={(moved) => {
+          props.onSaved(moved);
+          props.onClose();
+        }}
+      />
+    );
+
+  const f = view?.file;
 
   return (
     <Dialog
@@ -134,7 +143,7 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       onClose={props.onClose}
       foot={
         <>
-          <span />
+          {view?.album_key && view.editable ? <Button kind="text" className="dim2" onClick={() => setMb(true)}>{t.mbMatch}</Button> : <span />}
           <div className="h8">
             <Button large className="w1" onClick={props.onClose}>{t.cancel}</Button>
             <Button kind="primary" large className="w1" disabled={readOnly || changed.length === 0} onClick={save}>{t.save}</Button>
@@ -148,14 +157,8 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
           <div className="v16" style={{ gap: 8 }}>
             {cover ? <img src={cover} alt={t.propsCover} style={{ width: 160, height: 160, objectFit: "cover", display: "block" }} /> : <span className="t-sub mute">—</span>}
             <span className="cvb">
-              <Button disabled={coverBusy} onClick={() => void findOnMb()}>{t.findOnMb}</Button>
               <Button disabled={coverBusy} onClick={() => void chooseImage()}>{t.chooseImage}</Button>
             </span>
-            {cands && (
-              <div className="cand" role="listbox" aria-label={t.findOnMb}>
-                {cands.map((c) => <Candidate key={c.release_id} c={c} on={false} onClick={() => void pickCand(c)} />)}
-              </div>
-            )}
           </div>
         )}
         {view && (
@@ -201,6 +204,107 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       </div>
       {view && !view.editable && <Message icon="info">{t.wavReadOnly}</Message>}
       {error && <Message error>{error}</Message>}
+    </Dialog>
+  );
+}
+
+/** MusicBrainz の候補を選び、曲名・アルバム名などをファイルに書いて、標準の並べ方のフォルダーへ移す。 */
+function MbMatch(p: { albumKey: string; title: string; sub: string; onBack: () => void; onClose: () => void; onApplied: (moved: { title: string; artist: string }) => void }) {
+  const [m, setM] = useState<AlbumMatch | null>(null);
+  const [sel, setSel] = useState(0);
+  const [query, setQuery] = useState(p.title);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // 問い合わせは数秒かかり、重なることもある。最後に頼んだものの答えだけを使う。
+  const seq = useRef(0);
+
+  const load = (q: string | null) => {
+    const n = ++seq.current;
+    setLoading(true);
+    setError(null);
+    api.albumMatch(p.albumKey, q).then(
+      (r) => {
+        if (n !== seq.current) return;
+        setM(r);
+        setError(r.lookup_error);
+        const best = r.candidates.reduce((b, c, i) => (matched(r, c) > matched(r, r.candidates[b]) ? i : b), 0);
+        setSel(best);
+        setLoading(false);
+      },
+      (e) => {
+        if (n !== seq.current) return;
+        setError(String(e));
+        setLoading(false);
+      },
+    );
+  };
+  useEffect(() => load(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cand = loading ? undefined : m?.candidates[sel];
+  const fits = !!cand && !!m && cand.tracks.length === m.files.length;
+  const errorText = error && (error.includes("MusicBrainz") ? t.mbOffline : error);
+
+  const apply = async () => {
+    if (!cand) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.albumApply(p.albumKey, cand.release_id);
+      coverChanged.dispatchEvent(new CustomEvent("change", { detail: p.albumKey }));
+      p.onApplied({ title: cand.title, artist: cand.artist });
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={t.mbMatch}
+      sub={p.sub}
+      width={600}
+      busy={busy}
+      onClose={p.onClose}
+      foot={
+        <>
+          <span />
+          <div className="h8">
+            <Button large className="w1" disabled={busy} onClick={p.onBack}>{t.back}</Button>
+            <Button kind="primary" large className="w1" disabled={!fits || busy} onClick={() => void apply()}>{t.apply}</Button>
+          </div>
+        </>
+      }
+    >
+      <div className="mbm">
+        <input
+          className="c-input"
+          value={query}
+          aria-label={t.searchMore}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && load(query.trim() || null)}
+        />
+        <div className="cand" role="listbox" aria-label={t.candidates}>
+          {loading && <span className="t-sub">…</span>}
+          {!loading && m?.candidates.map((c, i) => (
+            <Candidate key={c.release_id} c={c} on={i === sel} right={t.candSongs(matched(m, c), c.track_count)} onClick={() => setSel(i)} />
+          ))}
+          {!loading && !error && m?.candidates.length === 0 && <span className="t-sub">{t.noCandidates}</span>}
+        </div>
+        {m && <TrackMap files={m.files} cand={cand} />}
+        {cand && (
+          <dl className="kvd">
+            <dt>{t.moveTo}</dt>
+            <dd style={{ wordBreak: "break-all", userSelect: "text" }}>{cand.folder}</dd>
+          </dl>
+        )}
+      </div>
+      {errorText && (
+        <Message error>
+          {errorText}{" "}
+          {!busy && <button type="button" className="c-btn text dim2" onClick={() => load(query.trim() || null)}>{t.tryAgain}</button>}
+        </Message>
+      )}
     </Dialog>
   );
 }

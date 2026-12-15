@@ -1428,7 +1428,16 @@ export function App() {
           ids={propsOf.ids}
           title={propsOf.title}
           onClose={() => setPropsOf(null)}
-          onSaved={() => void loadLibrary(true)}
+          onSaved={(moved) => {
+            const old = propsOf.album;
+            void loadLibrary(true).then(async (ok) => {
+              // 照合でアルバムの名前が変わったら、開いているアルバムの画面を新しいアルバムに付け替える。
+              if (!ok || !moved || !old) return;
+              const a = (await api.loadLibrary(false)).albums.find((x) => x.title === moved.title && x.artist === moved.artist);
+              const v = viewRef.current;
+              if (a && v.kind === "album" && v.key === old) setView({ kind: "album", key: a.key }, "replace");
+            });
+          }}
         />
       )}
 

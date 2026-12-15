@@ -419,6 +419,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* プロパティ */
 .props-body { display: flex; flex-direction: column; gap: 20px; max-height: min(640px, 62vh); overflow-y: auto; padding-right: 8px; }
+.mbm { display: flex; flex-direction: column; gap: 16px; max-height: min(640px, 62vh); overflow-y: auto; padding-right: 8px; }
 .props-body .f { align-items: center; padding: 6px 0; }
 .props-body .f { grid-template-columns: 144px minmax(0, 1fr); }
 .props-body .f > .k { padding-top: 0; white-space: nowrap; }

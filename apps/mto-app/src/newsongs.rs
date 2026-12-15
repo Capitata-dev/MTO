@@ -11,7 +11,6 @@
 
 use crate::{AppState, LoadedLibrary, Res, base64, blocking, ensure_library, err, rel_key};
 use mto_core::discid::Toc;
-use mto_core::layout::UNKNOWN_ARTIST;
 use mto_core::library::{self, Library};
 use mto_core::musicbrainz::{self, AlbumCandidate, CandidateTrack, CdRelease, LookupError};
 use mto_core::overrides::{Overrides, TagOverride};
@@ -134,7 +133,7 @@ fn disc_candidate(r: &CdRelease, tracks: &[&library::Track]) -> AlbumCandidate {
 
 /// 曲名の分からないまま取り込んだ盤なら、Disc ID で調べた候補（Disc ID がそのまま登録されている盤が先）。
 /// そうでなければ None。
-fn disc_candidates(
+pub(crate) fn disc_candidates(
     tracks: &[&library::Track],
 ) -> Option<Result<Vec<(bool, AlbumCandidate)>, LookupError>> {
     let toc = rip_toc(tracks)?;
@@ -185,7 +184,7 @@ fn folder_name(folder: &str) -> &str {
 }
 
 /// 曲の並び（ディスク、番号、ファイル名）。
-fn order(t: &library::Track) -> (u32, u32, String) {
+pub(crate) fn order(t: &library::Track) -> (u32, u32, String) {
     (
         t.tags.disc.unwrap_or(1),
         t.tags.track.unwrap_or(u32::MAX),
@@ -432,6 +431,22 @@ pub struct ReviewView {
     lookup_error: Option<String>,
 }
 
+/// 曲の一覧（候補と並べて見せる）。
+pub(crate) fn review_files(tracks: &[&library::Track]) -> Vec<ReviewFile> {
+    tracks
+        .iter()
+        .map(|t| ReviewFile {
+            id: rel_key(t),
+            file: t
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            duration_ms: t.duration_ms,
+        })
+        .collect()
+}
+
 /// 確認する1枚の候補。`query` があればその語で探す（「検索…」）。
 #[tauri::command]
 pub async fn review_candidates(
@@ -487,18 +502,7 @@ pub async fn review_candidates(
             }
         };
         Ok(ReviewView {
-            files: tracks
-                .iter()
-                .map(|t| ReviewFile {
-                    id: rel_key(t),
-                    file: t
-                        .path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    duration_ms: t.duration_ms,
-                })
-                .collect(),
+            files: review_files(&tracks),
             folder,
             candidates,
             lookup_error,
@@ -573,71 +577,6 @@ pub async fn set_album_image(state: State<'_, AppState>, key: String, path: Stri
     blocking(move || {
         let dir = album_dir(&lib, &albums, &key)?;
         let img = std::fs::read(&path).map_err(err)?;
-        covers.set_custom(&dir, &img).map_err(err)
-    })
-    .await
-}
-
-/// アルバムの情報を MusicBrainz の候補で直す（アルバムの「MusicBrainz で探す…」）。
-#[tauri::command]
-pub async fn album_candidates(
-    state: State<'_, AppState>,
-    key: String,
-    query: Option<String>,
-) -> Res<Vec<AlbumCandidate>> {
-    let (lib, albums) = ensure_library(&state, false).await?;
-    let a = albums
-        .iter()
-        .find(|a| a.key == key)
-        .ok_or(mto_core::msg!(
-            "アルバムが見つかりません",
-            "Album not found"
-        ))?
-        .clone();
-    blocking(move || {
-        let query = query.filter(|q| !q.trim().is_empty());
-        if query.is_none() {
-            let tracks: Vec<&library::Track> =
-                a.track_indexes.iter().map(|&i| &lib.tracks[i]).collect();
-            if let Some(found) = disc_candidates(&tracks) {
-                return Ok(found
-                    .map_err(err)?
-                    .into_iter()
-                    .map(|(_, c)| c)
-                    .take(5)
-                    .collect());
-            }
-        }
-        let typed = query.is_some();
-        let q = query.unwrap_or_else(|| a.title.clone());
-        // 自分で入れた語で探すときと、アーティストが分からないときは、アーティストで絞らない。
-        let artist = (!typed && !a.artist.trim().is_empty() && a.artist != UNKNOWN_ARTIST)
-            .then(|| a.artist.clone());
-        musicbrainz::search_albums(&q, artist.as_deref(), Some(a.tracks), 3)
-            .map(|v| v.into_iter().take(5).collect())
-            .map_err(err)
-    })
-    .await
-}
-
-/// アルバムのジャケットを候補のものに差し替える。
-#[tauri::command]
-pub async fn set_album_cover_from(
-    state: State<'_, AppState>,
-    key: String,
-    release_id: String,
-) -> Res<()> {
-    let (lib, albums) = ensure_library(&state, false).await?;
-    let covers = state.covers.clone().ok_or(mto_core::msg!(
-        "ジャケットの置き場所がありません",
-        "Nowhere to save the cover"
-    ))?;
-    blocking(move || {
-        let dir = album_dir(&lib, &albums, &key)?;
-        let img = musicbrainz::front_cover(&release_id).ok_or(mto_core::msg!(
-            "ジャケットが見つかりません",
-            "Cover not found"
-        ))?;
         covers.set_custom(&dir, &img).map_err(err)
     })
     .await

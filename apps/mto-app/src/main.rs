@@ -11,6 +11,7 @@ mod lists;
 mod newsongs;
 mod player;
 mod props;
+mod relabel;
 mod resample;
 mod toast;
 
@@ -2444,8 +2445,8 @@ fn main() {
             newsongs::apply_candidate,
             newsongs::dismiss_new_songs,
             newsongs::set_album_image,
-            newsongs::album_candidates,
-            newsongs::set_album_cover_from,
+            relabel::album_match,
+            relabel::album_apply,
             get_settings,
             set_library,
             set_ffmpeg,
