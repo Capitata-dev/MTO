@@ -157,9 +157,10 @@ in the right-click menu.
 ## Privacy
 
 Music Take-Out requires no account and does not send usage data. It
-connects to the internet only to retrieve a CD's song titles and cover from
-MusicBrainz and the Cover Art Archive. In that case, it sends only the CD's
-disc ID and table of contents, which do not identify you. The data Music
+connects to the internet only to retrieve song titles and covers from
+MusicBrainz and the Cover Art Archive. When you import a CD, it sends the
+CD's disc ID and table of contents, which do not identify you. When it looks
+up an album, it sends the album title and artist. The data Music
 Take-Out stores, and where, is described in [the privacy notice](PRIVACY.md).
 
 ## Install

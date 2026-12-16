@@ -1,9 +1,8 @@
 # Privacy
 
 Music Take-Out works on your PC. It has no account, no telemetry and no update
-check, and it sends nothing about you or your music library anywhere. The one
-thing that uses the network is looking up a CD when you import it, described
-below.
+check. The network is used only to look up song titles and covers on
+MusicBrainz and the Cover Art Archive, in the cases described below.
 
 ## Looking up a CD
 
@@ -19,9 +18,26 @@ Art Archive (https://coverartarchive.org) for its cover. It sends:
   repository, which their rules ask every program to send.
 
 Like any website, both services see your IP address. Their privacy terms are
-at https://metabrainz.org/privacy. Nothing is sent when you do not import a
-CD. `--no-lookup` imports without looking anything up; the songs are then
-named by track number.
+at https://metabrainz.org/privacy. `--no-lookup` imports without looking
+anything up; the songs are then named by track number.
+
+## Searching by album title
+
+In these cases Music Take-Out searches MusicBrainz by words, and asks the
+Cover Art Archive for the covers of the releases it finds:
+
+- **Songs added to the library.** When songs appear in your library folder
+  that lack a title, album or cover, Music Take-Out searches with their album
+  title (or the folder's name) and artist, and compares the number and length
+  of the songs. Songs imported from a CD without titles are looked up again by
+  a disc ID made from the length of their files. This is the setting "Look up
+  new songs", which is on at first; turn it off and nothing is sent for them.
+- **"Look up on MusicBrainz"** in an album's info, and **"Search…"** for a CD
+  that was not found. Music Take-Out searches with the words in the search
+  box. Nothing is sent for these until you use them.
+
+It sends those words, the release IDs and the name, version and address
+described above; nothing else about your files.
 
 ## What Music Take-Out keeps, and where
 
@@ -56,9 +72,11 @@ phone.
 
 Music Take-Out reads your library folder and the players you point it to. It
 writes only to the music folder you choose on a player, to `.mto` on that
-player, to the cache and the copies above, and, when you import a CD, new FLAC files in the
-library folder you give it. It never changes the songs already in your
-library.
+player, to the cache and the copies above, and to your library folder when
+you import a CD or drop songs on the window (new files), or when you change
+an album's info, rename or move songs, or delete them (to the Recycle Bin).
+It changes the songs in your library only when you do one of these, and asks
+first before anything that cannot be undone.
 
 Anyone who has the player can read `.mto\manifest.json`, which lists the
 songs Music Take-Out put there and the folder names they came from in your
