@@ -90,6 +90,14 @@ pub enum AutoRule {
         device: String,
         at: u64,
     },
+    /// 最近再生した曲（再生した時刻の新しい順）。
+    Played,
+    /// よく聴く曲（再生した回数の多い順。同じ回数なら最近の順）。
+    MostPlayed,
+    /// アーティストのミックス：そのアーティストの曲に、同じジャンルのほかの曲を混ぜる。
+    Artist {
+        name: String,
+    },
 }
 
 fn default_days() -> u32 {
@@ -378,6 +386,7 @@ impl PlaylistStore {
     /// 自動プレイリストの曲を選び直す。前回の曲は `previous` に残す。
     pub fn refresh(&mut self, id: &str, lib: &Library, now: u64, seed: u64) -> bool {
         let played = self.played.clone();
+        let counts = self.play_counts.clone();
         let sync_added = self.sync_added.clone();
         let Some(p) = self.get_mut(id) else {
             return false;
@@ -400,6 +409,7 @@ impl PlaylistStore {
         };
         let ctx = PickContext {
             played: &played,
+            counts: &counts,
             sync_added: &sync_added,
             now,
         };
@@ -482,6 +492,7 @@ impl PlaylistStore {
 
 struct PickContext<'a> {
     played: &'a BTreeMap<String, u64>,
+    counts: &'a BTreeMap<String, u32>,
     sync_added: &'a [SyncAdded],
     now: u64,
 }
@@ -546,6 +557,68 @@ fn pick(
             // 同じ日のものは無作為な順のまま、日の古い順に並べる。
             v.sort_by_key(|(t, _)| t / 86_400);
             v.into_iter().map(|(_, i)| i).collect()
+        }
+        AutoRule::Played => {
+            let mut v: Vec<(u64, usize)> = (0..lib.tracks.len())
+                .filter(|&i| usable(i))
+                .filter_map(|i| ctx.played.get(&ids[i]).map(|&t| (t, i)))
+                .collect();
+            v.sort_by_key(|&(t, i)| (std::cmp::Reverse(t), i));
+            v.into_iter().map(|(_, i)| i).collect()
+        }
+        AutoRule::MostPlayed => {
+            let mut v: Vec<(u32, u64, usize)> = (0..lib.tracks.len())
+                .filter(|&i| usable(i))
+                .filter_map(|i| {
+                    let n = ctx.counts.get(&ids[i]).copied().unwrap_or(0);
+                    (n > 0).then(|| (n, ctx.played.get(&ids[i]).copied().unwrap_or(0), i))
+                })
+                .collect();
+            v.sort_by_key(|&(n, t, i)| (std::cmp::Reverse(n), std::cmp::Reverse(t), i));
+            v.into_iter().map(|(_, _, i)| i).collect()
+        }
+        AutoRule::Artist { name } => {
+            let want = name.trim().to_lowercase();
+            let of = |t: &Track| {
+                [&t.tags.album_artist, &t.tags.artist].iter().any(|a| {
+                    a.as_deref()
+                        .is_some_and(|a| a.trim().to_lowercase() == want)
+                })
+            };
+            let mut own: Vec<usize> = (0..lib.tracks.len())
+                .filter(|&i| usable(i) && of(&lib.tracks[i]))
+                .collect();
+            let genres: HashSet<String> = own
+                .iter()
+                .filter_map(|&i| lib.tracks[i].extra.genre.as_deref())
+                .map(|g| g.trim().to_lowercase())
+                .filter(|g| !g.is_empty())
+                .collect();
+            let mut near: Vec<usize> = (0..lib.tracks.len())
+                .filter(|&i| usable(i) && !of(&lib.tracks[i]))
+                .filter(|&i| {
+                    lib.tracks[i]
+                        .extra
+                        .genre
+                        .as_deref()
+                        .is_some_and(|g| genres.contains(&g.trim().to_lowercase()))
+                })
+                .collect();
+            rng.shuffle(&mut own);
+            rng.shuffle(&mut near);
+            // そのアーティストの曲 2 曲ごとに、同じジャンルの曲を 1 曲はさむ。
+            let mut v = Vec::with_capacity(own.len() + near.len());
+            let mut near = near.into_iter();
+            for (k, i) in own.into_iter().enumerate() {
+                v.push(i);
+                if k % 2 == 1
+                    && let Some(j) = near.next()
+                {
+                    v.push(j);
+                }
+            }
+            v.extend(near.take(v.len() / 2));
+            v
         }
         AutoRule::SyncAdded { device, at } => {
             let want: Vec<&String> = ctx
@@ -785,6 +858,7 @@ pub fn preview(
 ) -> Vec<String> {
     let ctx = PickContext {
         played: &store.played,
+        counts: &store.play_counts,
         sync_added: &store.sync_added,
         now,
     };
@@ -930,6 +1004,38 @@ mod tests {
             preview(&s, &l, &instrumental, 0, 0, 3),
             ["Hikari/Night/01 Moon.flac"]
         );
+    }
+
+    #[test]
+    fn played_most_played_and_artist_mix() {
+        let mut l = lib();
+        l.tracks = vec![
+            t("a.flac", "A", "Aoi", "x", 1, Some("Pop"), None, 1),
+            t("b.flac", "B", "Aoi", "x", 2, Some("Pop"), None, 1),
+            t("c.flac", "C", "Ren", "y", 1, Some("pop"), None, 1),
+            t("d.flac", "D", "Kai", "z", 1, Some("Jazz"), None, 1),
+        ];
+        let mut s = PlaylistStore::default();
+        s.record_play("b.flac", 10);
+        s.record_play("a.flac", 20);
+        s.record_play("b.flac", 30);
+        s.record_play("a.flac", 40);
+        s.record_play("a.flac", 50);
+        // 最近再生した順。再生していない曲は入らない。
+        assert_eq!(
+            preview(&s, &l, &AutoRule::Played, 0, 60, 1),
+            ["a.flac", "b.flac"]
+        );
+        // 回数の多い順。
+        assert_eq!(
+            preview(&s, &l, &AutoRule::MostPlayed, 0, 60, 1),
+            ["a.flac", "b.flac"]
+        );
+        // そのアーティストの曲に、同じジャンル（大文字小文字は問わない）の曲を混ぜる。別のジャンルは入らない。
+        let mix = preview(&s, &l, &AutoRule::Artist { name: "aoi".into() }, 0, 60, 7);
+        let mut sorted = mix.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["a.flac", "b.flac", "c.flac"]);
     }
 
     #[test]

@@ -16,7 +16,7 @@ const MAX = 100;
 const STEP = 5;
 
 type Kind = AutoRule["kind"];
-const KINDS: Kind[] = ["random", "mood", "recent", "forgotten"];
+const KINDS: Kind[] = ["random", "mood", "recent", "played", "most-played", "forgotten"];
 
 function Slider({ value, label, onChange }: { value: number; label: string; onChange: (v: number) => void }) {
   const p = ((value - MIN) / (MAX - MIN)) * 100;
@@ -61,9 +61,11 @@ export function AutoPlaylistDialog(props: {
         ? { kind, days: r0.kind === "forgotten" ? r0.days : 30 }
         : kind === "sync-added" && r0.kind === "sync-added"
           ? r0
-          : kind === "recent"
+          : kind === "recent" || kind === "played" || kind === "most-played"
             ? { kind }
-            : { kind: "random" };
+            : kind === "artist" && r0.kind === "artist"
+              ? r0
+              : { kind: "random" };
   const ruleKey = JSON.stringify(rule);
 
   // 見本は、項目を変えてから少し待って選び直す。

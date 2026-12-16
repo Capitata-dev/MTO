@@ -195,7 +195,17 @@ export async function start({ fresh = false, songs = true } = {}) {
     exe = path.join(BIN, "music-take-out.exe");
     fs.copyFileSync(src, exe);
   }
-  const env = {
+  const log = fs.openSync(path.join(ROOT, "app.log"), "w");
+  const p = spawn(exe, [], { env: appEnv(installed), detached: true, stdio: ["ignore", log, log] });
+  p.unref();
+  const s = { pid: p.pid, vitePid, startedAt: Date.now(), exe };
+  writeState(s);
+  await pageReady();
+  return s;
+}
+
+function appEnv(installed) {
+  return {
     ...process.env,
     LOCALAPPDATA: HOME,
     MTO_TEST_DEVICES: DEVICES,
@@ -203,20 +213,24 @@ export async function start({ fresh = false, songs = true } = {}) {
     WEBVIEW2_USER_DATA_FOLDER: path.join(HOME, "webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   };
-  const log = fs.openSync(path.join(ROOT, "app.log"), "w");
-  const p = spawn(exe, [], { env, detached: true, stdio: ["ignore", log, log] });
-  p.unref();
-  const s = { pid: p.pid, vitePid, startedAt: Date.now() };
-  writeState(s);
-  // 画面が読み込まれるまで待つ。
+}
+
+/** 画面が読み込まれるまで待つ。 */
+async function pageReady() {
   for (let i = 0; i < 120; i++) {
     try {
       const r = await evaluate("document.readyState === 'complete' && !!window.__TAURI_INTERNALS__");
-      if (r) break;
+      if (r) return;
     } catch {}
     await sleep(500);
   }
-  return s;
+}
+
+/** 閉じたウィンドウを開き直す（テストのときは、通知領域のアイコンの代わりに合図のファイルを置く）。 */
+export async function reopen() {
+  fs.writeFileSync(path.join(HOME, "MusicTakeOut", "test-open"), "");
+  await sleep(4000);
+  await pageReady();
 }
 
 export function stop() {
@@ -531,7 +545,7 @@ const commands = {
 };
 
 /** シナリオ（scenarios/*.mjs）に渡すもの。 */
-export const api = { start, stop, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, record, sheet, drag, rightClick, doubleClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
+export const api = { start, stop, reopen, reset, makeSongs, plug, unplug, deviceFiles, notifications, evaluate, screenshot, record, sheet, drag, rightClick, doubleClick, press, mouse, waitFor, sleep, ROOT, DEVICES, LIBRARY, HOME, LIBRARY_DEFAULT: DEFAULT_ALBUMS };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...args] = process.argv.slice(2);

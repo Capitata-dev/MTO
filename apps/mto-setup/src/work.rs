@@ -273,17 +273,36 @@ pub fn uninstall(
     let _ = std::fs::remove_dir(&paths.data);
     let _ = std::fs::remove_dir_all(&paths.webview);
     if !paths.test {
-        let _ = RegKey::predef(HKEY_CURRENT_USER)
-            .delete_subkey_all(format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let _ = hkcu.delete_subkey_all(format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
+        // 「Windows の起動時に開く」。
+        if let Ok(run) = hkcu.open_subkey_with_flags(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            winreg::enums::KEY_SET_VALUE,
+        ) {
+            let _ = run.delete_value("Music Take-Out");
+        }
     }
     progress("data", 1.0);
     Ok(exported)
 }
 
 /// 動いている Music Take-Out を閉じる。閉じなければ止める。
+/// 通知領域だけで動いているとウィンドウがないので、まず `--quit` で終了を頼む
+/// （同期中なら中断して、書き終えるのを待ってから終わる）。
 fn close_app(paths: &Paths) {
     if paths.test || !running() {
         return;
+    }
+    let exe = paths.app_exe();
+    if exe.is_file() {
+        let _ = hidden(&exe).arg("--quit").status();
+        for _ in 0..150 {
+            std::thread::sleep(Duration::from_millis(100));
+            if !running() {
+                return;
+            }
+        }
     }
     let _ = hidden("taskkill.exe").args(["/IM", APP_EXE]).status();
     for _ in 0..50 {

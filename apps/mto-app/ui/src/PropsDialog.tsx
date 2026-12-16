@@ -1,7 +1,8 @@
 // 曲の情報・アルバムの情報。タブは使わず 1 列に並べる（NewSongInfo の板）：ジャケット、項目、並べ替え用の名前と ID、ファイル。
 // 1曲・アルバム全体のどちらでも開く。曲ごとに値が違う項目は「（複数の値）」と出し、触らなければそのまま残す。
 import { useEffect, useRef, useState } from "react";
-import { api, type AlbumMatch, type PropsView } from "./api";
+import { api, type AlbumCandidate, type AlbumMatch, type PropsView, type ReviewFile } from "./api";
+import { parseTitles } from "./pasteTitles";
 import { coverChanged } from "./Library";
 import { Candidate, TrackMap, matched } from "./NewSongsReview";
 import { openDialog } from "./host";
@@ -71,6 +72,7 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
     });
   // MusicBrainz で照合（アルバムのときだけ）。開いているあいだは、項目の代わりに候補を出す。
   const [mb, setMb] = useState(false);
+  const [paste, setPaste] = useState(false);
 
   const readOnly = !view?.editable || busy;
   const value = (k: string) => edits[k] ?? view?.values[k] ?? "";
@@ -132,6 +134,22 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       />
     );
 
+  if (paste && view?.album_key)
+    return (
+      <PasteTitles
+        albumKey={view.album_key}
+        album={view.mixed.includes("album") ? "" : view.values.album ?? ""}
+        artist={view.mixed.includes("album_artist") ? "" : view.values.album_artist || view.values.artist || ""}
+        sub={sub}
+        onBack={() => setPaste(false)}
+        onClose={props.onClose}
+        onApplied={(moved) => {
+          props.onSaved(moved);
+          props.onClose();
+        }}
+      />
+    );
+
   const f = view?.file;
 
   return (
@@ -143,7 +161,14 @@ export function PropsDialog(props: { album: string | null; ids: string[]; title:
       onClose={props.onClose}
       foot={
         <>
-          {view?.album_key && view.editable ? <Button kind="text" className="dim2" onClick={() => setMb(true)}>{t.mbMatch}</Button> : <span />}
+          {view?.album_key && view.editable ? (
+            <span className="h8">
+              <Button kind="text" className="dim2" onClick={() => setMb(true)}>{t.mbMatch}</Button>
+              <Button kind="text" className="dim2" onClick={() => setPaste(true)}>{t.pasteTitles}</Button>
+            </span>
+          ) : (
+            <span />
+          )}
           <div className="h8">
             <Button large className="w1" onClick={props.onClose}>{t.cancel}</Button>
             <Button kind="primary" large className="w1" disabled={readOnly || changed.length === 0} onClick={save}>{t.save}</Button>
@@ -305,6 +330,93 @@ function MbMatch(p: { albumKey: string; title: string; sub: string; onBack: () =
           {!busy && <button type="button" className="c-btn text dim2" onClick={() => load(query.trim() || null)}>{t.tryAgain}</button>}
         </Message>
       )}
+    </Dialog>
+  );
+}
+
+/** 曲名の一覧を貼り付けて、アルバムの曲にまとめて当てはめる。並び順に組み合わせ、移す先を見せてから適用する。 */
+function PasteTitles(p: { albumKey: string; album: string; artist: string; sub: string; onBack: () => void; onClose: () => void; onApplied: (moved: { title: string; artist: string }) => void }) {
+  const [album, setAlbum] = useState(p.album);
+  const [artist, setArtist] = useState(p.artist);
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<ReviewFile[] | null>(null);
+  const [folder, setFolder] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const titles = parseTitles(text);
+  const key = JSON.stringify([album, artist, titles]);
+  const seq = useRef(0);
+
+  // 移す先は、入力が止まってから少し待って問い合わせる。
+  useEffect(() => {
+    const n = ++seq.current;
+    const h = window.setTimeout(() => {
+      api.albumPastePlan(p.albumKey, album, artist, titles).then(
+        (r) => n === seq.current && (setFiles(r.files), setFolder(r.folder)),
+        (e) => n === seq.current && setError(String(e)),
+      );
+    }, files ? 250 : 0);
+    return () => window.clearTimeout(h);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cand: AlbumCandidate | undefined = titles.length
+    ? { release_id: "", title: album, artist, date: null, country: null, track_count: titles.length, tracks: titles.map((title, i) => ({ disc: 1, number: i + 1, title, artist, length_ms: null })) }
+    : undefined;
+  const fits = !!files && titles.length === files.length && !!album.trim() && !!artist.trim();
+
+  const apply = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.albumPasteApply(p.albumKey, album, artist, titles);
+      p.onApplied({ title: album.trim(), artist: artist.trim() });
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={t.pasteTitles}
+      sub={p.sub}
+      width={600}
+      busy={busy}
+      onClose={p.onClose}
+      foot={
+        <>
+          <span />
+          <div className="h8">
+            <Button large className="w1" disabled={busy} onClick={p.onBack}>{t.back}</Button>
+            <Button kind="primary" large className="w1" disabled={!fits || busy} onClick={() => void apply()}>{t.apply}</Button>
+          </div>
+        </>
+      }
+    >
+      <div className="mbm">
+        <div className="props-body pst">
+          <form onSubmit={(e) => e.preventDefault()}>
+            <div className="f">
+              <span className="k">{t.fAlbum}</span>
+              <label className="c-field"><input value={album} aria-label={t.fAlbum} onChange={(e) => setAlbum(e.target.value)} /></label>
+            </div>
+            <div className="f">
+              <span className="k">{t.fAlbumArtist}</span>
+              <label className="c-field"><input value={artist} aria-label={t.fAlbumArtist} onChange={(e) => setArtist(e.target.value)} /></label>
+            </div>
+          </form>
+        </div>
+        <textarea className="pta" value={text} placeholder={t.pasteHint} aria-label={t.pasteTitles} rows={6} onChange={(e) => setText(e.target.value)} />
+        {files && <TrackMap files={files} cand={cand} />}
+        {fits && folder && (
+          <dl className="kvd">
+            <dt>{t.moveTo}</dt>
+            <dd style={{ wordBreak: "break-all", userSelect: "text" }}>{folder}</dd>
+          </dl>
+        )}
+      </div>
+      {files && titles.length > 0 && titles.length !== files.length && <Message icon="info">{t.pasteCount(titles.length, files.length)}</Message>}
+      {error && <Message error>{error}</Message>}
     </Dialog>
   );
 }

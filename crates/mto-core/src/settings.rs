@@ -100,6 +100,9 @@ pub struct DeviceSettings {
     /// 最後につないだときに見えた様子。つないでいないときの表示に使う。
     #[serde(default)]
     pub last_seen: Option<SeenInfo>,
+    /// この機器に入れる音楽の上限（バイト）。MTO が入れた曲の合計がこれを超える同期はしない。None なら上限なし。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +222,34 @@ pub struct Settings {
     /// 再生。
     #[serde(default)]
     pub playback: PlaybackSettings,
+    /// ウィンドウを閉じたあとと、Windows の起動のとき。
+    #[serde(default)]
+    pub background: BackgroundSettings,
+    /// 画面の言語が英語か（画面が決めて知らせる）。ウィンドウを出さずに起動したときの通知に使う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub english: Option<bool>,
+}
+
+/// ウィンドウを閉じたあとも動き続けるか（機器をつないだら同期するため）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundSettings {
+    /// ウィンドウを閉じても終わらず、通知領域に残る。
+    pub close_to_tray: bool,
+    /// Windows にサインインしたら、ウィンドウを出さずに通知領域で起動する。
+    pub start_at_login: bool,
+    /// 初めて閉じたときの「通知領域で動いています」を出した。
+    pub tray_hint_shown: bool,
+}
+
+impl Default for BackgroundSettings {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            start_at_login: false,
+            tray_hint_shown: false,
+        }
+    }
 }
 
 /// ライブラリの読み込みの設定。
@@ -468,6 +499,7 @@ mod tests {
                 on_connect: OnConnect::Auto,
                 last_sync: None,
                 last_seen: None,
+                max_bytes: Some(32_000_000_000),
             },
         );
         s.save_to(&path).unwrap();

@@ -104,6 +104,7 @@ mod tests {
                 source_mtime: 0,
                 size,
                 variant: "copy".into(),
+                adopted: false,
             },
         )
     }

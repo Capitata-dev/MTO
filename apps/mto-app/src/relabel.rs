@@ -190,6 +190,20 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
             Some((_, c)) => c,
             None => musicbrainz::release_candidate(&release_id).map_err(err)?,
         };
+        apply(&tracks, &c, &roots, covers.as_deref())
+    })
+    .await
+}
+
+/// 候補のタグを書き、ファイルを標準の並べ方へ移す。`c.release_id` が空なら（貼り付けた曲名）、
+/// MusicBrainz の ID とジャケットは触らない。
+fn apply(
+    tracks: &[&library::Track],
+    c: &AlbumCandidate,
+    roots: &[PathBuf],
+    covers: Option<&mto_core::covers::CoverCache>,
+) -> Res<()> {
+    {
         if c.tracks.len() != tracks.len() {
             return Err(mto_core::msg!(
                 "曲数が合いません（{} 曲 / {} 曲）",
@@ -198,8 +212,8 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
                 c.tracks.len()
             ));
         }
-        let root = root_of(&roots, &tracks[0].path);
-        let dests = plan(&root, &tracks, &c);
+        let root = root_of(roots, &tracks[0].path);
+        let dests = plan(&root, tracks, c);
 
         // 先に、移す先にほかのファイルがないかを確かめる（途中で止まらないように）。
         let mut seen = HashSet::new();
@@ -232,7 +246,9 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
             ch.insert("track".to_string(), ct.number.to_string());
             ch.insert("track_total".to_string(), per_disc(ct.disc).to_string());
             ch.insert("disc".to_string(), ct.disc.to_string());
-            ch.insert("mb_release".to_string(), c.release_id.clone());
+            if !c.release_id.is_empty() {
+                ch.insert("mb_release".to_string(), c.release_id.clone());
+            }
             if let Some(d) = &c.date {
                 ch.insert("date".to_string(), d.clone());
             }
@@ -280,7 +296,7 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
             {
                 let _ = std::fs::remove_dir(parent);
             }
-            if let Some(cv) = &covers
+            if let Some(cv) = covers
                 && let Err(e) = cv.move_custom(old, new)
             {
                 eprintln!("ジャケットを付け替えられません: {e}");
@@ -288,7 +304,8 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
         }
 
         // ジャケットを候補のものにする。
-        if let (Some(cv), Some(dir)) = (&covers, &new_dir)
+        if let (Some(cv), Some(dir)) = (covers, &new_dir)
+            && !c.release_id.is_empty()
             && let Some(img) = musicbrainz::front_cover(&c.release_id)
             && let Err(e) = cv.set_custom(dir, &img)
         {
@@ -299,13 +316,123 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
         let ov_path = Overrides::default_path();
         let mut ov = Overrides::load_from(&ov_path);
         let before = ov.tracks.len();
-        for t in &tracks {
+        for t in tracks {
             ov.tracks.remove(t.path.to_string_lossy().as_ref());
         }
         if ov.tracks.len() != before {
             ov.save_to(&ov_path).map_err(err)?;
         }
         Ok(())
+    }
+}
+
+/// 貼り付けた曲名でつくる候補。曲番号とディスクは、今のタグ（なければ並び順）のまま。
+fn pasted(
+    tracks: &[&library::Track],
+    title: &str,
+    artist: &str,
+    titles: &[String],
+) -> AlbumCandidate {
+    AlbumCandidate {
+        release_id: String::new(),
+        title: title.trim().to_string(),
+        artist: artist.trim().to_string(),
+        date: None,
+        country: None,
+        track_count: titles.len() as u32,
+        tracks: tracks
+            .iter()
+            .zip(titles)
+            .enumerate()
+            .map(|(i, (t, name))| musicbrainz::CandidateTrack {
+                disc: t.tags.disc.unwrap_or(1),
+                number: t.tags.track.unwrap_or(i as u32 + 1),
+                title: name.trim().to_string(),
+                artist: artist.trim().to_string(),
+                length_ms: None,
+            })
+            .collect(),
+    }
+}
+
+/// 貼り付けた曲名の見本：アルバムの曲と、当てはめたときのフォルダー。
+#[derive(Serialize)]
+pub struct PastePlan {
+    files: Vec<ReviewFile>,
+    folder: String,
+}
+
+#[tauri::command]
+pub async fn album_paste_plan(
+    state: State<'_, AppState>,
+    key: String,
+    title: String,
+    artist: String,
+    titles: Vec<String>,
+) -> Res<PastePlan> {
+    let (lib, albums) = ensure_library(&state, false).await?;
+    let roots = library_roots(&state);
+    blocking(move || {
+        let tracks = album_tracks(&lib, &albums, &key)?;
+        let root = root_of(&roots, &tracks[0].path);
+        let folder = if titles.is_empty() || title.trim().is_empty() || artist.trim().is_empty() {
+            String::new()
+        } else {
+            plan(&root, &tracks, &pasted(&tracks, &title, &artist, &titles))
+                .first()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        Ok(PastePlan {
+            files: review_files(&tracks),
+            folder,
+        })
+    })
+    .await
+}
+
+/// 貼り付けた曲名を当てはめる：アルバム名・アーティスト・曲名をタグに書き、ファイルを移す。
+#[tauri::command]
+pub async fn album_paste_apply(
+    state: State<'_, AppState>,
+    key: String,
+    title: String,
+    artist: String,
+    titles: Vec<String>,
+) -> Res<()> {
+    if state.syncing.load(Ordering::SeqCst) {
+        return Err(mto_core::msg!(
+            "同期中はタグを書き換えられません",
+            "Can’t edit tags while syncing"
+        ));
+    }
+    if title.trim().is_empty()
+        || artist.trim().is_empty()
+        || titles.iter().any(|t| t.trim().is_empty())
+    {
+        return Err(mto_core::msg!(
+            "アルバム名・アーティスト・曲名を入力してください",
+            "Enter the album, artist and song titles"
+        ));
+    }
+    let (lib, albums) = ensure_library(&state, false).await?;
+    let roots = library_roots(&state);
+    let covers = state.covers.clone();
+    blocking(move || {
+        let tracks = album_tracks(&lib, &albums, &key)?;
+        if !tracks.iter().all(|t| props::editable(t.format)) {
+            return Err(mto_core::msg!(
+                "WAV と AIFF のタグは書き換えられません",
+                "WAV and AIFF tags can’t be changed"
+            ));
+        }
+        apply(
+            &tracks,
+            &pasted(&tracks, &title, &artist, &titles),
+            &roots,
+            covers.as_deref(),
+        )
     })
     .await
 }

@@ -420,6 +420,25 @@ pub fn cd_cancel(cd: State<'_, CdState>) {
     cd.cancel.store(true, Ordering::SeqCst);
 }
 
+/// 取り込み中か。
+pub fn is_ripping(cd: &CdState) -> bool {
+    cd.ripping.load(Ordering::SeqCst)
+}
+
+/// 取り込み中なら止めて、書きかけのファイルを片付け終えるまで待つ（アプリを終える前に）。
+pub fn stop_ripping(cd: &CdState) {
+    if !cd.ripping.load(Ordering::SeqCst) {
+        return;
+    }
+    cd.cancel.store(true, Ordering::SeqCst);
+    for _ in 0..100 {
+        if !cd.ripping.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// 選んだ曲を取り込む。`release_id` がなければ曲名の分からない盤として取り込む。
 /// 読めない所があれば、無音で埋めずにその曲で止める。
 #[tauri::command]

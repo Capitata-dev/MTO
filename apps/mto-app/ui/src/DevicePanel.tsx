@@ -1,11 +1,13 @@
 // 右半分：選んだ機器。名前と最終同期、容量、自動更新プレイリスト・アルバムの列、同期のボタン。
 // デザイン案の NewDevice / NewTwoDevices / NewSyncDone の板と同じ。
-import { useState } from "react";
-import { api, type AlbumView, type DeviceStatus, type DeviceView, type PlaylistSummary, type SongRow } from "./api";
+import { Strip } from "./Strip";
+import { useEffect, useState } from "react";
+import { api, type AlbumView, type DeviceOnlyAlbum, type DeviceStatus, type DeviceView, type Settings, type PlaylistSummary, type SongRow } from "./api";
 import { bytesParts, bytesText, count, when } from "./format";
 import { Button, Icon, Message, RollNum, Seg } from "./ui";
 import { kindIcon, kindLabel, t } from "./text";
 import { useDropTarget } from "./drag";
+import { ImportDialog } from "./ImportDialog";
 
 /** 容量の帯の CSS 変数。ほかのファイル · MTO の曲 · 次回の同期で追加 · 空き。 */
 export function barVars(total: number, other: number, mto: number, adding: number): React.CSSProperties {
@@ -43,6 +45,12 @@ export function DeviceHead({ device, state, disabled, onEdit }: { device: Device
 
 export interface DevicePanelProps {
   device: DeviceView;
+  /** ライブラリのフォルダー（取り込み先）。 */
+  library: string | null;
+  /** PC にないアルバムの右クリック（open で取り込みのダイアログを開く）。 */
+  onOnlyMenu: (e: React.MouseEvent, open: () => void) => void;
+  /** 取り込みが済んだ（新しい設定）。 */
+  onImported: (s: Settings) => void;
   status: DeviceStatus | null;
   statusError: string | null;
   busy: boolean;
@@ -63,6 +71,8 @@ export interface DevicePanelProps {
   onAddAlbum: (key: string) => void;
   onAddAuto: (e: React.MouseEvent) => void;
   onAutoMenu: (e: React.MouseEvent, p: PlaylistSummary) => void;
+  /** 機器に 1 曲ずつ入れた曲の右クリック。 */
+  onSongMenu: (e: React.MouseEvent, id: string) => void;
   onOpenAuto: (p: PlaylistSummary) => void;
   /** ライブラリの曲（「楽曲」の列に出す曲を引く）。 */
   songs: SongRow[] | null;
@@ -82,6 +92,43 @@ export function DevicePanel(props: DevicePanelProps) {
   const s = device.settings;
   /** 機器の中身（すべて見る）を開いているとき。 */
   const [contents, setContents] = useState<ContentsTab | null>(null);
+  // 機器にあって PC にないアルバム。null は探している途中。
+  const [only, setOnly] = useState<DeviceOnlyAlbum[] | null>(null);
+  const [importing, setImporting] = useState<string[] | null>(null);
+  const target = device.connected && s ? device.info?.target : undefined;
+  useEffect(() => {
+    if (!target || !device.id) return;
+    let live = true;
+    setOnly(null);
+    api.deviceOnlyAlbums(target, device.id).then((a) => live && setOnly(a), () => live && setOnly([]));
+    return () => {
+      live = false;
+    };
+  }, [target, device.id]);
+  const importDialog = importing && only && target && device.id && (
+    <ImportDialog
+      albums={only}
+      picked={importing}
+      library={props.library}
+      onClose={() => setImporting(null)}
+      onImport={async (keys) => {
+        const st = await api.importFromDevice(target, device.id!, keys);
+        setImporting(null);
+        setOnly((o) => (o ?? []).filter((a) => !keys.includes(a.key)));
+        props.onImported(st);
+      }}
+    />
+  );
+  // 欄のどこに落としても入れる（同期の内容や「すべて見る」を出しているときも）。
+  // アルバムは「選んだアルバム」の機器だけ（「すべてのアルバム」ならもう入っている）。
+  const [dropRef, over] = useDropTarget<HTMLDivElement>(
+    (d) => !!s && ((d.kind === "album" && s.scope.kind === "albums") || d.kind === "song"),
+    (d) => {
+      if (d.kind === "album") props.onAddAlbum(d.key);
+      else if (d.kind === "song") props.onAddSong(d.id);
+    },
+  );
+  const dvClass = over ? "dv over" : "dv";
 
   // 登録していない機器
   if (!s) {
@@ -108,9 +155,10 @@ export function DevicePanel(props: DevicePanelProps) {
   const [freeN, freeU] = bytesParts(free);
   const noFfmpeg = !!status?.ffmpeg_missing && status.to_encode > 0;
   const listsN = status?.playlists_pending ?? 0;
-  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0 || listsN > 0) && overflow === 0 && !noFfmpeg;
+  const limitOver = device.connected ? (status?.limit_over ?? 0) : 0;
+  const canSync = device.connected && !props.busy && !!status && (status.next_tracks > 0 || removeN > 0 || listsN > 0) && overflow === 0 && limitOver === 0 && !noFfmpeg;
 
-  if (contents && s) return <DeviceContents {...props} tab={contents} onTab={setContents} onBack={() => setContents(null)} />;
+  if (contents && s) return <DeviceContents {...props} tab={contents} onTab={setContents} onBack={() => setContents(null)} dropRef={dropRef} dvClass={dvClass} />;
 
   if (props.preview && status && device.connected) {
     const adding = status.adding ?? [];
@@ -118,7 +166,7 @@ export function DevicePanel(props: DevicePanelProps) {
     const album = (k: string) => props.albums.find((a) => a.key === k);
     const sub = [removeN > 0 && t.removeN(count(removeN)), status.to_encode > 0 && t.convertN(count(status.to_encode)), next > 0 && bytesText(next)].filter(Boolean) as string[];
     return (
-      <div className="dv" style={{ gap: 20 }}>
+      <div ref={dropRef} className={dvClass} style={{ gap: 20 }}>
         <DeviceHead device={device} state={t.syncPreview} disabled={props.busy} onEdit={props.onEdit} />
         <div className="sum">
           <span><span className="n-hero tnum">+{count(status.next_tracks)}</span><span className="t-sub">{t.songsUnit}</span></span>
@@ -191,7 +239,7 @@ export function DevicePanel(props: DevicePanelProps) {
   }
 
   return (
-    <div className="dv">
+    <div ref={dropRef} className={dvClass}>
       <DeviceHead device={device} state={props.state} disabled={props.busy} onEdit={props.onEdit} />
       {props.result}
 
@@ -218,7 +266,7 @@ export function DevicePanel(props: DevicePanelProps) {
         </div>
       )}
 
-      {overflow > 0 && <Message error>{t.notEnoughSpace}</Message>}
+      {overflow > 0 ? <Message error>{t.notEnoughSpace}</Message> : limitOver > 0 && <Message error>{t.overLimit(bytesText(limitOver))}</Message>}
       {noFfmpeg && !props.result && (
         <div className="ebox" role="alert">
           <span className="hd"><Icon name="error" className="err" />{t.noFfmpeg}</span>
@@ -232,7 +280,8 @@ export function DevicePanel(props: DevicePanelProps) {
       )}
       {props.statusError && <Message error>{props.statusError}</Message>}
 
-      <DeviceRows {...props} onSeeAllOf={setContents} />
+      <DeviceRows {...props} over={over} onSeeAllOf={setContents} only={target ? only : []} onImport={setImporting} />
+      {importDialog}
 
       <div className="dfoot">
         <span className="t-sub tnum">
@@ -240,7 +289,7 @@ export function DevicePanel(props: DevicePanelProps) {
           {device.connected && status && removeN > 0 && `${status.next_tracks > 0 ? " · " : ""}${t.footRemove(count(removeN))}`}
           {device.connected && status && status.next_tracks === 0 && removeN === 0 && listsN > 0 && t.footPlaylists}
         </span>
-        {overflow > 0 ? (
+        {overflow > 0 || limitOver > 0 ? (
           <Button kind="primary" large className="w1" onClick={props.onEdit}>{t.changeSyncItems}</Button>
         ) : (
           <Button kind="primary" large icon="sync" className="w1" disabled={!canSync} onClick={() => props.onSync()}>{t.sync}</Button>
@@ -260,9 +309,15 @@ function deviceItems(p: DevicePanelProps) {
   return { autos, albums, songs };
 }
 
-function SongLine({ s, cover, onRemove }: { s: SongRow; cover: string | null | undefined; onRemove?: () => void }) {
+function SongLine({ s, cover, onRemove, onMenu }: { s: SongRow; cover: string | null | undefined; onRemove?: () => void; onMenu: (e: React.MouseEvent, id: string) => void }) {
   return (
-    <div className="dsong">
+    <div
+      className="dsong"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu(e, s.id);
+      }}
+    >
       <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
       <span className="t" title={s.title}>{s.title}</span>
       <span className="a" title={s.artist}>{s.artist}</span>
@@ -275,7 +330,7 @@ function SongLine({ s, cover, onRemove }: { s: SongRow; cover: string | null | u
   );
 }
 
-function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: ContentsTab) => void; onBack: () => void }) {
+function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: ContentsTab) => void; onBack: () => void; dropRef: (n: HTMLDivElement | null) => void; dvClass: string }) {
   const s = p.device.settings!;
   const { autos, albums, songs } = deviceItems(p);
   const title = p.tab === "albums" ? t.albumsHead : p.tab === "songs" ? t.songsHead : t.autoAlbums;
@@ -286,7 +341,7 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
     </button>
   );
   return (
-    <div className="dv" style={{ gap: 20 }}>
+    <div ref={p.dropRef} className={p.dvClass} style={{ gap: 20 }}>
       <div className="dvh">
         <button type="button" className="c-btn icon dim2" aria-label={t.back} title={t.back} onClick={p.onBack}><Icon name="arrow_back" /></button>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -320,7 +375,7 @@ function DeviceContents(p: DevicePanelProps & { tab: ContentsTab; onTab: (t: Con
         )}
         {p.tab === "songs" && (
           <div className="dsongs">
-            {songs.map((x2) => <SongLine key={x2.id} s={x2} cover={p.covers[x2.album_key]} onRemove={() => p.onRemoveSong(x2.id)} />)}
+            {songs.map((x2) => <SongLine key={x2.id} s={x2} cover={p.covers[x2.album_key]} onRemove={() => p.onRemoveSong(x2.id)} onMenu={p.onSongMenu} />)}
           </div>
         )}
         {p.tab === "autos" && (
@@ -355,20 +410,13 @@ function cardClick(open: () => void) {
   };
 }
 
-function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void }) {
+function DeviceRows(p: DevicePanelProps & { over: boolean; onSeeAllOf: (t: ContentsTab) => void; only: DeviceOnlyAlbum[] | null; onImport: (keys: string[]) => void }) {
   const s = p.device.settings!;
   const { autos, albums, songs } = deviceItems(p);
   const canDrop = s.scope.kind === "albums";
-  const [dropRef, over] = useDropTarget<HTMLDivElement>(
-    (d) => (d.kind === "album" && canDrop) || d.kind === "song",
-    (d) => {
-      if (d.kind === "album") p.onAddAlbum(d.key);
-      else if (d.kind === "song") p.onAddSong(d.id);
-    },
-  );
 
   return (
-    <div ref={dropRef} className={over ? "dvb over" : "dvb"}>
+    <div className={p.over ? "dvb over" : "dvb"}>
       <div className="dvr">
         <div className="lh">
           <h3>{t.autoAlbums}</h3>
@@ -407,7 +455,7 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
           <span className="t-sub tnum">{t.albumsN2(count(albums.length))}</span>
           {albums.length > 0 && <button type="button" className="c-btn text" onClick={() => p.onSeeAllOf("albums")}>{t.seeAll}</button>}
         </div>
-        <div className="dstrip">
+        <Strip className="dstrip">
           {canDrop && (
             <div className="alb slot">
               <div className="drop" title={t.dropAlbum} aria-label={t.dropAlbum} role="img">
@@ -435,7 +483,7 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
               </div>
             );
           })}
-        </div>
+        </Strip>
       </div>
 
       {songs.length > 0 && (
@@ -446,8 +494,40 @@ function DeviceRows(p: DevicePanelProps & { onSeeAllOf: (t: ContentsTab) => void
             <button type="button" className="c-btn text" onClick={() => p.onSeeAllOf("songs")}>{t.seeAll}</button>
           </div>
           <div className="dsongs">
-            {songs.slice(0, 5).map((x) => <SongLine key={x.id} s={x} cover={p.covers[x.album_key]} />)}
+            {songs.slice(0, 5).map((x) => <SongLine key={x.id} s={x} cover={p.covers[x.album_key]} onMenu={p.onSongMenu} />)}
           </div>
+        </div>
+      )}
+
+      {(p.only === null || p.only.length > 0) && (
+        <div className="dvr">
+          <div className="lh">
+            <h3>{t.notOnPc}</h3>
+            <span className="t-sub tnum">{p.only === null ? t.searchingDevice : t.albumsN2(count(p.only.length))}</span>
+            {p.only && <button type="button" className="c-btn text" onClick={() => p.onImport([])}>{t.importAll}</button>}
+          </div>
+          {p.only && (
+            <Strip className="dstrip">
+              {p.only.map((a) => (
+                <div
+                  key={a.key}
+                  className="alb only"
+                  onClick={() => p.onImport([a.key])}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    p.onOnlyMenu(e, () => p.onImport([a.key]));
+                  }}
+                >
+                  <button type="button" className="cv" aria-label={a.title} style={a.cover ? { backgroundImage: `url(${a.cover})` } : undefined}>
+                    {!a.cover && <span className="cv-t">{a.title}</span>}
+                    {a.converted && <span className="cvtag">{t.converted}</span>}
+                  </button>
+                  <span className="a1" title={a.title}>{a.title}</span>
+                  <span className="a2">{a.artist}</span>
+                </div>
+              ))}
+            </Strip>
+          )}
         </div>
       )}
     </div>

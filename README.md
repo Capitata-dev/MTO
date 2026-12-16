@@ -44,7 +44,18 @@ remove, and how much space will be left. For each device, choose to sync
 **Albums you drag in** or **All albums**. From the second sync on, only the
 songs added or changed since the previous sync are transferred. You can
 also choose what happens when the device is connected: **Do nothing**,
-**Show sync summary** or **Sync automatically**.
+**Show sync summary** or **Sync automatically**. When you close the window,
+Music Take-Out keeps running in the notification area, so connecting a device
+is all it takes to sync. It can also open when Windows starts. You can turn
+both off in the settings.
+
+Albums on a USB-connected device that aren't on this PC, including ones you
+copied there yourself, are listed in the device area. You can import them into
+your library; the songs on the device stay where they are and are synced from
+then on.
+
+Devices connected as USB storage can be ejected safely right from the sync
+result or its notification with **Eject**.
 
 Once a device is set up, Music Take-Out recognizes it as the same device
 automatically, even if its drive letter or USB port changes.
@@ -117,10 +128,20 @@ setting.
 
 Music Take-Out is also a music player for the library on your PC. Play
 songs by album, artist, playlist or auto playlist. Audio is output through
-WASAPI in shared or exclusive mode, with upsampling support.
+WASAPI in shared or exclusive mode, with upsampling support. The media
+keys on your keyboard work too, and the song that's playing appears with
+its cover in the Windows media controls. Next time you open the app, you can
+pick up where you left off. Home shows **Recently played**, **Most played**
+and artist mixes built from what you listen to.
 
 Import CDs into your library as FLAC. Song titles and covers are fetched
-from MusicBrainz and the Cover Art Archive automatically.
+from MusicBrainz and the Cover Art Archive automatically. If no titles are
+found, copy a track list from a web page and paste it into **Paste titles**
+to apply them all at once; numbers and lengths are removed for you.
+
+Drag songs or folders from File Explorer to copy them into your library.
+Songs and albums you no longer need go to the Recycle Bin with **Delete…**
+in the right-click menu.
 
 <table>
   <tr>

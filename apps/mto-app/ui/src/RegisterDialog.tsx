@@ -41,6 +41,8 @@ export function RegisterDialog(props: {
   const [infoEncoding, setInfoEncoding] = useState<InfoEncoding>(existing?.info_encoding ?? "utf8");
   // ふだんはドラッグしたアルバムだけを送る。すべてを送るのはここで選んだときだけ。
   const [scopeKind, setScopeKind] = useState<Scope["kind"]>(existing?.scope.kind ?? "albums");
+  // 音楽の上限（GB、小数も可）。空なら上限なし。
+  const [limit, setLimit] = useState<string>(existing?.max_bytes ? String(Math.round((existing.max_bytes / GB) * 10) / 10) : "");
   const [candidates, setCandidates] = useState<MusicDirCandidate[]>([]);
   const [folder, setFolder] = useState(existing?.music_dir ?? "");
   const [busy, setBusy] = useState(false);
@@ -77,6 +79,7 @@ export function RegisterDialog(props: {
       on_connect: onConnect,
       last_sync: existing?.last_sync ?? null,
       last_seen: existing?.last_seen ?? null,
+      max_bytes: limitBytes(limit),
     };
     try {
       if (mode === "edit" && device.id) {
@@ -91,6 +94,7 @@ export function RegisterDialog(props: {
     }
   };
 
+  const limitBad = limit.trim() !== "" && limitBytes(limit) === null;
   const info = device.info;
   const total = info?.total_bytes ?? existing?.last_seen?.total_bytes ?? 0;
   const sub = [info?.device_name, info?.storage_name, total > 0 ? bytesText(total) : null].filter(Boolean).join(" · ");
@@ -108,7 +112,7 @@ export function RegisterDialog(props: {
           {mode === "new" && info ? <Button kind="text" onClick={() => props.onIgnore(info.stable_id, info.device_name)}>{t.dontSetUp}</Button> : <span />}
           <div className="h8">
             <Button large className="w1" onClick={props.onClose}>{mode === "new" ? t.notNow : t.cancel}</Button>
-            <Button kind="primary" large className="w1" disabled={busy || !name.trim()} onClick={save}>{mode === "new" ? t.setUpDone : t.save}</Button>
+            <Button kind="primary" large className="w1" disabled={busy || !name.trim() || limitBad} onClick={save}>{mode === "new" ? t.setUpDone : t.save}</Button>
           </div>
         </>
       }
@@ -158,6 +162,11 @@ export function RegisterDialog(props: {
             <span />
             <Disclosure label={t.advanced}>
               <div className="v16" style={{ gap: 6 }}>
+                <span className="t-sub">{t.musicLimit}</span>
+                <span className="h8">
+                  <Field width="w1" value={limit} label={t.musicLimit} placeholder={t.noLimit} error={limitBad} onChange={setLimit} />
+                  <span>GB</span>
+                </span>
                 <span className="t-sub">{t.wavEncoding}</span>
                 <Select<InfoEncoding> width="w2" value={infoEncoding} label={t.wavEncoding} onChange={setInfoEncoding} options={ENCODINGS.map((e) => [e, infoEncodingLabel[e]])} />
                 <span className="t-sub">{t.wavEncodingSub}</span>
@@ -181,4 +190,12 @@ export function RegisterDialog(props: {
       {error && <Message error>{error}</Message>}
     </Dialog>
   );
+}
+
+const GB = 1024 ** 3;
+
+/** 入力された上限（GB）をバイトにする。空や 0 以下、数でないものは null。 */
+function limitBytes(v: string): number | null {
+  const n = Number(v.trim().replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)));
+  return v.trim() !== "" && Number.isFinite(n) && n > 0 ? Math.round(n * GB) : null;
 }

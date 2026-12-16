@@ -1,6 +1,6 @@
 // 同期中と同期の結果。アルバムの一覧はそのまま残し、右のパネルだけを進み具合に切り替える。
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import type { DeviceView, Outcome, SyncAlbumRow, SyncWait } from "./api";
+import type { DeviceView, Outcome, SyncAlbumRow, SyncEvent, SyncWait } from "./api";
 import { DeviceHead } from "./DevicePanel";
 import { bytesText, count } from "./format";
 import { Button, Icon, StateIcon, type IconName } from "./ui";
@@ -126,6 +126,31 @@ export interface SyncState {
   wait?: SyncWait;
 }
 
+/** 同期の知らせを数える。裏側（background.rs の apply）と同じ数え方。 */
+export function reduceSync(s: SyncState, e: SyncEvent): SyncState {
+  switch (e.kind) {
+    case "waiting":
+      return { ...s, wait: e.wait };
+    case "started":
+      return { ...s, wait: undefined, albums: e.albums, totalTracks: e.total_tracks + (s.carriedOk ?? 0), totalBytes: e.total_bytes + (s.carriedBytes ?? 0), startedAt: Date.now(), startedBytes: s.bytesDone };
+    case "track":
+      return { ...s, index: e.index, currentAlbum: e.album, currentTitle: e.title, encoding: null, pendingBytes: e.bytes, curBytes: 0 };
+    case "bytes":
+      return { ...s, curBytes: e.done };
+    case "encoding":
+      return { ...s, encoding: e.tag };
+    case "finished":
+      return {
+        ...s,
+        finished: s.finished + 1,
+        curBytes: 0,
+        okCount: s.okCount + (e.ok ? 1 : 0),
+        bytesDone: s.bytesDone + (e.ok ? (s.pendingBytes ?? 0) : 0),
+        doneByAlbum: { ...s.doneByAlbum, [e.album]: (s.doneByAlbum[e.album] ?? 0) + 1 },
+      };
+  }
+}
+
 /** MTO Link のスマホが同期の前に待っているところ（送り始める前）。 */
 export function syncWaiting(s: SyncState): boolean {
   return !!s.wait && !s.outcome && !s.error && !s.startedAt;
@@ -158,6 +183,18 @@ export function WaitCard({ wait, onGo, onSkip }: { wait: SyncWait | "skipped"; o
   );
 }
 
+/** 同期待ちのカード（「同期待ち」は機器の名前の段に出る）。ほかの機器の同期が終わったら始める。取り消せる。 */
+export function QueuedCard({ after, onCancel }: { after: string; onCancel: () => void }) {
+  return (
+    <div className="ebox" role="status">
+      <span className="hd"><Icon name="schedule" className="dim3" />{t.queuedAfter(after)}</span>
+      <div className="bt">
+        <Button kind="text" onClick={onCancel}>{t.cancel}</Button>
+      </div>
+    </div>
+  );
+}
+
 /** 残り時間（分）。始めて 10 秒たつまでは、速さが落ち着かないので出さない。 */
 function minutesLeft(sync: SyncState): number | null {
   if (!sync.startedAt) return null;
@@ -175,7 +212,7 @@ export function syncCleanDone(s: SyncState): boolean {
 }
 
 /** 同期完了のカード。右上の × で閉じる。 */
-export function DoneCard({ sync, device, onClose }: { sync: SyncState; device: DeviceView; onClose: () => void }) {
+export function DoneCard({ sync, device, onClose, onEject }: { sync: SyncState; device: DeviceView; onClose: () => void; onEject?: () => void }) {
   const o = sync.outcome!;
   const sent = (sync.carriedOk ?? 0) + o.copied + o.adopted;
   return (
@@ -205,6 +242,14 @@ export function DoneCard({ sync, device, onClose }: { sync: SyncState; device: D
           </>
         )}
       </div>
+      {onEject && device.info?.transport === "drive" && (
+        <span>
+          <button type="button" className="c-btn" onClick={onEject}>
+            <Icon name="eject" />
+            {t.eject}
+          </button>
+        </span>
+      )}
     </div>
   );
 }

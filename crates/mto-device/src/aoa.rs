@@ -280,10 +280,7 @@ fn link_err(e: aoa_link::Error) -> io::Error {
         ),
         aoa_link::Error::Closed => io::Error::new(
             io::ErrorKind::ConnectionAborted,
-            mto_core::msg!(
-                "スマホとのつながりが切れました",
-                "Lost connection to the phone"
-            ),
+            mto_core::msg!("スマホとの接続が切れました", "Lost connection to the phone"),
         ),
         aoa_link::Error::Io(e) => e,
         other => io::Error::other(other.to_string()),
@@ -635,10 +632,7 @@ impl AoaStorage {
         let link = guard.as_mut().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::ConnectionAborted,
-                mto_core::msg!(
-                    "スマホとのつながりが切れました",
-                    "Lost connection to the phone"
-                ),
+                mto_core::msg!("スマホとの接続が切れました", "Lost connection to the phone"),
             )
         })?;
         let stream = self.next_stream.get();
@@ -698,7 +692,7 @@ impl AoaStorage {
                         return Err(io::Error::new(
                             io::ErrorKind::ConnectionAborted,
                             mto_core::msg!(
-                                "スマホがつながりを閉じました: {reason}",
+                                "スマホが接続を終了しました: {reason}",
                                 "The phone closed the connection: {reason}"
                             ),
                         ));
@@ -982,7 +976,7 @@ struct NeedsConsent;
 impl std::fmt::Display for NeedsConsent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&mto_core::msg!(
-            "ほかの経路で入れたファイルなので、スマホでの確認が必要です",
+            "ほかの方法で保存したファイルなので、スマホでの確認が必要です",
             "These files were added another way. Confirm on the phone."
         ))
     }

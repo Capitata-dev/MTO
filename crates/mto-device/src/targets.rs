@@ -174,7 +174,7 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 mto_core::msg!(
-                    "取り外せるドライブにだけ書きます",
+                    "取り外し可能なドライブにのみ書き込みます",
                     "Only removable drives can be written to"
                 ),
             ));
@@ -216,7 +216,10 @@ pub fn open(target: &str) -> io::Result<Box<dyn DeviceStorage>> {
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        mto_core::msg!("送り先の形が違います: {target}", "Invalid target: {target}"),
+        mto_core::msg!(
+            "転送先の形式が正しくありません: {target}",
+            "Invalid target: {target}"
+        ),
     ))
 }
 

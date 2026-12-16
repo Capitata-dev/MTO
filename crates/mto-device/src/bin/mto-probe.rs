@@ -229,7 +229,7 @@ fn drive_test(root: &str) -> Result<(), Box<dyn std::error::Error>> {
         .ok_or_else(|| format!("{root} が見つかりません"))?;
     if vol.kind != msc::DriveKind::Removable {
         return Err(format!(
-            "{} は {:?} です。取り外せるドライブにだけ書きます",
+            "{} は {:?} です。取り外し可能なドライブにのみ書き込みます",
             vol.root, vol.kind
         )
         .into());

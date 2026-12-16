@@ -15,8 +15,8 @@ pub enum Repeat {
     One,
 }
 
-/// 再生待ちの列。
-#[derive(Debug, Clone, Default)]
+/// 再生待ちの列。次に起動したときに続きから再生できるよう、そのまま保存できる。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Queue {
     /// 入れた順の曲。
     items: Vec<String>,
