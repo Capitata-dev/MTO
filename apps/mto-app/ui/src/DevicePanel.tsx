@@ -8,6 +8,7 @@ import { Button, Icon, Message, RollNum, Seg } from "./ui";
 import { kindIcon, kindLabel, t } from "./text";
 import { useDropTarget } from "./drag";
 import { ImportDialog } from "./ImportDialog";
+import { PlaylistRows } from "./SyncView";
 
 /** 容量の帯の CSS 変数。ほかのファイル · MTO の曲 · 次回の同期で追加 · 空き。 */
 export function barVars(total: number, other: number, mto: number, adding: number): React.CSSProperties {
@@ -87,6 +88,11 @@ export interface DevicePanelProps {
 
 type ContentsTab = "albums" | "songs" | "autos";
 
+/** 機器に入れるプレイリスト（機器の設定の並び）。 */
+export function deviceLists(device: DeviceView, playlists: PlaylistSummary[] | null): PlaylistSummary[] {
+  return (device.settings?.playlists ?? []).map((id) => playlists?.find((x) => x.id === id)).filter((x): x is PlaylistSummary => !!x);
+}
+
 export function DevicePanel(props: DevicePanelProps) {
   const { device, status } = props;
   const s = device.settings;
@@ -94,13 +100,23 @@ export function DevicePanel(props: DevicePanelProps) {
   const [contents, setContents] = useState<ContentsTab | null>(null);
   // 機器にあって PC にないアルバム。null は探している途中。
   const [only, setOnly] = useState<DeviceOnlyAlbum[] | null>(null);
+  // 機器の中を読み取れなかったときの理由（0 件と見分けるため、欄に出す）。
+  const [onlyError, setOnlyError] = useState<string | null>(null);
   const [importing, setImporting] = useState<string[] | null>(null);
   const target = device.connected && s ? device.info?.target : undefined;
   useEffect(() => {
     if (!target || !device.id) return;
     let live = true;
     setOnly(null);
-    api.deviceOnlyAlbums(target, device.id).then((a) => live && setOnly(a), () => live && setOnly([]));
+    setOnlyError(null);
+    api.deviceOnlyAlbums(target, device.id).then(
+      (a) => live && setOnly(a),
+      (e) => {
+        if (!live) return;
+        setOnly([]);
+        setOnlyError(String(e));
+      },
+    );
     return () => {
       live = false;
     };
@@ -164,6 +180,7 @@ export function DevicePanel(props: DevicePanelProps) {
     const adding = status.adding ?? [];
     const removing = status.removing ?? [];
     const album = (k: string) => props.albums.find((a) => a.key === k);
+    const lists = deviceLists(device, props.playlists);
     const sub = [removeN > 0 && t.removeN(count(removeN)), status.to_encode > 0 && t.convertN(count(status.to_encode)), next > 0 && bytesText(next)].filter(Boolean) as string[];
     return (
       <div ref={dropRef} className={dvClass} style={{ gap: 20 }}>
@@ -209,9 +226,15 @@ export function DevicePanel(props: DevicePanelProps) {
               </div>
             </>
           )}
+          {lists.length > 0 && (
+            <>
+              <p className="stl tnum" style={adding.length > 0 ? { marginTop: 16 } : undefined}>{t.syncPlaylists(count(lists.length))}</p>
+              <PlaylistRows lists={lists} covers={props.covers} />
+            </>
+          )}
           {removing.length > 0 && (
             <>
-              <p className="stl tnum" style={adding.length > 0 ? { marginTop: 16 } : undefined}>{t.removingSongs(count(removeN))}</p>
+              <p className="stl tnum" style={adding.length > 0 || lists.length > 0 ? { marginTop: 16 } : undefined}>{t.removingSongs(count(removeN))}</p>
               <div className="syl">
                 {removing.map((x, i) => {
                   const c = props.covers[x.album_key];
@@ -280,7 +303,7 @@ export function DevicePanel(props: DevicePanelProps) {
       )}
       {props.statusError && <Message error>{props.statusError}</Message>}
 
-      <DeviceRows {...props} over={over} onSeeAllOf={setContents} only={target ? only : []} onImport={setImporting} />
+      <DeviceRows {...props} over={over} onSeeAllOf={setContents} only={target ? only : []} onlyError={target ? onlyError : null} onImport={setImporting} />
       {importDialog}
 
       <div className="dfoot">
@@ -410,7 +433,7 @@ function cardClick(open: () => void) {
   };
 }
 
-function DeviceRows(p: DevicePanelProps & { over: boolean; onSeeAllOf: (t: ContentsTab) => void; only: DeviceOnlyAlbum[] | null; onImport: (keys: string[]) => void }) {
+function DeviceRows(p: DevicePanelProps & { over: boolean; onSeeAllOf: (t: ContentsTab) => void; only: DeviceOnlyAlbum[] | null; onlyError: string | null; onImport: (keys: string[]) => void }) {
   const s = p.device.settings!;
   const { autos, albums, songs } = deviceItems(p);
   const canDrop = s.scope.kind === "albums";
@@ -499,12 +522,12 @@ function DeviceRows(p: DevicePanelProps & { over: boolean; onSeeAllOf: (t: Conte
         </div>
       )}
 
-      {(p.only === null || p.only.length > 0) && (
+      {(p.only === null || p.only.length > 0 || p.onlyError) && (
         <div className="dvr">
           <div className="lh">
             <h3>{t.notOnPc}</h3>
-            <span className="t-sub tnum">{p.only === null ? t.searchingDevice : t.albumsN2(count(p.only.length))}</span>
-            {p.only && <button type="button" className="c-btn text" onClick={() => p.onImport([])}>{t.importAll}</button>}
+            <span className="t-sub tnum">{p.onlyError ?? (p.only === null ? t.searchingDevice : t.albumsN2(count(p.only.length)))}</span>
+            {p.only && !p.onlyError && <button type="button" className="c-btn text" onClick={() => p.onImport([])}>{t.importAll}</button>}
           </div>
           {p.only && (
             <Strip className="dstrip">

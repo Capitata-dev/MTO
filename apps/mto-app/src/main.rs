@@ -801,12 +801,21 @@ async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<Dev
         *c = seen_ids.clone();
         newly
     };
+    let mut refreshed = false;
     for id in newly {
         if let Some(d) = settings.devices.get(&id)
             && !d.playlists.is_empty()
         {
-            lists::refresh_on_connect(&state, &d.playlists);
+            match lists::refresh_on_connect(&state, &d.playlists) {
+                Some(changed) => refreshed |= changed,
+                // ライブラリの読み込みがまだなら、つながっていないことにして、次に見たときに選び直す。
+                None => state.connected.lock().unwrap().retain(|c| *c != id),
+            }
         }
+    }
+    // 選び直したら、画面にプレイリストを読み直させる（ジャケットと曲数が変わる）。
+    if refreshed {
+        let _ = app.emit("playlists-changed", ());
     }
     // つながっている登録済みの機器は、見えた様子を覚えておく（つないでいないときの表示用）。
     // 変わったときだけ書く（裏側が数秒ごとに読み直すので、毎回書くと設定のファイルを書き続ける）。
