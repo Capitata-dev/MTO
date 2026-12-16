@@ -1,5 +1,6 @@
 // 曲名の貼り付け。アルバムの情報の「曲名を貼り付け」に、番号や長さの付いた一覧を貼ると、曲名だけを取り出して
 // 並び順に当てはめる。曲数が合わないと適用できない。適用するとタグを書き、ファイルを標準の並べ方へ移す。
+import { js } from "../jslit.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { check, freshApp, step } from "./lib.mjs";
@@ -8,7 +9,7 @@ const ALBUM = "Old Tapes/Cassette Days";
 
 export default async function (t) {
   const type = (text) =>
-    t.evaluate(`(() => { const ta = document.querySelector("textarea.pta"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(text)}); ta.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    t.evaluate(`(() => { const ta = document.querySelector("textarea.pta"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${js(text)}); ta.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
   const applyBtn = `[...document.querySelectorAll(".c-dialog button, [role=dialog] button")].find((b) => b.textContent === "適用")`;
 
   await step("アルバムの情報から「曲名を貼り付け」を開く", async () => {

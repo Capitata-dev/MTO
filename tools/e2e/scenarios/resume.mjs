@@ -1,4 +1,5 @@
 // 前回の続き。アプリを終えて起動し直すと、列・曲・位置・音量・リピートが一時停止のまま戻り、「再生」でその位置から鳴る。
+import { js } from "../jslit.mjs";
 import { check, freshApp, playerState, step } from "./lib.mjs";
 
 const ALBUM = "Hikari/夜明けの手前";
@@ -6,7 +7,7 @@ const ALBUM = "Hikari/夜明けの手前";
 export default async function (t) {
   await step("アルバムの2曲目を途中まで聴き、音量とリピートを変える", async () => {
     await freshApp(t);
-    await t.evaluate(`mto.invoke("player_play", { album: ${JSON.stringify(ALBUM)}, ids: [], start: 1 }).then(() => true)`);
+    await t.evaluate(`mto.invoke("player_play", { album: ${js(ALBUM)}, ids: [], start: 1 }).then(() => true)`);
     await t.waitFor(`mto.invoke("player_state").then((p) => p?.title === "白い朝" && p.playing)`, 5000);
     await t.evaluate(`mto.invoke("player_toggle").then(() => mto.invoke("player_seek", { ms: 3000 })).then(() => mto.invoke("player_set_volume", { volume: 0.4 })).then(() => mto.invoke("player_set_repeat", { repeat: "all" })).then(() => true)`);
     // 5 秒ごとに書くので、書き終わるまで待つ。

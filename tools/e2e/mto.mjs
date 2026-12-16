@@ -193,7 +193,7 @@ export async function start({ fresh = false, songs = true } = {}) {
     if (!fs.existsSync(src)) throw new Error(`${src} がありません。先に cargo build -p mto-app を実行してください`);
     fs.mkdirSync(BIN, { recursive: true });
     exe = path.join(BIN, "music-take-out.exe");
-    fs.copyFileSync(src, exe);
+    await copyWhenFree(src, exe);
   }
   const log = fs.openSync(path.join(ROOT, "app.log"), "w");
   const p = spawn(exe, [], { env: appEnv(installed), detached: true, stdio: ["ignore", log, log] });
@@ -202,6 +202,19 @@ export async function start({ fresh = false, songs = true } = {}) {
   writeState(s);
   await pageReady();
   return s;
+}
+
+/** 止めた直後の exe は、Windows がしばらく使用中のまま持っている。空くまで待ってから写す。 */
+async function copyWhenFree(src, dest) {
+  for (let i = 0; ; i++) {
+    try {
+      fs.copyFileSync(src, dest);
+      return;
+    } catch (e) {
+      if (!["EBUSY", "EPERM"].includes(e.code) || i >= 40) throw e;
+      await sleep(250);
+    }
+  }
 }
 
 function appEnv(installed) {
