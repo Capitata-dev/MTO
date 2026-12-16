@@ -1,6 +1,6 @@
 // 同期中と同期の結果。アルバムの一覧はそのまま残し、右のパネルだけを進み具合に切り替える。
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import type { DeviceView, Outcome, SyncAlbumRow, SyncEvent, SyncWait } from "./api";
+import type { DeviceView, Outcome, PlaylistSummary, SyncAlbumRow, SyncEvent, SyncWait } from "./api";
 import { DeviceHead } from "./DevicePanel";
 import { bytesText, count } from "./format";
 import { Button, Icon, StateIcon, type IconName } from "./ui";
@@ -254,17 +254,40 @@ export function DoneCard({ sync, device, onClose, onEject }: { sync: SyncState; 
   );
 }
 
-/** 同期中の機器の欄。終わったら（うまくいってもいかなくても）いつもの機器の欄にカードを重ねて出す。 */
-export function SyncPanel({ sync, device, covers, onCancel }: { sync: SyncState; device: DeviceView; covers: Record<string, string | null>; onCancel: () => void }) {
+/** 同期で機器に入れるプレイリストの行（接続時の確認と同期中）。ジャケットは中の曲のアルバム 4 枚。 */
+export function PlaylistRows({ lists, covers, done }: { lists: PlaylistSummary[]; covers: Record<string, string | null>; done?: boolean }) {
   return (
-    <div className="dv">
-      <DeviceHead device={device} state={t.syncingNow} disabled onEdit={() => {}} />
-      <Progress sync={sync} covers={covers} onCancel={onCancel} />
+    <div className="syl">
+      {lists.map((p) => (
+        <div key={p.id}>
+          <span className="mx4" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => {
+              const c = covers[p.album_keys[i] ?? ""];
+              return <i key={i} style={c ? { backgroundImage: `url(${c})` } : undefined} />;
+            })}
+          </span>
+          <span style={{ minWidth: 0 }}>
+            <span className="t">{p.name}</span>
+            <span className="a tnum">{[t.songsN(count(p.tracks)), p.refresh && t.refreshShort[p.refresh]].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="s">{done && <StateIcon state="done" size={16} />}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
-function Progress({ sync, covers, onCancel }: { sync: SyncState; covers: Record<string, string | null>; onCancel: () => void }) {
+/** 同期中の機器の欄。終わったら（うまくいってもいかなくても）いつもの機器の欄にカードを重ねて出す。 */
+export function SyncPanel({ sync, device, covers, lists, onCancel }: { sync: SyncState; device: DeviceView; covers: Record<string, string | null>; lists: PlaylistSummary[]; onCancel: () => void }) {
+  return (
+    <div className="dv">
+      <DeviceHead device={device} state={t.syncingNow} disabled onEdit={() => {}} />
+      <Progress sync={sync} covers={covers} lists={lists} onCancel={onCancel} />
+    </div>
+  );
+}
+
+function Progress({ sync, covers, lists, onCancel }: { sync: SyncState; covers: Record<string, string | null>; lists: PlaylistSummary[]; onCancel: () => void }) {
   const pct = syncPct(sync);
   const left = minutesLeft(sync);
   const pctRef = useRef<HTMLSpanElement>(null);
@@ -316,6 +339,13 @@ function Progress({ sync, covers, onCancel }: { sync: SyncState; covers: Record<
             );
           })}
         </div>
+        {lists.length > 0 && (
+          <>
+            <p className="stl tnum">{t.syncPlaylists(count(lists.length))}</p>
+            {/* プレイリストのファイルは曲を送り終えてから書くので、曲がすべて済んだら済みにする。 */}
+            <PlaylistRows lists={lists} covers={covers} done={syncPct(sync) >= 100} />
+          </>
+        )}
       </div>
 
       <div className="dfoot">

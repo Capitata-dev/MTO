@@ -569,7 +569,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .cap { display: flex; flex-direction: column; gap: 10px; }
 .cap .l { display: flex; align-items: baseline; justify-content: space-between; }
 .hi { color: var(--text); }
-.dvb { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
+/* 機器の欄の本体。縦にスクロールする（端のぼかしは edgefade.ts）。 */
+.dvb { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.dvb > * { flex-shrink: 0; }
 .dvr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .dvr .lh { display: flex; align-items: baseline; gap: 10px; }
 .dvr .lh h3 { font-size: 20px; font-weight: 200; line-height: 1.2; }
@@ -600,7 +602,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .sy-now .t-sub { display: block; }
 .syl { display: flex; flex-direction: column; }
 .syl > div { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; height: 52px; font-size: 13px; }
-.syl i { width: 40px; height: 40px; display: block; background: var(--f1) center / cover no-repeat; }
+.syl > div > i { width: 40px; height: 40px; display: block; background: var(--f1) center / cover no-repeat; }
+/* プレイリストの行のジャケット（中の曲のアルバム 4 枚）。 */
+.syl .mx4 { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; width: 40px; height: 40px; }
+.syl .mx4 > i { display: block; background: var(--f1) center / cover no-repeat; }
 .syl .s { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 4px; }
 .syl .a { display: block; font-size: 12px; color: var(--text-2); }
 .syl .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -801,7 +806,6 @@ button.lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .sum .t-sub { font-size: 13px; }
 
 /* 機器の中身（すべて見る）と「楽曲」の列。 */
-.dvb.scroll { overflow-y: auto; }
 .dg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 14px; }
 .dg4 .cvw { position: relative; }
 .dg4 .cvw > .cv, .dg4 .cvw > .mx4 { width: 100%; aspect-ratio: 1; }

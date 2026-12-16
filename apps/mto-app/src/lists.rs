@@ -45,14 +45,17 @@ pub fn device_playlist_tracks(state: &AppState, playlists: &[String]) -> HashSet
 }
 
 /// つながったばかりの機器に入れる自動プレイリストを選び直す（「機器を接続するたび」）。
-/// ライブラリを読み込んでいなければ何もしない（読み込みを待たせないため）。
-pub fn refresh_on_connect(state: &AppState, playlists: &[String]) {
-    let Some((lib, _)) = state.cached_library() else {
-        return;
-    };
+/// ライブラリをまだ読み込んでいなければ None（読み込みを待たせないため。呼んだ側があとでもう一度呼ぶ）。
+/// 返り値は選び直したかどうか。
+pub fn refresh_on_connect(state: &AppState, playlists: &[String]) -> Option<bool> {
+    let (lib, _) = state.cached_library()?;
+    let mut changed = false;
     let _ = state.update_playlists(|s| {
-        s.refresh_due(playlists, &lib, now_secs(), true, seed());
+        changed = !s
+            .refresh_due(playlists, &lib, now_secs(), true, seed())
+            .is_empty();
     });
+    Some(changed)
 }
 
 // ---- ライブラリの見方 ----

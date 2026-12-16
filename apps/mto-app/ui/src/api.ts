@@ -305,6 +305,8 @@ export const api = {
   appVersion: () => invoke<string>("app_version"),
   cancelSync: () => invoke<void>("cancel_sync"),
   onSync: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync", (e) => f(e.payload)),
+  /** 自動更新プレイリストを選び直した（機器を接続したとき）。 */
+  onPlaylistsChanged: (f: () => void): Promise<UnlistenFn> => listen("playlists-changed", () => f()),
   cdDrives: () => invoke<CdDriveView[]>("cd_drives"),
   cdInfo: (drive: string) => invoke<DiscView>("cd_info", { drive }),
   cdCover: (releaseId: string) => invoke<string | null>("cd_cover", { releaseId }),

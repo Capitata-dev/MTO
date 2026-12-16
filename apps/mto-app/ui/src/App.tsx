@@ -22,7 +22,7 @@ import { setKnownArtists } from "./format";
 import { AlbumDetail } from "./AlbumDetail";
 import { MixDetail } from "./MixDetail";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
-import { DevicePanel } from "./DevicePanel";
+import { DevicePanel, deviceLists } from "./DevicePanel";
 import { NewSongsReview } from "./NewSongsReview";
 import { DoneCard, QueuedCard, reduceSync, ResultCard, resultState, SyncPanel, syncCleanDone, syncPct, syncWaiting, WaitCard, type SyncState } from "./SyncView";
 import { LinkDialog, PairDialog } from "./LinkDialog";
@@ -533,6 +533,11 @@ export function App() {
   useEffect(() => {
     if (library) void loadPlaylists();
   }, [library, loadPlaylists]);
+  // 機器の接続で自動更新プレイリストを選び直したら、読み直す（ジャケットと曲数が変わる）。
+  useEffect(() => {
+    const off = api.onPlaylistsChanged(() => void loadPlaylists());
+    return () => void off.then((f) => f());
+  }, [loadPlaylists]);
 
   /** 自分で作ったプレイリストに曲を入れる・外す。album を渡せばアルバムの曲すべて。 */
   const togglePlaylist = async (id: string, album: string | null, ids: string[], include: boolean) => {
@@ -1240,7 +1245,7 @@ export function App() {
             </div>
           )}
           {syncHere && !sync.outcome && !sync.error && !syncWaiting(sync) ? (
-            <SyncPanel sync={sync} device={current} covers={covers} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} />
+            <SyncPanel sync={sync} device={current} covers={covers} lists={deviceLists(current, playlists)} onCancel={() => { setSync((s) => (s ? { ...s, canceling: true } : s)); void api.cancelSync(); }} />
           ) : (
             <DevicePanel
               device={current}

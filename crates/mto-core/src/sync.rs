@@ -119,6 +119,8 @@ pub struct Plan {
     pub orphans: Vec<ManifestEntry>,
     /// MTO が入れたが、同期の対象から外した曲（同期のときに消す）。`mark_removals` で分ける。
     pub remove: Vec<ManifestEntry>,
+    /// 機器の中の音楽フォルダ。曲を消して空になったフォルダは、ここまで遡って消す（ここは消さない）。
+    pub music_dir: Vec<String>,
 }
 
 impl Plan {
@@ -194,7 +196,10 @@ pub fn plan(
         .collect();
     let rel_paths = library::device_paths_with(&lib.tracks, opts, &exts);
     let mut used = HashSet::new();
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        music_dir: music_dir.to_vec(),
+        ..Plan::default()
+    };
     // 元の曲 → MTO が前に入れた場所（小文字のパス）。
     let mut by_source: std::collections::HashMap<&str, Vec<&String>> =
         std::collections::HashMap::new();
@@ -540,6 +545,8 @@ pub fn execute_with(
         .collect();
     let total = work.len();
     let mut since_save = 0;
+    // 消したファイル。あとで、空になったフォルダを片付ける。
+    let mut emptied: Vec<Vec<String>> = Vec::new();
     remove_partial_files(storage, plan);
 
     for (index, item) in work.into_iter().enumerate() {
@@ -636,7 +643,10 @@ pub fn execute_with(
                 for old in &item.replaces {
                     let old_path = crate::storage::split_path(old);
                     match storage.remove(&old_path) {
-                        Ok(()) => out.replaced += 1,
+                        Ok(()) => {
+                            out.replaced += 1;
+                            emptied.push(old_path.clone());
+                        }
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                         Err(e) => out.failed.push((
                             old_path.clone(),
@@ -680,7 +690,10 @@ pub fn execute_with(
             }
             let p = crate::storage::split_path(&e.path);
             match storage.remove(&p) {
-                Ok(()) => out.removed += 1,
+                Ok(()) => {
+                    out.removed += 1;
+                    emptied.push(p.clone());
+                }
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => {
                     out.failed.push((
@@ -693,8 +706,33 @@ pub fn execute_with(
             manifest.files.remove(&e.path.to_lowercase());
         }
     }
+    remove_empty_dirs(storage, &plan.music_dir, &emptied);
     save(manifest)?;
     Ok(out)
+}
+
+/// 曲を消して空になったフォルダ（アルバム・アーティスト）を消す。音楽フォルダの手前まで遡る。
+/// 音楽フォルダの外と、何か残っているフォルダ（ジャケットの画像なども含む）は消さない。消せなくても同期は続ける。
+fn remove_empty_dirs(storage: &dyn DeviceStorage, music_dir: &[String], removed: &[Vec<String>]) {
+    let mut dirs: std::collections::BTreeSet<Vec<String>> = removed
+        .iter()
+        .filter_map(|p| p.split_last().map(|(_, dir)| dir.to_vec()))
+        .filter(|d| d.len() > music_dir.len() && d.starts_with(music_dir))
+        .collect();
+    // 深いものから見る。消せたら親も候補にする。
+    while let Some(dir) = dirs.iter().max_by_key(|d| d.len()).cloned() {
+        dirs.remove(&dir);
+        if !matches!(storage.list(&dir), Ok(entries) if entries.is_empty()) {
+            continue;
+        }
+        if storage.remove(&dir).is_err() {
+            continue;
+        }
+        let parent = dir[..dir.len() - 1].to_vec();
+        if parent.len() > music_dir.len() {
+            dirs.insert(parent);
+        }
+    }
 }
 
 /// 前の同期が途中で切れて残った書きかけのファイル（`.mto-part`）を、同期の対象のフォルダから消す。
@@ -859,6 +897,58 @@ mod tests {
         );
         assert!(s.read_file(&split_path("Music/A/X/01 a.mp3")).is_ok());
         assert_eq!(m.files.len(), 2);
+        // 空になったアルバムとアーティストのフォルダは消す。音楽フォルダは残す。
+        assert!(
+            !s.exists(&split_path("Music/B")).unwrap(),
+            "空のフォルダは消す"
+        );
+        assert!(s.exists(&split_path("Music")).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn folders_with_other_files_or_albums_are_kept() {
+        let (lib, root) = lib_with(&[
+            ("a.mp3", "A", "X", 1, b"aaaa"),
+            ("b.mp3", "A", "Y", 1, b"bb"),
+            ("c.mp3", "C", "Z", 1, b"c"),
+        ]);
+        let s = MemoryStorage::new();
+        let music: Vec<String> = Vec::new();
+        let mut m = Manifest::default();
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
+        // C/Z には、手で置いたジャケットの画像がある。
+        let jpg = b"jpg";
+        s.write_file(&split_path("C/Z/cover.jpg"), &mut &jpg[..], 3)
+            .unwrap();
+
+        // a だけ残す（A/Y と C/Z の曲を消す）。
+        let sub = Library {
+            root: lib.root.clone(),
+            tracks: vec![lib.tracks[0].clone()],
+            errors: vec![],
+        };
+        let mut p2 = plan(&sub, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        p2.mark_removals(|_| true);
+        let out = execute(&sub, &s, &mut m, &p2, None, |_| {}).unwrap();
+        assert_eq!(out.removed, 2);
+        assert!(!s.exists(&split_path("A/Y")).unwrap(), "空のアルバムは消す");
+        assert!(
+            s.exists(&split_path("A/X/01 a.mp3")).unwrap(),
+            "ほかのアルバムがあるアーティストは残す"
+        );
+        assert!(
+            s.exists(&split_path("C/Z/cover.jpg")).unwrap(),
+            "ほかのファイルがあるフォルダは残す"
+        );
+        assert!(s.exists(&split_path(".mto/manifest.json")).unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 
