@@ -10,6 +10,6 @@ name = "mto"
 path = "src/main.rs"
 
 [dependencies]
-lofty = "0.25.5"
+lofty = "0.26.0"
 mto-core = { version = "0.1.2", path = "../mto-core" }
 mto-device = { version = "0.1.2", path = "../mto-device" }
