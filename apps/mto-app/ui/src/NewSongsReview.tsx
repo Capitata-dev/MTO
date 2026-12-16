@@ -1,7 +1,7 @@
 // 増えた曲の確認（右半分）。自動で当てはめられなかったフォルダーを1枚ずつ、
 // MusicBrainz の候補から選んでもらう。デザイン案の NewFolderReview の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, type AlbumCandidate, type NewAlbum, type NewSongs, type Review } from "./api";
+import { api, type AlbumCandidate, type NewAlbum, type NewSongs, type Review, type ReviewFile } from "./api";
 import { count, duration } from "./format";
 import { Icon } from "./ui";
 import { t } from "./text";
@@ -10,7 +10,7 @@ import { t } from "./text";
 const TOLERANCE_MS = 3000;
 
 /** 長さが合う曲の数。 */
-function matched(r: Review, c: AlbumCandidate) {
+export function matched(r: { files: ReviewFile[] }, c: AlbumCandidate) {
   return r.files.filter((f, i) => {
     const l = c.tracks[i]?.length_ms;
     return l != null && Math.abs(l - f.duration_ms) < TOLERANCE_MS;
@@ -135,22 +135,7 @@ export function NewSongsReview(p: {
 
       <div className="dvb">
         <p className="stl">{t.tracksCap}</p>
-        <div className="map">
-          {review?.files.map((f, i) => {
-            const ct = cand?.tracks[i];
-            const diff = ct?.length_ms != null ? ct.length_ms - f.duration_ms : null;
-            const off = diff != null && Math.abs(diff) >= TOLERANCE_MS;
-            return (
-              <div key={f.id} className={off ? "x" : undefined}>
-                <span className="tnum n">{i + 1}</span>
-                <span className="f" title={f.file}>{f.file}</span>
-                <Icon name="arrow_forward" size={14} />
-                <span className="t" title={ct?.title}>{ct?.title ?? "—"}</span>
-                <span className="d tnum">{off ? `${diff! > 0 ? "+" : "−"}${duration(Math.round(Math.abs(diff!) / 1000))}` : duration(Math.round((ct?.length_ms ?? f.duration_ms) / 1000))}</span>
-              </div>
-            );
-          })}
-        </div>
+        <TrackMap files={review?.files ?? []} cand={cand} />
       </div>
 
       <div className="foot">
@@ -158,6 +143,28 @@ export function NewSongsReview(p: {
         <span style={{ flex: 1 }} />
         <button type="button" className="c-btn primary large w1" disabled={!cand || busy} onClick={() => void apply()}>{t.apply}</button>
       </div>
+    </div>
+  );
+}
+
+/** 曲のファイルと候補の曲名を並べる。長さが合わない曲は黄色。 */
+export function TrackMap({ files, cand }: { files: ReviewFile[]; cand: AlbumCandidate | undefined }) {
+  return (
+    <div className="map">
+      {files.map((f, i) => {
+        const ct = cand?.tracks[i];
+        const diff = ct?.length_ms != null ? ct.length_ms - f.duration_ms : null;
+        const off = diff != null && Math.abs(diff) >= TOLERANCE_MS;
+        return (
+          <div key={f.id} className={off ? "x" : undefined}>
+            <span className="tnum n">{i + 1}</span>
+            <span className="f" title={f.file}>{f.file}</span>
+            <Icon name="arrow_forward" size={14} />
+            <span className="t" title={ct?.title}>{ct?.title ?? "—"}</span>
+            <span className="d tnum">{off ? `${diff! > 0 ? "+" : "−"}${duration(Math.round(Math.abs(diff!) / 1000))}` : duration(Math.round((ct?.length_ms ?? f.duration_ms) / 1000))}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

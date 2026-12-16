@@ -194,7 +194,7 @@ impl Links {
         let s = self.sessions.lock().unwrap();
         let x = s.get(serial).ok_or_else(|| {
             io::Error::other(mto_core::msg!(
-                "スマホとつなげませんでした",
+                "スマホと接続できませんでした",
                 "Couldn’t connect to the phone"
             ))
         })?;
@@ -225,7 +225,7 @@ impl Links {
         }
         if !self.connecting.lock().unwrap().insert(serial.to_owned()) {
             return Err(io::Error::other(mto_core::msg!(
-                "スマホとつないでいるところです",
+                "スマホと接続しています",
                 "Already connecting to the phone"
             )));
         }
@@ -309,6 +309,29 @@ impl Links {
                 };
                 if let Some(v) = next {
                     let _ = app.emit("aoa-pair", v.clone());
+                    // 数字が変わったときは、アプリが前に出ていなければ Windows の通知にも出す。
+                    if view.as_ref().map(|p| &p.code) != Some(&v.code) {
+                        let who = if v.name.is_empty() {
+                            mto_core::msg!("スマートフォン", "Phone")
+                        } else {
+                            v.name.clone()
+                        };
+                        crate::background::notify(
+                            app,
+                            &format!("pair:{}", v.serial),
+                            &mto_core::msg!("{} とペアにする", "Pair with {}", who),
+                            &format!(
+                                "{} {} · {}",
+                                &v.code[..3.min(v.code.len())],
+                                &v.code[3.min(v.code.len())..],
+                                mto_core::msg!(
+                                    "スマートフォンの MTO Link に入力してください",
+                                    "Enter it in MTO Link"
+                                )
+                            ),
+                            &[],
+                        );
+                    }
                     view = Some(v);
                 }
                 !self.pair_cancel.lock().unwrap().contains(serial)
@@ -316,6 +339,7 @@ impl Links {
         });
         if view.is_some() {
             let _ = app.emit("aoa-pair-end", serial.to_owned());
+            crate::toast::hide(&format!("pair:{serial}"));
         }
         if let Some(k) = r? {
             state
@@ -457,7 +481,7 @@ pub fn start(app: AppHandle) {
                     };
                     match r {
                         Ok(PhoneWait::Go) => {
-                            let _ = app.emit("aoa-go", format!("aoa:{serial}"));
+                            crate::background::aoa_go(&app, &format!("aoa:{serial}"));
                         }
                         Ok(_) => {}
                         Err(_) => {
@@ -470,6 +494,7 @@ pub fn start(app: AppHandle) {
 
             if changed {
                 let _ = app.emit("aoa-state", ());
+                crate::background::poke();
                 changed = false;
             }
             // 抜いたか挿し直したスマホは、また試す（開かずに分かることだけなので、毎回見る）。
@@ -507,12 +532,15 @@ pub fn start(app: AppHandle) {
                 let app = app.clone();
                 std::thread::spawn(move || {
                     let _ = app.emit("aoa-state", ());
+                    crate::background::poke();
                     let _ = links.connect(&serial);
                     let _ = app.emit("aoa-state", ());
+                    crate::background::poke();
                 });
             }
             if changed {
                 let _ = app.emit("aoa-state", ());
+                crate::background::poke();
             }
         }
     });

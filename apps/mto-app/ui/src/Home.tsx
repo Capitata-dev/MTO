@@ -8,12 +8,13 @@ import { tiltPress } from "./motion";
 import { startDrag } from "./drag";
 import { count } from "./format";
 import { Button, Icon, Select } from "./ui";
+import { Strip } from "./Strip";
 import type { CdStatus } from "./CdImport";
 import { t } from "./text";
 
 const DAY = 86_400_000;
 const HALF_YEAR_DAYS = 180;
-const ROW_MAX = 12;
+const ROW_MAX = 24;
 const CD_POLL_MS = 4000;
 
 type Covers = Record<string, string | null>;
@@ -56,6 +57,7 @@ export interface HomeProps {
 export function Home(p: HomeProps) {
   const disc = useDisc(p.cdDrive);
   const forgotten = useForgotten(p.library);
+  const mixes = useMixes(p.library);
   const now = Date.now();
   const monthAgo = now - 30 * DAY;
 
@@ -154,7 +156,7 @@ export function Home(p: HomeProps) {
 
       <section className="row">
         <div className="rh"><h2 className="rt">{t.forYou}</h2></div>
-        <div className="strip">
+        <Strip className="strip">
           {p.songs && p.songs.length > 0 && (
             <MixCard
               card={`mix:${t.shuffleAll}`}
@@ -164,6 +166,34 @@ export function Home(p: HomeProps) {
               onClick={() => p.onOpenMix(t.shuffleAll, p.songs!.map((s) => s.id), true)}
             />
           )}
+          {mixes.played.length > 0 && (
+            <MixCard
+              card={`mix:${t.playedSongs}`}
+              title={t.playedSongs}
+              sub={t.songsN(count(mixes.played.length))}
+              covers={albumKeysOf(mixes.played).slice(0, 4).map(cv)}
+              onClick={() => p.onOpenMix(t.playedSongs, mixes.played.map((s) => s.id), false)}
+            />
+          )}
+          {mixes.most.length > 0 && (
+            <MixCard
+              card={`mix:${t.mostPlayedSongs}`}
+              title={t.mostPlayedSongs}
+              sub={t.songsN(count(mixes.most.length))}
+              covers={albumKeysOf(mixes.most).slice(0, 4).map(cv)}
+              onClick={() => p.onOpenMix(t.mostPlayedSongs, mixes.most.map((s) => s.id), false)}
+            />
+          )}
+          {mixes.artists.map((m) => (
+            <MixCard
+              key={m.name}
+              card={`mix:${t.artistMix(m.name)}`}
+              title={t.artistMix(m.name)}
+              sub={t.songsN(count(m.songs.length))}
+              covers={albumKeysOf(m.songs).slice(0, 4).map(cv)}
+              onClick={() => p.onOpenMix(t.artistMix(m.name), m.songs.map((s) => s.id), false)}
+            />
+          ))}
           {recentSongs.length > 0 && (
             <MixCard
               card={`mix:${t.recentSongs}`}
@@ -183,7 +213,7 @@ export function Home(p: HomeProps) {
             />
           )}
           {picks.map((a) => <AlbumCard key={a.key} a={a} cover={cv(a.key)} onOpen={p.onOpenAlbum} onMenu={p.onAlbumMenu} />)}
-        </div>
+        </Strip>
       </section>
 
       {recentAlbums.length > 0 && (
@@ -217,14 +247,14 @@ export function Home(p: HomeProps) {
           {!!p.playlists?.length && <span className="t-sub tnum">{t.playlistsN(count(p.playlists.length))}</span>}
           {!!p.playlists?.length && <button type="button" className="c-btn text" onClick={p.onSeePlaylists}>{t.seeAll}</button>}
         </div>
-        <div className="strip">
+        <Strip className="strip">
           <button type="button" className="alb" onClick={p.onNewPlaylist}>
             <span className="newpl"><span><Icon name="add" size={32} />{t.newPlaylistCard}</span></span>
           </button>
           {(p.playlists ?? []).slice(0, ROW_MAX).map((pl) => (
             <MixCard key={pl.id} card={`playlist:${pl.id}`} title={pl.name} sub={t.songsN(count(pl.tracks))} covers={pl.album_keys.slice(0, 4).map(cv)} onClick={() => p.onOpenPlaylist(pl)} />
           ))}
-        </div>
+        </Strip>
       </section>
 
       <section className="row">
@@ -268,6 +298,36 @@ function useForgotten(library: LibraryView): SongRow[] | null {
     };
   }, [library]);
   return songs;
+}
+
+/** 聴いた記録から作るおすすめ：最近再生した曲・よく聴く曲・よく聴くアーティストのミックス（2 人まで）。
+ *  ホームを開くたびに作り直す一時的なもの（プレイリストとしては残さない）。 */
+function useMixes(library: LibraryView): { played: SongRow[]; most: SongRow[]; artists: { name: string; songs: SongRow[] }[] } {
+  const [v, setV] = useState<{ played: SongRow[]; most: SongRow[]; artists: { name: string; songs: SongRow[] }[] }>({ played: [], most: [], artists: [] });
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const [played, most] = await Promise.all([api.playlistPreview({ kind: "played" }, 100), api.playlistPreview({ kind: "most-played" }, 100)]);
+        // よく聴く曲のアーティストを、曲の数の多い順に 2 人。
+        const n = new Map<string, number>();
+        for (const s of most.songs) {
+          const a = s.artist.split(/[;,、]/)[0].trim();
+          if (a) n.set(a, (n.get(a) ?? 0) + 1);
+        }
+        const top = [...n.entries()].sort((x, y) => y[1] - x[1]).slice(0, 2).map(([a]) => a);
+        const artists = (await Promise.all(top.map(async (name) => ({ name, songs: (await api.playlistPreview({ kind: "artist", name }, 50)).songs }))))
+          .filter((m) => m.songs.length >= 5);
+        if (alive) setV({ played: played.songs, most: most.songs, artists });
+      } catch {
+        if (alive) setV({ played: [], most: [], artists: [] });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [library]);
+  return v;
 }
 
 /** ドライブに入っている CD。音楽の CD のときだけ返す。 */
@@ -393,9 +453,9 @@ function AlbumRow(p: { title: string; sub: string; albums: AlbumView[]; covers: 
         <span className="t-sub tnum">{p.sub}</span>
         <button type="button" className="c-btn text" onClick={p.onSeeAll}>{t.seeAll}</button>
       </div>
-      <div className="strip">
+      <Strip className="strip">
         {p.albums.slice(0, ROW_MAX).map((a) => <AlbumCard key={a.key} a={a} cover={p.covers[a.key]} onOpen={p.onOpen} onMenu={p.onMenu} />)}
-      </div>
+      </Strip>
     </section>
   );
 }

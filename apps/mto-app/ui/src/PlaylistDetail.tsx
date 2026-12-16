@@ -155,7 +155,7 @@ function NameEdit(props: { initial: string; onDone: (name: string | null) => voi
 
 /** プレイリストの削除の確認。PC の曲は消さない。 */
 export function DeletePlaylistPop(props: { name: string; busy: boolean; onDelete: () => void; onClose: () => void }) {
-  return <ConfirmPop icon="delete" title={t.deleteConfirm(props.name)} sub={t.deleteConfirmSub} action={t.deleteBtn} busy={props.busy} onConfirm={props.onDelete} onClose={props.onClose} />;
+  return <ConfirmPop warn icon="delete" title={t.deleteConfirm(props.name)} sub={t.deleteConfirmSub} action={t.deleteBtn} busy={props.busy} onConfirm={props.onDelete} onClose={props.onClose} />;
 }
 
 /** 「{name}」を編集（mode "edit"）と「{name}」に追加（mode "add"、作った直後に開く）。

@@ -3,6 +3,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as tauriOpen, type OpenDialogOptions } from "@tauri-apps/plugin-dialog";
 
 export type { UnlistenFn };
@@ -26,6 +27,42 @@ export async function openDialog(options: OpenDialogOptions): Promise<string | n
     return typeof r === "string" ? r : null;
   }
   return options.directory ? "D:\\Music" : "C:\\ffmpeg\\bin\\ffmpeg.exe";
+}
+
+/** エクスプローラーからのドロップ。over は重ねているあいだ、drop は落としたとき（パス付き）、leave は外れたとき。
+ *  ブラウザーでは、落としたファイルの名前から見本のパスを作る。 */
+export type FileDrop = { type: "over" } | { type: "drop"; paths: string[] } | { type: "leave" };
+export function onFileDrop(f: (e: FileDrop) => void): Promise<UnlistenFn> {
+  if (inTauri) {
+    return getCurrentWebview().onDragDropEvent((ev) => {
+      const p = ev.payload;
+      if (p.type === "enter" || p.type === "over") f({ type: "over" });
+      else if (p.type === "drop") f({ type: "drop", paths: p.paths });
+      else f({ type: "leave" });
+    });
+  }
+  const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const over = (e: DragEvent) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    f({ type: "over" });
+  };
+  const leave = (e: DragEvent) => {
+    if (files(e) && !e.relatedTarget) f({ type: "leave" });
+  };
+  const drop = (e: DragEvent) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    f({ type: "drop", paths: [...(e.dataTransfer?.files ?? [])].map((x) => `C:\\Users\\me\\Music\\${x.name}`) });
+  };
+  window.addEventListener("dragover", over);
+  window.addEventListener("dragleave", leave);
+  window.addEventListener("drop", drop);
+  return Promise.resolve(() => {
+    window.removeEventListener("dragover", over);
+    window.removeEventListener("dragleave", leave);
+    window.removeEventListener("drop", drop);
+  });
 }
 
 /** ブラウザーでは何もしない窓。最小化などのボタンが押されても壊れないようにする。 */

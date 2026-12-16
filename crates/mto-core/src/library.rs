@@ -269,6 +269,33 @@ pub fn scan_reuse(
     lib
 }
 
+/// ライブラリの外にある 1 曲のタグを読む（ドロップで追加するとき、置き場所を決めるのに使う）。
+pub fn read_one(path: &Path) -> Option<Track> {
+    let format = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(AudioFormat::from_extension)?;
+    let meta = std::fs::metadata(path).ok()?;
+    let mut track = Track {
+        path: path.to_path_buf(),
+        rel_path: path.file_name().map(PathBuf::from).unwrap_or_default(),
+        format,
+        size: meta.len(),
+        modified: meta.modified().ok(),
+        tags: LayoutTags::default(),
+        duration_ms: 0,
+        sample_rate: None,
+        bit_depth: None,
+        channels: None,
+        tag_error: None,
+        extra: ExtraTags::default(),
+        tags_repaired: false,
+        key: None,
+    };
+    read_tags(&mut track);
+    Some(track)
+}
+
 fn read_tags(track: &mut Track) {
     // DSF / DFF は lofty が読めないので、サンプルレートだけ自分で読み、並べ方はファイル名で行う。
     if matches!(track.format, AudioFormat::Dsf | AudioFormat::Dff) {

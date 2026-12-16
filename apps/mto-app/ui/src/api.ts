@@ -1,5 +1,6 @@
 // Rust 側（apps/mto-app/src/main.rs）のコマンドと、その型。
 import { invoke, listen, type UnlistenFn } from "./host";
+import type { SyncState } from "./SyncView";
 
 export type DeviceKind = "android" | "dap" | "dap-dsd" | "mp3-player";
 export type PresetName = "original" | "flac" | "mp3" | "opus";
@@ -36,6 +37,8 @@ export interface DeviceSettings {
   on_connect: OnConnect;
   last_sync?: LastSync | null;
   last_seen?: SeenInfo | null;
+  /** この機器に入れる音楽の上限（バイト）。なければ上限なし。 */
+  max_bytes?: number | null;
 }
 
 /** ライブラリの読み込みの進み具合。 */
@@ -47,6 +50,9 @@ export interface NewSongs { root: string; albums: NewAlbum[]; songs: number; dis
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
+/** folder: 当てはめたときにアルバムが入るフォルダー。 */
+export interface MatchCandidate extends AlbumCandidate { folder: string }
+export interface AlbumMatch { files: ReviewFile[]; candidates: MatchCandidate[]; lookup_error: string | null }
 /** lookup_error: MusicBrainz に問い合わせられなかった（曲の一覧は出せる）。 */
 export interface Review { folder: string; files: ReviewFile[]; candidates: AlbumCandidate[]; lookup_error: string | null }
 /** 充電のためだけにつないだスマホ。stable_id は「表示しない」に使う。 */
@@ -76,7 +82,21 @@ export interface Settings {
   cache: CacheSettings;
   scan?: ScanSettings;
   playback?: PlaybackSettings;
+  background?: BackgroundSettings;
 }
+
+/** ウィンドウを閉じたら通知領域に残す・Windows の起動時に開く。 */
+export interface BackgroundSettings { close_to_tray: boolean; start_at_login: boolean; tray_hint_shown?: boolean }
+
+/** アプリの裏側からの知らせ（`bg`）。機器の見張りと同期は裏側が受け持ち、画面はそれを映す。 */
+export type BgEvent =
+  | { kind: "devices"; devices: DeviceView[] }
+  | { kind: "show"; key: string; preview: boolean }
+  | { kind: "new-device"; device: DeviceView }
+  | { kind: "toast"; tag: string; action: string }
+  | { kind: "sync"; sync: SyncState | null; queue: string[] };
+/** pending：ウィンドウがないあいだに起きたこと。 */
+export interface BgState { sync: SyncState | null; queue: string[]; pending: BgEvent[] }
 
 /** ライブラリの読み込み：起動時に読み直す・増えた曲を調べる。 */
 export interface ScanSettings { on_start: boolean; lookup_new: boolean }
@@ -95,7 +115,25 @@ export interface LibraryView { root: string; songs: number; albums: AlbumView[];
 export interface MusicDirCandidate { path: string; songs: number; preferred: boolean }
 
 export type AlbumState = "in" | "add" | "kept" | "out";
+/** 機器にあって PC にないアルバム（取り込める）。 */
+export interface DeviceOnlyAlbum {
+  /** 機器の中のフォルダー（取り込むときに渡す）。 */
+  key: string;
+  title: string;
+  artist: string;
+  songs: number;
+  bytes: number;
+  /** 形式（例：FLAC、MP3 320 kbps）。 */
+  format: string;
+  /** MTO が変換して入れた曲（元の音質ではない）。 */
+  converted: boolean;
+  /** 機器の曲から取り出したジャケット（data URL）。 */
+  cover?: string | null;
+}
+
 export interface DeviceStatus {
+  /** 同期すると「音楽の上限」を何バイト超えるか（超えなければ 0）。 */
+  limit_over?: number;
   total_bytes: number;
   free_bytes: number;
   mto_bytes: number;
@@ -176,7 +214,10 @@ export type AutoRule =
   | { kind: "random" }
   | { kind: "recent" }
   | { kind: "forgotten"; days: number }
-  | { kind: "sync-added"; device: string; at: number };
+  | { kind: "sync-added"; device: string; at: number }
+  | { kind: "played" }
+  | { kind: "most-played" }
+  | { kind: "artist"; name: string };
 export type Refresh = "on-connect" | "daily" | "manual";
 export interface PlaylistSummary {
   id: string;
@@ -215,6 +256,13 @@ export const api = {
   setFfmpeg: (path: string | null) => invoke<Settings>("set_ffmpeg", { path }),
   setCdSettings: (cd: CdSettings) => invoke<Settings>("set_cd_settings", { cd }),
   setNotify: (notify: NotifySettings) => invoke<Settings>("set_notify", { notify }),
+  setBackground: (background: BackgroundSettings) => invoke<Settings>("set_background", { background }),
+  bgState: () => invoke<BgState>("bg_state"),
+  bgSync: (key: string, skipEncode: boolean, resume: boolean, now: boolean) => invoke<void>("bg_sync", { key, skipEncode, resume, now }),
+  bgCloseSync: () => invoke<void>("bg_close_sync"),
+  bgUnqueue: (key: string) => invoke<void>("bg_unqueue", { key }),
+  bgUiBusy: (busy: boolean) => invoke<void>("bg_ui_busy", { busy }),
+  onBg: (f: (e: BgEvent) => void): Promise<UnlistenFn> => listen<BgEvent>("bg", (e) => f(e.payload)),
   setCache: (cache: CacheSettings) => invoke<Settings>("set_cache", { cache }),
   cacheSize: () => invoke<number>("cache_size"),
   cacheClear: () => invoke<number>("cache_clear"),
@@ -243,7 +291,6 @@ export const api = {
   /** USB の準備（管理者の確認が出る）。 */
   aoaSetup: () => invoke<void>("aoa_setup"),
   /** スマホで「今回は同期しない」のあとに「今すぐ同期」が押された（送り先）。 */
-  onAoaGo: (f: (target: string) => void): Promise<UnlistenFn> => listen<string>("aoa-go", (e) => f(e.payload)),
   /** MTO Link とペアにする：数字を出す（違う数字が入力されたときも来る）。 */
   onAoaPair: (f: (p: PairView) => void): Promise<UnlistenFn> => listen<PairView>("aoa-pair", (e) => f(e.payload)),
   /** ペアにし終えた（またはやめた）。 */
@@ -265,9 +312,19 @@ export const api = {
   cdSearch: (drive: string, query: string) => invoke<string[]>("cd_search", { drive, query }),
   cdCancel: () => invoke<void>("cd_cancel"),
   removeDevice: (id: string) => invoke<Settings>("remove_device", { id }),
+  /** 機器にあって PC にないアルバム（MTO が入れて PC から消えたものと、手で入れたもの）。 */
+  deviceOnlyAlbums: (target: string, id: string) => invoke<DeviceOnlyAlbum[]>("device_only_albums", { target, id }),
+  /** 機器のアルバムを PC のライブラリに取り込み、この機器の同期の対象に入れる（機器の曲はそのまま使う）。 */
+  importFromDevice: (target: string, id: string, keys: string[]) => invoke<Settings>("import_from_device", { target, id, keys }),
   propsRead: (album: string | null, ids: string[]) => invoke<PropsView>("props_read", { album, ids }),
   propsSave: (album: string | null, ids: string[], changes: Record<string, string>) => invoke<void>("props_save", { album, ids, changes }),
   reveal: (album: string | null, ids: string[]) => invoke<void>("reveal", { album, ids }),
+  /** ファイルをごみ箱に移す。移した曲の数を返す。 */
+  deleteSongs: (albums: string[], ids: string[]) => invoke<number>("delete_songs", { albums, ids }),
+  /** エクスプローラーから落とした曲・フォルダーをライブラリにコピーする。 */
+  /** USB ストレージを取り外す（Windows の「安全な取り外し」と同じ）。 */
+  ejectDevice: (key: string) => invoke<void>("eject_device", { key }),
+  importDropped: (paths: string[]) => invoke<{ added: number; already: number }>("import_dropped", { paths }),
   cdTray: (drive: string) => invoke<boolean | null>("cd_tray", { drive }),
   cdToggleTray: (drive: string) => invoke<boolean>("cd_toggle_tray", { drive }),
   onRip: (f: (e: RipEvent) => void): Promise<UnlistenFn> => listen<RipEvent>("rip", (e) => f(e.payload)),
@@ -293,8 +350,11 @@ export const api = {
   applyCandidate: (folder: string, releaseId: string) => invoke<NewSongs>("apply_candidate", { folder, releaseId }),
   dismissNewSongs: () => invoke<void>("dismiss_new_songs"),
   setAlbumImage: (key: string, path: string) => invoke<void>("set_album_image", { key, path }),
-  albumCandidates: (key: string, query: string | null) => invoke<AlbumCandidate[]>("album_candidates", { key, query }),
-  setAlbumCoverFrom: (key: string, releaseId: string) => invoke<void>("set_album_cover_from", { key, releaseId }),
+  albumMatch: (key: string, query: string | null) => invoke<AlbumMatch>("album_match", { key, query }),
+  albumApply: (key: string, releaseId: string) => invoke<void>("album_apply", { key, releaseId }),
+  /** 貼り付けた曲名の見本（アルバムの曲と、当てはめたときのフォルダー）。 */
+  albumPastePlan: (key: string, title: string, artist: string, titles: string[]) => invoke<{ files: ReviewFile[]; folder: string }>("album_paste_plan", { key, title, artist, titles }),
+  albumPasteApply: (key: string, title: string, artist: string, titles: string[]) => invoke<void>("album_paste_apply", { key, title, artist, titles }),
   setFavorite: (id: string, on: boolean, name: string) => invoke<string[]>("set_favorite", { id, on, name }),
   mostPlayed: (artist: string, limit: number) => invoke<SongRow[]>("most_played", { artist, limit }),
   playerQueueRemove: (index: number) => invoke<QueueView>("player_queue_remove", { index }),
@@ -302,12 +362,13 @@ export const api = {
   playerQueueJump: (index: number) => invoke<PlayerView | null>("player_queue_jump", { index }),
   playerAutoplayJump: (index: number) => invoke<PlayerView | null>("player_autoplay_jump", { index }),
   playerState: () => invoke<PlayerView | null>("player_state"),
+  /** 前回の続き（列・曲・位置・音量）を一時停止のまま戻す。 */
+  playerRestore: () => invoke<PlayerView | null>("player_restore"),
   onLibraryScan: (f: (p: ScanProgress) => void): Promise<UnlistenFn> => listen<ScanProgress>("library-scan", (e) => f(e.payload)),
   chargingPhones: () => invoke<ChargingPhone[]>("charging_phones"),
   /** Windows の通知。アプリが前に出ているときは出さない（osNotify を使う）。 */
   osNotifyRaw: (tag: string, title: string, body: string, buttons: { id: string; label: string }[]) => invoke<void>("os_notify", { tag, title, body, buttons }),
   osNotifyHide: (tag: string) => invoke<void>("os_notify_hide", { tag }),
-  onToast: (f: (e: { tag: string; action: string }) => void): Promise<UnlistenFn> => listen<{ tag: string; action: string }>("toast", (e) => f(e.payload)),
   onPlayer: (f: (v: PlayerView) => void): Promise<UnlistenFn> => listen<PlayerView>("player", (e) => f(e.payload)),
 };
 

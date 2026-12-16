@@ -11,6 +11,8 @@ pub mod aoa;
 #[cfg(windows)]
 pub mod cdrom;
 #[cfg(windows)]
+pub mod eject;
+#[cfg(windows)]
 pub mod msc;
 #[cfg(windows)]
 pub mod mtp;

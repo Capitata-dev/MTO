@@ -38,6 +38,9 @@ fn silent() -> bool {
     *S.get_or_init(|| mto_device::targets::test_root().is_some())
 }
 
+/// 一時停止・再開で音を絞る・戻す長さ（秒）。いきなり途切れると「プツッ」と鳴るため。
+const FADE_SECS: f32 = 0.03;
+
 /// 2ch の f32 を `out` の長さだけ取り出す。一時停止中と足りない分は無音。音量を掛ける。
 fn render(shared: &Shared, cons: &mut HeapCons<f32>, out: &mut [f32]) {
     let req = shared.flush_req.load(Ordering::Acquire);
@@ -46,7 +49,13 @@ fn render(shared: &Shared, cons: &mut HeapCons<f32>, out: &mut [f32]) {
         shared.consumed.fetch_add(n as u64, Ordering::AcqRel);
         shared.flush_ack.store(req, Ordering::Release);
     }
-    if shared.paused.load(Ordering::Relaxed) {
+    let target = if shared.paused.load(Ordering::Relaxed) {
+        0.0
+    } else {
+        1.0
+    };
+    let mut level = f32::from_bits(shared.level.load(Ordering::Relaxed));
+    if target == 0.0 && level <= 0.0 {
         out.fill(0.0);
         return;
     }
@@ -55,9 +64,21 @@ fn render(shared: &Shared, cons: &mut HeapCons<f32>, out: &mut [f32]) {
     // つまみの位置の 2 乗を掛ける（耳に自然な変わり方に近い）。
     let v = shared.volume();
     let gain = if silent() { 0.0 } else { v * v };
-    for s in &mut out[..got] {
-        *s *= gain;
+    let rate = shared.rate.load(Ordering::Relaxed).max(8000) as f32;
+    let step = 1.0 / (rate * FADE_SECS);
+    for frame in out[..got].chunks_mut(2) {
+        if level != target {
+            level = if target > level {
+                (level + step).min(1.0)
+            } else {
+                (level - step).max(0.0)
+            };
+        }
+        for s in frame {
+            *s *= gain * level;
+        }
     }
+    shared.level.store(level.to_bits(), Ordering::Relaxed);
     out[got..].fill(0.0);
 }
 

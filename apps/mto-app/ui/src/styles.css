@@ -419,6 +419,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* プロパティ */
 .props-body { display: flex; flex-direction: column; gap: 20px; max-height: min(640px, 62vh); overflow-y: auto; padding-right: 8px; }
+.mbm { display: flex; flex-direction: column; gap: 16px; max-height: min(640px, 62vh); overflow-y: auto; padding-right: 8px; }
 .props-body .f { align-items: center; padding: 6px 0; }
 .props-body .f { grid-template-columns: 144px minmax(0, 1fr); }
 .props-body .f > .k { padding-top: 0; white-space: nowrap; }
@@ -448,7 +449,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .home .rh > .c-btn.text { margin-left: auto; height: 32px; margin-block: -4px; font-size: 12px; }
 .home .rh > .end { margin-left: auto; align-self: center; }
 /* 横に流れる列：右の端は背景へフェード（続きは「すべて見る」） */
-.home .strip { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 24px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent); }
+.home .strip { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 24px; }
 .home .grid { display: grid; grid-template-columns: repeat(auto-fill, 148px); gap: 24px; }
 .alb { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .alb > .cv, .alb > .cvw > .cv { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 12px; border: 0; background: var(--f1) center / cover no-repeat; color: var(--text-3); font: inherit; font-size: 12px; text-align: center; cursor: pointer; overflow: hidden; }
@@ -502,9 +503,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .sk2 > span:last-child { text-align: right; }
 /* 線は 2 px、押せる範囲は 24 px。触れると 4 px にして、つまみを 12 px の四角に。 */
 .sk2 .bar { height: 24px; position: relative; cursor: pointer; background: linear-gradient(var(--text), var(--text)) 0 11px / var(--p) 2px no-repeat, linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) 0 11px / 100% 2px no-repeat; }
-.sk2 .bar:hover, .sk2 .bar:focus-visible { background-position: 0 15px, 0 15px; background-size: var(--p) 4px, 100% 4px; }
-.sk2 .bar i { position: absolute; left: var(--p); top: 11px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); }
-.sk2 .bar:hover i, .sk2 .bar:focus-visible i { width: 12px; margin-left: -6px; }
+/* 乗せたときは、線の中心（12px）を動かさずに太くする。ずれるとカーソルが外れて、付いたり外れたりを繰り返す。 */
+.sk2 .bar:hover, .sk2 .bar:focus-visible { background-position: 0 10px, 0 10px; background-size: var(--p) 4px, 100% 4px; }
+.sk2 .bar i { position: absolute; left: var(--p); top: 11px; width: 4px; height: 12px; margin-left: -2px; background: var(--text); pointer-events: none; }
+.sk2 .bar:hover i, .sk2 .bar:focus-visible i { top: 6px; width: 12px; margin-left: -6px; }
 .ct2 { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
 .ct2 .mid { display: flex; align-items: center; gap: 16px; }
 .ct2 .mid .c-btn.icon { width: 44px; height: 44px; }
@@ -572,7 +574,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .dvr .lh { display: flex; align-items: baseline; gap: 10px; }
 .dvr .lh h3 { font-size: 20px; font-weight: 200; line-height: 1.2; }
 .dvr .lh .c-btn.text { margin-left: auto; height: 32px; margin-block: -4px; font-size: 12px; }
-.dstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 88px; gap: 12px; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+.dstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 88px; gap: 12px; }
+.dstrip.dgrid { overflow: visible; }
 .dstrip .alb { gap: 6px; }
 .dstrip .alb .a1 { font-size: 12px; line-height: 18px; }
 .dstrip .alb .a2 { font-size: 11px; margin-top: -6px; }
@@ -582,6 +585,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .drop { width: 100%; aspect-ratio: 1; display: grid; place-items: center; background: var(--f3); color: var(--text); }
 .drop .ms { width: 26px; height: 26px; }
 .dvb.over .drop { background: var(--silver); color: var(--bg); }
+/* 欄に落とせるものを運んでいるとき（同期の内容や「すべて見る」のときは「+」の枠がないので、欄ごと明るくする）。 */
+.dv.over:not(:has(.drop)) { background-color: rgba(255, 255, 255, 0.04); }
 .dfoot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-shrink: 0; }
 /* 同期完了のカード */
 .rs { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 20px 24px; background: rgba(255, 255, 255, 0.04); position: relative; flex-shrink: 0; }
@@ -889,3 +894,47 @@ h1, h2, h3, .t-head, .t-title, .rt { word-break: auto-phrase; }
 /* 設定の「このアプリについて」の Capitata のロゴ */
 .cap { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 0 24px; }
 .cap img { height: 32px; width: auto; display: block; }
+
+/* 機器の欄「PC にないアルバム」：取り込んでいないので、ジャケットを少し沈める。変換済みは左下に小さな札。 */
+.dvr .alb.only .cv { position: relative; opacity: 0.72; }
+.dvr .alb.only:hover .cv { opacity: 1; }
+.cvtag { position: absolute; left: 6px; bottom: 6px; padding: 2px 6px; font-size: 11px; line-height: 16px; color: var(--text); background: rgba(0, 0, 0, 0.6); }
+/* 取り込みのダイアログの一覧 */
+.imls { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.imls > button.c-check.imc { display: flex; width: 100%; padding: 6px 0; }
+.imr { flex: 1; min-width: 0; display: grid; grid-template-columns: 40px minmax(0, 1fr) max-content; grid-template-rows: 20px 20px; column-gap: 12px; align-items: center; white-space: nowrap; }
+.imr > i { grid-row: 1 / 3; width: 40px; height: 40px; background: var(--raised-2, rgba(255, 255, 255, 0.06)) center / cover; }
+.imr > .t { grid-column: 2; grid-row: 1; font-size: 14px; color: var(--text); }
+.imr > .t, .imr > .a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.imr > .a { grid-column: 2; grid-row: 2; color: var(--text-2); font-size: 13px; }
+.imr > .f { grid-column: 3; grid-row: 1; justify-self: end; color: var(--text-2); font-size: 13px; }
+.imr > .s { grid-column: 3; grid-row: 2; justify-self: end; color: var(--text-2); font-size: 13px; }
+
+/* エクスプローラーから重ねたときの受け皿。窓全体を薄く覆い、真ん中に一言。 */
+.dropzone { position: fixed; inset: 40px 0 0; z-index: 90; display: grid; place-items: center; background: rgba(8, 9, 11, 0.72); pointer-events: none; animation: dz-in 0.14s ease-out; }
+.dropzone .dz { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--text); font-size: 15px; }
+.dropzone.on .dz .ms { color: var(--text); }
+@keyframes dz-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* 曲名の貼り付け。入れる欄は高さを変えられる。 */
+.mbm textarea.pta { width: 100%; min-height: 120px; flex-shrink: 0; resize: vertical; font: inherit; font-size: 13px; line-height: 1.6; padding: 10px 12px; border: 0; outline: 0; color: var(--text); background: linear-gradient(rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.28)) 0 100% / 100% 1px no-repeat, var(--f1); }
+.mbm textarea.pta:focus { background: linear-gradient(var(--silver-hi), var(--silver-hi)) 0 100% / 100% 2px no-repeat, var(--f1); }
+.mbm textarea.pta::placeholder { color: var(--text-3); }
+.mbm .pst { display: block; max-height: none; overflow: visible; flex-shrink: 0; padding-right: 0; }
+
+/* 横の段（Strip.tsx）。横にスクロールし、スクロールバーは出さない。続きのある側の端だけフェードし、
+   段に重ねたときだけ端に矢印を出す（目立たせない）。
+   カードの吸い付き（scroll-snap）は使わない：あとから前にカードが増えると、吸い付いていたカードを追って勝手に送られるため。 */
+.stripw { position: relative; min-width: 0; }
+.stripw > .strip, .stripw > .dstrip { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; overflow-anchor: none; }
+.stripw > .strip::-webkit-scrollbar, .stripw > .dstrip::-webkit-scrollbar { display: none; }
+.stripw.fr > .strip, .stripw.fr > .dstrip { mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent); }
+.stripw.fl > .strip, .stripw.fl > .dstrip { mask-image: linear-gradient(90deg, transparent, #000 64px); }
+.stripw.fl.fr > .strip, .stripw.fl.fr > .dstrip { mask-image: linear-gradient(90deg, transparent, #000 64px, #000 calc(100% - 64px), transparent); }
+.stripw > .sarr { position: absolute; top: 74px; transform: translateY(-50%); width: 36px; height: 48px; display: grid; place-items: center; border: 0; padding: 0; color: var(--text); background: rgba(20, 21, 24, 0.82); cursor: pointer; opacity: 0; transition: opacity 0.12s, background 0.12s; z-index: 2; }
+.stripw > .sarr.l { left: 0; }
+.stripw > .sarr.l .ms, .stripw > .sarr.l svg { transform: scaleX(-1); }
+.stripw > .sarr.r { right: 0; }
+.stripw:hover > .sarr { opacity: 1; }
+.stripw > .sarr:hover { background: rgba(44, 46, 52, 0.92); }
+.dv .stripw > .sarr { top: 44px; width: 28px; height: 40px; }

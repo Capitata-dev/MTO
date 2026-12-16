@@ -2,11 +2,11 @@
 //!
 //! インストールしないで動かすアプリは、通知を出す名前（AppUserModelID）を
 //! `HKCU\Software\Classes\AppUserModelId\<ID>` に置いておく必要がある。起動のたびに書く。
-//! 通知のボタンや本文を押すと、`toast` のイベントで画面に知らせ、ウィンドウを前に出す。
+//! 通知のボタンや本文を押すと、`background::on_toast` が受ける（同期などはウィンドウを開かずに済ませる）。
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
@@ -28,13 +28,6 @@ pub struct ToastButton {
     /// 押したときに画面へ返す文字列。
     pub id: String,
     pub label: String,
-}
-
-#[derive(Clone, Serialize)]
-struct ToastEvent {
-    tag: String,
-    /// 押したボタンの id。本文を押したときは "open"。
-    action: String,
 }
 
 /// 起動のときに一度呼ぶ。通知を出す名前を Windows に知らせる。
@@ -117,18 +110,7 @@ pub fn show(
                 .and_then(|a| a.Arguments().ok())
                 .map(|s| s.to_string_lossy())
                 .unwrap_or_else(|| "open".into());
-            if let Some(w) = app2.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-            let _ = app2.emit(
-                "toast",
-                ToastEvent {
-                    tag: tag2.clone(),
-                    action,
-                },
-            );
+            crate::background::on_toast(&app2, tag2.clone(), action);
             Ok(())
         },
     ))?;

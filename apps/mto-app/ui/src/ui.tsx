@@ -119,12 +119,12 @@ export function Switch(props: { checked: boolean; label?: string; stateText?: [s
   );
 }
 
-export function Check(props: { checked: boolean | "mixed"; disabled?: boolean; onChange: (v: boolean) => void; children?: ReactNode }) {
+export function Check(props: { checked: boolean | "mixed"; disabled?: boolean; className?: string; onChange: (v: boolean) => void; children?: ReactNode }) {
   return (
     <button
       type="button"
       role="checkbox"
-      className="c-check"
+      className={props.className ? `c-check ${props.className}` : "c-check"}
       aria-checked={props.checked}
       disabled={props.disabled}
       onClick={() => props.onChange(props.checked !== true)}
@@ -352,7 +352,8 @@ export function Num({ n, unit, hero }: { n: string; unit?: string; hero?: boolea
 }
 
 /** 取り消せない操作の確認。画面の真ん中に重ねる。右上の × と外側で閉じる。 */
-export function ConfirmPop(props: { icon: IconName; title: string; sub: string; action: string; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+/** 確かめるダイアログ。warn は元に戻せない操作の警告（上の線を赤くし、キャンセルを並べる）。 */
+export function ConfirmPop(props: { icon: IconName; title: string; sub: string; action: string; busy: boolean; warn?: boolean; onConfirm: () => void; onClose: () => void }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   useSwivel(root, ".c-pop");
@@ -363,13 +364,14 @@ export function ConfirmPop(props: { icon: IconName; title: string; sub: string; 
   }, [props.busy, props.onClose]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={root} className="c-backdrop" style={{ zIndex: 30 }} onMouseDown={(ev) => ev.target === ev.currentTarget && !props.busy && props.onClose()}>
-      <section className="c-pop" role="alertdialog" aria-labelledby={id}>
+      <section className={props.warn ? "c-pop ng" : "c-pop"} role="alertdialog" aria-labelledby={id}>
         <div className="hd">
           <Icon name={props.icon} size={24} />
           <span id={id} className="t-head">{props.title}</span>
         </div>
         <span className="sub t-sub">{props.sub}</span>
         <div className="acts">
+          {props.warn && <Button disabled={props.busy} onClick={props.onClose}>{t.cancel}</Button>}
           <Button kind="primary" disabled={props.busy} onClick={props.onConfirm}>{props.action}</Button>
         </div>
         <span className="x"><IconButton icon="close" label={t.close} onClick={props.onClose} /></span>

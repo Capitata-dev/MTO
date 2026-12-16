@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Music Take-Out",
         "width": 1400,
         "height": 800,
@@ -20,7 +22,7 @@
         "decorations": false,
         "center": true,
         "visible": false,
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ],
     "security": {

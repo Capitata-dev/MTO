@@ -33,6 +33,9 @@ pub struct ManifestEntry {
     /// 送り方の印（`copy` や `flac-24bit-176400hz`）。変われば送り直す。
     #[serde(default = "copy_variant")]
     pub variant: String,
+    /// 機器から取り込んだ曲（機器にあったものを MTO の管理に入れた）。フォルダーの分け方に合わなくても、今の場所のまま使う。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopted: bool,
 }
 
 fn copy_variant() -> String {
@@ -159,7 +162,7 @@ impl Plan {
     }
 }
 
-fn mtime_secs(t: &Track) -> u64 {
+pub fn mtime_secs(t: &Track) -> u64 {
     t.modified
         .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
@@ -224,6 +227,31 @@ pub fn plan(
                 }
                 n += 1;
             }
+        }
+
+        // 機器から取り込んだ曲は、元の曲が変わっていなければ今の場所のまま使う。
+        if let Some(e) = by_source.get(source_rel(track).as_str()).and_then(|ks| {
+            ks.iter().map(|k| &manifest.files[*k]).find(|e| {
+                e.adopted
+                    && e.source_size == track.size
+                    && e.source_mtime == mtime_secs(track)
+                    && e.variant == decision.tag()
+            })
+        }) {
+            let here = crate::storage::split_path(&e.path);
+            used.insert(key(&here));
+            plan.items.push(PlannedTrack {
+                track: i,
+                action: if storage.exists(&here)? {
+                    Action::Skip
+                } else {
+                    Action::Copy
+                },
+                dest: here,
+                decision,
+                replaces: Vec::new(),
+            });
+            continue;
         }
 
         // 同じ曲が前に別の場所（別の拡張子など）に入っていれば、それを置き換える。
@@ -590,6 +618,8 @@ pub fn execute_with(
         };
         match result {
             Ok(sent) => {
+                // 取り込んだ曲を同じ場所に入れ直したときは、取り込んだ印を残す。
+                let adopted = manifest.get(&item.dest).is_some_and(|e| e.adopted);
                 manifest.files.insert(
                     key(&item.dest),
                     ManifestEntry {
@@ -599,6 +629,7 @@ pub fn execute_with(
                         source_mtime: mtime_secs(track),
                         size: sent,
                         variant: item.decision.tag(),
+                        adopted,
                     },
                 );
                 // 前に別の名前で入れていた同じ曲を消す（MTO が入れたものだけ）。
@@ -879,6 +910,47 @@ mod tests {
         let out = execute(&lib, &s, &mut m, &p, None, |_| {}).unwrap();
         assert_eq!((out.copied, out.adopted), (0, 1));
         assert!(m.get(&dest).is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn imported_songs_stay_where_they_are_until_the_source_changes() {
+        let (lib, root) = lib_with(&[("a.mp3", "A", "X", 1, b"abcd")]);
+        let t = &lib.tracks[0];
+        let s = MemoryStorage::new();
+        // 手で入れた場所（フォルダーの分け方とは違う）。
+        let here = split_path("Hand/Tapes/a.mp3");
+        s.create_dir_all(&here[..2]).unwrap();
+        s.write_bytes(&here, b"abcd").unwrap();
+        let mut m = Manifest::default();
+        m.files.insert(
+            "hand/tapes/a.mp3".into(),
+            ManifestEntry {
+                path: "Hand/Tapes/a.mp3".into(),
+                source: source_rel(t),
+                source_size: t.size,
+                source_mtime: mtime_secs(t),
+                size: 4,
+                variant: Decision::Copy.tag(),
+                adopted: true,
+            },
+        );
+        let music = split_path("Music");
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Copy
+        })
+        .unwrap();
+        assert_eq!(
+            (p.items[0].action.clone(), p.items[0].dest.clone()),
+            (Action::Skip, here.clone())
+        );
+        assert!(p.orphans.is_empty());
+        // 送り方が変われば（ここではタグの書き直し）、ふだんどおりフォルダーの分け方の場所に送り直し、取り込んだ場所の曲を置き換える。
+        let p = plan(&lib, &s, &m, &music, &LayoutOptions::default(), |_| {
+            Decision::Retag(Default::default())
+        })
+        .unwrap();
+        assert_eq!(p.items[0].replaces, vec!["Hand/Tapes/a.mp3".to_string()]);
         let _ = std::fs::remove_dir_all(root);
     }
 

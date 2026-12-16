@@ -4,15 +4,21 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod cd;
+mod device_import;
+mod drop_import;
 mod ids;
 mod link;
 mod lists;
+mod media;
 mod newsongs;
 mod player;
 mod props;
+mod relabel;
 mod resample;
 mod toast;
+mod trash;
 
 use mto_core::covers::{self, CoverCache};
 use mto_core::format::{self, Decision};
@@ -337,8 +343,25 @@ fn follow_moves(
 
 /// エラーの文などを画面と同じ言語にする。画面が起動したときに呼ぶ。
 #[tauri::command]
-fn set_language(english: bool) {
+fn set_language(app: AppHandle, state: State<'_, AppState>, english: bool) {
+    let changed = mto_core::lang::english() != english;
     mto_core::lang::set_english(english);
+    // ウィンドウを出さずに起動したときも、同じ言語で通知を出すために覚えておく。
+    if state.snapshot().english != Some(english) {
+        let _ = state.update(|s| s.english = Some(english));
+    }
+    // 通知領域のメニューも、選んだ言語で作り直す。
+    if changed && background::stays_in_tray(&state.snapshot().background) {
+        background::stop_tray(&app);
+        background::start_tray(&app);
+    }
+}
+
+/// Windows の表示言語が日本語か（画面がまだ言語を知らせていないとき）。
+fn system_is_japanese() -> bool {
+    // LANGID の下 10 ビットが主言語。0x11 が日本語。
+    let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    id & 0x3ff == 0x11
 }
 
 #[tauri::command]
@@ -706,7 +729,7 @@ async fn album_plan(
 
 // ---- 機器 ----
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct DeviceView {
     /// 目印の ID。まだ登録していなければ None。
     id: Option<String>,
@@ -717,7 +740,7 @@ struct DeviceView {
 }
 
 #[tauri::command]
-async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
+async fn list_devices(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
     let settings = state.snapshot();
     let found = blocking(move || {
         let mut out = Vec::new();
@@ -786,6 +809,19 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
         }
     }
     // つながっている登録済みの機器は、見えた様子を覚えておく（つないでいないときの表示用）。
+    // 変わったときだけ書く（裏側が数秒ごとに読み直すので、毎回書くと設定のファイルを書き続ける）。
+    updates.retain(|(id, info)| {
+        settings
+            .devices
+            .get(id)
+            .and_then(|d| d.last_seen.as_ref())
+            .is_none_or(|p| {
+                p.transport != info.transport
+                    || p.storage_name != info.storage_name
+                    || p.total_bytes != info.total_bytes
+                    || p.free_bytes != info.free_bytes
+            })
+    });
     if !updates.is_empty() {
         let _ = state.update(|s| {
             for (id, info) in updates {
@@ -805,6 +841,7 @@ async fn list_devices(state: State<'_, AppState>) -> Res<Vec<DeviceView>> {
             }
         });
     }
+    background::observe(&app, &views);
     Ok(views)
 }
 
@@ -834,6 +871,33 @@ async fn register_device(
     .await?;
     link::links().set_marker(&target, &id);
     let keep = state.snapshot().devices.get(&id).cloned();
+    // 登録を削除したあとにつなぎ直したときは、機器の中の記録（MTO が入れた曲）から、入れるアルバムと曲を引き継ぐ。
+    // 空のまま始めると、次の同期で MTO が入れた曲がすべて削除の対象になる。
+    let mut settings = settings;
+    if keep.is_none()
+        && settings.songs.is_empty()
+        && let Scope::Albums { albums } = &settings.scope
+        && albums.is_empty()
+    {
+        let (full, _) = ensure_library(&state, false).await?;
+        let (t, dev_id) = (target.clone(), id.clone());
+        let (albums, songs) = blocking(move || {
+            let m = if t.starts_with("phonelink:") {
+                PcManifest::load(&PcManifest::path_for(&dev_id))
+                    .ok()
+                    .flatten()
+                    .map(|p| p.current)
+                    .unwrap_or_default()
+            } else {
+                let s = link::open(&t).map_err(err)?;
+                Manifest::load(s.as_ref()).map_err(err)?
+            };
+            Ok(restore_from_device(&full, &m))
+        })
+        .await?;
+        settings.scope = Scope::Albums { albums };
+        settings.songs = songs;
+    }
     state.update(|s| {
         s.devices.insert(
             id.clone(),
@@ -854,6 +918,31 @@ async fn register_device(
         );
     })?;
     Ok(id)
+}
+
+/// 機器の記録にある曲から、入れるアルバムと1曲ずつの曲を組み立てる。
+/// アルバムの曲の半分以上が入っていればアルバムごと、そうでなければ入っている曲だけを1曲ずつ入れる。
+fn restore_from_device(full: &Library, m: &Manifest) -> (Vec<String>, Vec<String>) {
+    let on: HashSet<&str> = m.files.values().map(|e| e.source.as_str()).collect();
+    let mut by_album: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+    for t in &full.tracks {
+        let e = by_album.entry(library::album_key(t)).or_default();
+        e.0 += 1;
+        let k = rel_key(t);
+        if on.contains(k.as_str()) {
+            e.1.push(k);
+        }
+    }
+    let (mut albums, mut songs) = (Vec::new(), Vec::new());
+    for (key, (total, present)) in by_album {
+        if present.is_empty() {
+        } else if present.len() * 2 >= total {
+            albums.push(key);
+        } else {
+            songs.extend(present);
+        }
+    }
+    (albums, songs)
 }
 
 /// 登録済みの機器の設定を変える（つないでいなくてもよい）。
@@ -1119,7 +1208,7 @@ async fn aoa_setup(app: AppHandle) -> Res<()> {
 #[tauri::command]
 fn link_phone_link(state: State<'_, AppState>, target: String, id: String) -> Res<Settings> {
     let folder = target.strip_prefix("phonelink:").ok_or(mto_core::msg!(
-        "モバイル連携の送り先を指定してください",
+        "モバイル連携の転送先を指定してください",
         "Choose a Phone Link target"
     ))?;
     if !state.snapshot().devices.contains_key(&id) {
@@ -1155,7 +1244,7 @@ async fn link_aoa(state: State<'_, AppState>, mtp_target: String, serial: String
     }
     if !mtp_target.starts_with("mtp:") {
         return Err(mto_core::msg!(
-            "MTP の送り先を指定してください",
+            "MTP の転送先を指定してください",
             "Choose an MTP target"
         ));
     }
@@ -1301,6 +1390,8 @@ struct DeviceStatus {
     /// アルバムの鍵 → `in`（入っている）/ `add`（次の同期で入れる）/ `kept`（範囲外だが入っている）/ `out`
     album_states: BTreeMap<String, &'static str>,
     ffmpeg_missing: Option<String>,
+    /// 同期すると、機器の「音楽の上限」を何バイト超えるか（超えなければ 0）。
+    limit_over: u64,
 }
 
 #[derive(Serialize)]
@@ -1353,7 +1444,7 @@ fn check_route(settings: &Settings, target: &str, id: &str) -> Res<()> {
         let key = mto_core::settings::phone_link_key(Path::new(folder));
         if settings.links.get(&key).map(String::as_str) != Some(id) {
             return Err(mto_core::msg!(
-                "このスマホのモバイル連携は、まだこの機器と結び付けていません。USB でつないで一度同期してから結び付けてください",
+                "このスマホのモバイル連携は、まだこの機器と関連付けていません。USB で接続して一度同期してから関連付けてください",
                 "This phone’s Phone Link isn’t linked to this device yet. Sync once over USB, then link it."
             ));
         }
@@ -1453,6 +1544,7 @@ async fn device_status(
     let (full, albums) = ensure_library(&state, false).await?;
     check_route(&settings, &target, &id)?;
     let extra = lists::device_extra_tracks(&state, &dev);
+    let max_bytes = dev.max_bytes;
     let (pl_lists, pl_old): (Vec<Playlist>, Vec<String>) = {
         let store = state.playlists.lock().unwrap();
         (
@@ -1554,7 +1646,16 @@ async fn device_status(
         } else {
             0
         };
+        let next_bytes = p.plan.bytes_to_send(&p.lib);
+        let limit_over = max_bytes
+            .map(|m| {
+                (mto_bytes + next_bytes)
+                    .saturating_sub(p.plan.bytes_to_remove())
+                    .saturating_sub(m)
+            })
+            .unwrap_or(0);
         Ok(DeviceStatus {
+            limit_over,
             playlists_pending,
             total_bytes: total,
             free_bytes: free,
@@ -1562,7 +1663,7 @@ async fn device_status(
             mto_tracks,
             other_bytes: used.saturating_sub(mto_bytes),
             next_tracks,
-            next_bytes: p.plan.bytes_to_send(&p.lib),
+            next_bytes,
             to_encode,
             conflicts: p
                 .plan
@@ -1696,7 +1797,7 @@ enum SyncEvent {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct FailedView {
     album: String,
     title: String,
@@ -1705,7 +1806,7 @@ struct FailedView {
     detail: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct OutcomeView {
     copied: usize,
     adopted: usize,
@@ -1800,6 +1901,7 @@ fn app_version(app: AppHandle) -> String {
 #[tauri::command(async)]
 fn cancel_sync(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
+    background::mark_canceling();
 }
 
 #[tauri::command]
@@ -1814,7 +1916,7 @@ async fn start_sync(
     let skip_encode = skip_encode.unwrap_or(false);
     if state.syncing.swap(true, Ordering::SeqCst) {
         return Err(mto_core::msg!(
-            "ほかの同期が動いています",
+            "ほかの同期を実行しています",
             "Another sync is running"
         ));
     }
@@ -1877,7 +1979,7 @@ async fn start_sync(
             let go = p
                 .storage
                 .begin_sync(&pc_name, now.unwrap_or(false), &mut |w| {
-                    let _ = app.emit("sync", SyncEvent::Waiting { wait: *w });
+                    background::sync_event(&app, SyncEvent::Waiting { wait: *w });
                     if cancel.load(Ordering::SeqCst) {
                         return WaitReply::GiveUp;
                     }
@@ -1931,8 +2033,8 @@ async fn start_sync(
                 }
             }
             let total_tracks = rows.iter().map(|r| r.tracks).sum();
-            let _ = app.emit(
-                "sync",
+            background::sync_event(
+                &app,
                 SyncEvent::Started {
                     albums: rows,
                     total_tracks,
@@ -2031,7 +2133,7 @@ async fn start_sync(
                         }
                     }
                 };
-                let _ = app.emit("sync", e);
+                background::sync_event(&app, e);
             };
             let stop = || {
                 cancel.load(Ordering::SeqCst)
@@ -2378,6 +2480,8 @@ fn main() {
     let ids = ids::Ids::load();
     let mut settings = Settings::load_from(&settings_path).unwrap_or_default();
     ids.settings_from_disk(&mut settings);
+    // 通知などの言語。画面が決めたものがあればそれ、なければ Windows の表示言語。
+    mto_core::lang::set_english(settings.english.unwrap_or_else(|| !system_is_japanese()));
     let playlists_path = PlaylistStore::default_path();
     let mut playlists = PlaylistStore::load_from(&playlists_path).unwrap_or_default();
     ids.playlists_from_disk(&mut playlists);
@@ -2389,30 +2493,42 @@ fn main() {
     // 設定などは、起動する側が LOCALAPPDATA をテスト用のフォルダーに向けて分ける。
     if targets::test_root().is_none() {
         // 2つ目を開こうとしたら、開いている窓を前に出す（同じ設定ファイルを2つで書き合わないように）。
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        // `--quit` は終了の頼み（インストーラーが、更新やアンインストールの前に送る）。
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == "--quit") {
+                background::quit(app);
+            } else {
+                background::show_window(app);
             }
         }));
     }
     builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            toast::register();
-            if let Some(window) = app.get_webview_window("main") {
-                fit_to_screen(&window);
-                // テストのときは、使っている人の画面のじゃまにならないよう画面の外に置く（描画は止めない）。
-                // MTO_TEST_SHOW=1 なら、ふつうに出す。
-                if targets::test_root().is_some() && std::env::var_os("MTO_TEST_SHOW").is_none() {
-                    let _ = window.set_position(tauri::PhysicalPosition::new(-32000, -32000));
-                    let _ = window.set_skip_taskbar(true);
-                }
-                let _ = window.show();
+            // 終了を頼まれたが、ほかに動いているものがなかった。
+            if std::env::args().any(|a| a == "--quit") {
+                std::process::exit(0);
             }
-            link::start(app.handle().clone());
+            toast::register();
+            let handle = app.handle().clone();
+            let bg = app.state::<AppState>().snapshot().background;
+            // Windows の起動のとき（`--background`）は、ウィンドウを出さずに通知領域だけで始める。
+            if !(background::started_in_background() && background::stays_in_tray(&bg)) {
+                background::create_window(&handle);
+            }
+            if background::stays_in_tray(&bg) {
+                background::start_tray(&handle);
+            }
+            background::apply_autostart(bg.start_at_login);
+            link::start(handle.clone());
+            background::start(handle);
+            media::start(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                background::on_close_requested(window.app_handle(), window, api);
+            }
         })
         .manage(AppState {
             added: Mutex::new(Vec::new()),
@@ -2433,6 +2549,12 @@ fn main() {
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             set_language,
+            background::bg_state,
+            background::bg_sync,
+            background::bg_close_sync,
+            background::bg_unqueue,
+            background::bg_ui_busy,
+            background::set_background,
             cd::cd_search,
             set_song_included,
             set_library_extra,
@@ -2444,8 +2566,10 @@ fn main() {
             newsongs::apply_candidate,
             newsongs::dismiss_new_songs,
             newsongs::set_album_image,
-            newsongs::album_candidates,
-            newsongs::set_album_cover_from,
+            relabel::album_match,
+            relabel::album_apply,
+            relabel::album_paste_plan,
+            relabel::album_paste_apply,
             get_settings,
             set_library,
             set_ffmpeg,
@@ -2469,6 +2593,11 @@ fn main() {
             update_device,
             ignore_device,
             remove_device,
+            device_import::device_only_albums,
+            device_import::import_from_device,
+            trash::delete_songs,
+            drop_import::import_dropped,
+            background::eject_device,
             set_album_included,
             set_scope,
             set_device_upsample,
@@ -2495,6 +2624,7 @@ fn main() {
             player::player_set_shuffle,
             player::player_set_repeat,
             player::player_state,
+            player::player_restore,
             player::player_set_volume,
             player::player_stop,
             player::player_queue,
@@ -2537,11 +2667,25 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Music Take-Out を起動できませんでした")
-        .run(|_, event| {
-            // 終わるときは、MTO Link とのつながりを閉じる（スマホを元に戻し、WinUSB を外す）。
-            if let tauri::RunEvent::Exit = event {
-                link::links().close_all();
+        .run(|app, event| match event {
+            // ウィンドウを閉じても、通知領域に残すなら終わらない（「終了」を選んだときは終わる）。
+            // 残さない設定でも、同期中・CD の取り込み中なら中断して、片付け終えるのを待ってから終わる（書きかけのファイルを残さない）。
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } if !background::QUITTING.load(Ordering::SeqCst) => {
+                let state = app.state::<AppState>();
+                if background::stays_in_tray(&state.snapshot().background) {
+                    api.prevent_exit();
+                } else if state.syncing.load(Ordering::SeqCst)
+                    || cd::is_ripping(&app.state::<cd::CdState>())
+                {
+                    api.prevent_exit();
+                    background::quit(app);
+                }
             }
+            // 終わるときは、MTO Link とのつながりを閉じる（スマホを元に戻し、WinUSB を外す）。
+            tauri::RunEvent::Exit => link::links().close_all(),
+            _ => {}
         });
 }
 

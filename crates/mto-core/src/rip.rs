@@ -325,7 +325,7 @@ impl FlacWriter {
         let enc = unsafe { FLAC__stream_encoder_new() };
         if enc.is_null() {
             return Err(io::Error::other(crate::msg!(
-                "FLAC の書き出しを始められません",
+                "FLAC の書き出しを開始できません",
                 "Can’t start FLAC encoding"
             )));
         }
@@ -365,7 +365,7 @@ impl FlacWriter {
         };
         if status != FLAC__STREAM_ENCODER_INIT_STATUS_OK {
             return Err(io::Error::other(crate::msg!(
-                "FLAC の書き出しを始められません（{status}）",
+                "FLAC の書き出しを開始できません（{status}）",
                 "Can’t start FLAC encoding ({status})"
             )));
         }

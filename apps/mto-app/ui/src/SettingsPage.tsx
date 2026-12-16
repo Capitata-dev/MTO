@@ -144,6 +144,8 @@ export function SettingsPage(props: {
   const setScan = async (n: Partial<NonNullable<Settings["scan"]>>) => props.onChange(await api.setScan({ ...scan, ...n }));
   const playback = settings.playback ?? { upsample: null, best_quality: false, exclusive: false };
   const setPlayback = async (n: Partial<NonNullable<Settings["playback"]>>) => props.onChange(await api.setPlayback({ ...playback, ...n }));
+  const bg = settings.background ?? { close_to_tray: true, start_at_login: false };
+  const setBg = async (n: Partial<NonNullable<Settings["background"]>>) => props.onChange(await api.setBackground({ ...bg, ...n }));
   const setNotify = async (n: Partial<Settings["notify"]>) => props.onChange(await api.setNotify({ ...settings.notify, ...n }));
   const cdDir = cd.dir ?? settings.library;
   const cdExample = `${cdDir ? `${cdDir.replace(/[\\/]+$/, "")}\\` : ""}Hikari\\夜明けの手前\\01 はじまりの音.${cd.format}`;
@@ -297,6 +299,12 @@ export function SettingsPage(props: {
         {section(
           "sync",
           <>
+            <Row label={t.keepInTray}>
+              <Switch checked={bg.close_to_tray} label={t.keepInTray} stateText={[t.on, t.off]} onChange={(close_to_tray) => void setBg({ close_to_tray })} />
+            </Row>
+            <Row label={t.startAtLogin}>
+              <Switch checked={bg.start_at_login} label={t.startAtLogin} stateText={[t.on, t.off]} onChange={(start_at_login) => void setBg({ start_at_login })} />
+            </Row>
             <Row label={t.ffmpegLocation}>
               <span className="v16" style={{ gap: 6 }}>
                 <span className="h8">

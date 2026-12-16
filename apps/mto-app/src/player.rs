@@ -82,6 +82,8 @@ struct Ctl {
     auto_ids: std::collections::HashSet<String>,
     /// 自動再生の曲を選ぶためのライブラリ。
     lib: Option<Arc<Library>>,
+    /// 前回の続き（起動したときに戻した曲の位置）。まだ鳴らしておらず、再生を押すとここから始める。
+    resume: Option<u64>,
 }
 
 /// 自動再生で先に選んでおく曲の数。
@@ -196,6 +198,8 @@ struct Shared {
     exclusive_on: AtomicBool,
     /// 周波数の変換を高い品質で行う。
     best: AtomicBool,
+    /// 一時停止と再開のときに、音を短く絞る・戻すための今の大きさ（0.0〜1.0 の f32 のビット）。出口のスレッドだけが書く。
+    level: AtomicU32,
 }
 
 /// 再生の状態（アプリに1つ）。
@@ -207,24 +211,24 @@ pub struct PlayerState {
 /// 画面に送る今の状態。
 #[derive(Serialize, Clone, PartialEq)]
 pub struct PlayerView {
-    id: Option<String>,
-    title: String,
-    artist: String,
-    album_key: Option<String>,
-    pos_ms: u64,
-    len_ms: u64,
-    playing: bool,
-    shuffle: bool,
-    repeat: Repeat,
+    pub(crate) id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) album_key: Option<String>,
+    pub(crate) pos_ms: u64,
+    pub(crate) len_ms: u64,
+    pub(crate) playing: bool,
+    pub(crate) shuffle: bool,
+    pub(crate) repeat: Repeat,
     /// 音量（0.0〜1.0）。
-    volume: f32,
+    pub(crate) volume: f32,
     /// 曲の形式・元の周波数・ビット数。
-    codec: Option<String>,
-    rate: Option<u32>,
-    bits: Option<u8>,
+    pub(crate) codec: Option<String>,
+    pub(crate) rate: Option<u32>,
+    pub(crate) bits: Option<u8>,
     /// 出力の周波数と、排他モードか。
-    out_rate: u32,
-    exclusive: bool,
+    pub(crate) out_rate: u32,
+    pub(crate) exclusive: bool,
 }
 
 impl Shared {
@@ -237,7 +241,7 @@ impl Shared {
         let c = self.consumed.load(Ordering::Acquire);
         let rate = self.rate.load(Ordering::Relaxed).max(1);
         let mark = ctl.marks.iter().rev().find(|m| m.at <= c);
-        let ended = ctl.end_at.is_some_and(|e| c >= e);
+        let ended = ctl.resume.is_none() && ctl.end_at.is_some_and(|e| c >= e);
         let (id, info, pos_ms) = match mark {
             Some(m) => {
                 let info = ctl.tracks.get(&m.id);
@@ -247,7 +251,7 @@ impl Shared {
             None => {
                 let id = ctl.queue.current().map(str::to_string);
                 let info = id.as_ref().and_then(|i| ctl.tracks.get(i));
-                (id, info, 0)
+                (id, info, ctl.resume.unwrap_or(0))
             }
         };
         let len_ms = info.map_or(0, |i| i.len_ms);
@@ -289,6 +293,7 @@ impl Shared {
 
     /// ほどくスレッドに、`id` を `start_ms` から流すよう頼む。
     fn start(&self, ctl: &mut Ctl, id: String, start_ms: u64) {
+        ctl.resume = None;
         ctl.job = Some(Job { id, start_ms });
         ctl.end_at = None;
         self.paused.store(false, Ordering::Relaxed);
@@ -499,9 +504,28 @@ fn counts_as_played(pos_ms: u64, len_ms: u64) -> bool {
 /// 曲をしばらく聞いたら、再生の記録（自動プレイリストの「久しぶりの曲」に使う）に書く。
 fn ticker(shared: Arc<Shared>, app: AppHandle) {
     let mut last: Option<PlayerView> = None;
+    let mut saved: Option<(Option<String>, u64, f32, bool, Repeat, usize)> = None;
+    let mut n: u64 = 0;
     loop {
         std::thread::sleep(Duration::from_millis(250));
         let v = shared.view();
+        // 5 秒ごとに、変わっていれば前回の続きを書く（位置は 5 秒単位で見る）。
+        n += 1;
+        if n.is_multiple_of(20) {
+            let len = shared.ctl.lock().unwrap().queue.in_order().len();
+            let key = (
+                v.id.clone(),
+                v.pos_ms / 5000,
+                v.volume,
+                v.shuffle,
+                v.repeat,
+                len,
+            );
+            if saved.as_ref() != Some(&key) {
+                save_resume(&shared);
+                saved = Some(key);
+            }
+        }
         if let (Some(id), true) = (&v.id, v.playing)
             && counts_as_played(v.pos_ms, v.len_ms)
         {
@@ -521,6 +545,112 @@ fn ticker(shared: Arc<Shared>, app: AppHandle) {
             last = Some(v);
         }
     }
+}
+
+// ---- 前回の続き ----
+
+/// 次に起動したときに戻す再生の様子（設定と同じフォルダーの player.json）。
+#[derive(Serialize, serde::Deserialize)]
+struct Resume {
+    queue: Queue,
+    pos_ms: u64,
+    volume: f32,
+}
+
+fn resume_path() -> PathBuf {
+    mto_core::settings::Settings::default_path().with_file_name("player.json")
+}
+
+/// 今の再生の様子を書く。列が空なら消す。
+fn save_resume(shared: &Shared) {
+    let v = shared.view();
+    let queue = shared.ctl.lock().unwrap().queue.clone();
+    let path = resume_path();
+    if queue.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    let r = Resume {
+        queue,
+        pos_ms: v.pos_ms,
+        volume: v.volume,
+    };
+    if let Ok(b) = serde_json::to_vec(&r) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, b).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// アプリを閉じる前に、前回の続きを書いておく。
+pub fn save_now(player: &PlayerState) {
+    if let Some(s) = player.get() {
+        save_resume(&s);
+    }
+}
+
+/// 起動したときに、前回の続き（列・曲・位置・音量・シャッフル・リピート）を一時停止のまま戻す。
+#[tauri::command]
+pub async fn player_restore(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    player: State<'_, PlayerState>,
+) -> Res<Option<PlayerView>> {
+    if let Some(s) = player.get()
+        && !s.ctl.lock().unwrap().queue.is_empty()
+    {
+        return Ok(Some(s.view()));
+    }
+    let Some(r) = std::fs::read(resume_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Resume>(&b).ok())
+    else {
+        return Ok(None);
+    };
+    let order: Vec<String> = r.queue.in_order().into_iter().map(str::to_string).collect();
+    let current = r.queue.current().map(str::to_string);
+    let (shared, list) = prepare(&state, &player, &app, None, order.clone()).await?;
+    {
+        let mut ctl = shared.ctl.lock().unwrap();
+        let found: std::collections::HashSet<&str> =
+            list.iter().map(|(id, _)| id.as_str()).collect();
+        let mut q = r.queue.clone();
+        let pos = r.pos_ms;
+        let all_there = order.iter().all(|id| found.contains(id.as_str()));
+        if !all_there {
+            // ライブラリから消えた曲があれば、残った曲を再生の順に並べ直す。
+            let kept: Vec<String> = order
+                .iter()
+                .filter(|id| found.contains(id.as_str()))
+                .cloned()
+                .collect();
+            let at = current
+                .as_ref()
+                .and_then(|c| kept.iter().position(|k| k == c))
+                .unwrap_or(0);
+            let repeat = q.repeat();
+            q = Queue::new(seed());
+            q.play(kept, at);
+            q.set_repeat(repeat);
+        }
+        if q.is_empty() {
+            return Ok(None);
+        }
+        let same = all_there || q.current().map(str::to_string) == current;
+        ctl.tracks.extend(list);
+        ctl.queue = q;
+        ctl.auto_ids.clear();
+        ctl.refill_autoplay();
+        ctl.resume = Some(if same { pos } else { 0 });
+    }
+    let v = if r.volume.is_finite() {
+        r.volume.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    shared.volume.store(v.to_bits(), Ordering::Relaxed);
+    Ok(Some(shared.view()))
 }
 
 // ---- コマンド ----
@@ -569,9 +699,11 @@ fn spawn_engine(playback: &PlaybackSettings) -> Res<Arc<Shared>> {
             autoplay: Vec::new(),
             auto_ids: Default::default(),
             lib: None,
+            resume: None,
         }),
         wake: Condvar::new(),
         paused: AtomicBool::new(false),
+        level: AtomicU32::new(1.0f32.to_bits()),
         consumed: AtomicU64::new(0),
         pushed: AtomicU64::new(0),
         generation: AtomicU64::new(0),
@@ -776,7 +908,12 @@ pub fn player_toggle(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> 
     {
         let mut ctl = shared.ctl.lock().unwrap();
         let c = shared.consumed.load(Ordering::Acquire);
-        if ctl.end_at.is_some_and(|e| c >= e) {
+        if let Some(ms) = ctl.resume {
+            // 前回の続きから鳴らし始める。
+            if let Some(id) = ctl.queue.current().map(str::to_string) {
+                shared.start(&mut ctl, id, ms);
+            }
+        } else if ctl.end_at.is_some_and(|e| c >= e) {
             let id = shared
                 .heard(&ctl)
                 .map(|(m, _)| m.id)
@@ -898,6 +1035,14 @@ pub fn player_seek(player: State<'_, PlayerState>, ms: u64) -> Res<Option<Player
             shared.start(&mut ctl, m.id, ms.min(len.saturating_sub(500)));
             // 一時停止中に動かしたら、一時停止のまま。
             shared.paused.store(paused, Ordering::Relaxed);
+        } else if ctl.resume.is_some() {
+            // まだ鳴らしていない前回の続き：位置だけ動かす。
+            let len = ctl
+                .queue
+                .current()
+                .and_then(|id| ctl.tracks.get(id))
+                .map_or(0, |i| i.len_ms);
+            ctl.resume = Some(ms.min(len.saturating_sub(500)));
         }
     }
     Ok(Some(shared.view()))
@@ -974,6 +1119,13 @@ pub fn player_set_volume(
     Ok(shared.view())
 }
 
+/// 一時停止する（ウィンドウを閉じたとき）。音は出口で短く絞ってから止まる。
+pub fn pause(player: &PlayerState) {
+    if let Some(shared) = player.get() {
+        shared.paused.store(true, Ordering::Relaxed);
+    }
+}
+
 /// 止める（列はそのまま。もう一度「再生」で今の曲の頭から）。
 #[tauri::command]
 pub fn player_stop(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
@@ -988,6 +1140,26 @@ pub fn player_stop(player: State<'_, PlayerState>) -> Res<Option<PlayerView>> {
         shared.stop(&mut ctl);
     }
     Ok(Some(shared.view()))
+}
+
+/// 削除する曲を鳴らしていれば止める（ファイルを開いたままにしない）。
+pub fn release(player: &PlayerState, ids: &std::collections::HashSet<String>) {
+    let Some(shared) = player.get() else {
+        return;
+    };
+    let mut ctl = shared.ctl.lock().unwrap();
+    let playing = shared
+        .heard(&ctl)
+        .map(|(m, _)| m.id.clone())
+        .or_else(|| ctl.queue.current().map(str::to_string));
+    let ahead = ctl.job.as_ref().map(|j| j.id.clone());
+    if playing
+        .iter()
+        .chain(ahead.iter())
+        .any(|id| ids.contains(id))
+    {
+        shared.stop(&mut ctl);
+    }
 }
 
 /// 再生待ちの列の 1 曲。

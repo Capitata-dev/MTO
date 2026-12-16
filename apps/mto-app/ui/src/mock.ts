@@ -6,10 +6,12 @@
 //   ?play=0  何も再生していない
 //   ?new=1   ライブラリのフォルダーに曲が増えた（増えた曲の確認）
 import type {
+  BackgroundSettings,
   AlbumDetail, AlbumView, CdDriveView, DeviceSettings, DeviceStatus, DeviceView, DiscView, LibraryView,
   Outcome, PlayerView, PlaylistSummary, PropsView, QueueView, Settings, SongPage, SongRow, SyncEvent, RipEvent,
 } from "./api";
 import type { UnlistenFn } from "./host";
+import type { SyncState } from "./SyncView";
 
 const q = new URLSearchParams(location.search);
 const flag = (k: string, d: string) => q.get(k) ?? d;
@@ -216,6 +218,8 @@ setInterval(() => {
 }, 250);
 
 let syncCancel = false;
+/** 裏側が持っている同期の様子（bg_state で画面に渡す）。 */
+let bgSync: SyncState | null = null;
 let aoaDecide = 0;
 async function runSync(now = false): Promise<Outcome> {
   const rows = albums.filter((a) => a.key === "album-8" || a.key === "album-4").map((a) => ({ key: a.key, title: a.title, artist: a.artist, tracks: 3, convert: a.key === "album-4" ? "FLAC" : null }));
@@ -317,6 +321,8 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
   // ?scan=1 で、読み込み中のカードを見る（6 秒かけて読む）。
   if (cmd === "lookup_new_songs") await wait(1500);
   if (cmd === "review_candidates") await wait(800);
+  if (cmd === "device_only_albums") await wait(1200);
+  if (cmd === "import_from_device" || cmd === "import_dropped") await wait(1500);
   if (cmd === "load_library" && settings.library && flag("scan", "0") === "1") {
     const total = songRows.length * 40;
     for (let k = 1; k <= 30; k++) {
@@ -362,8 +368,19 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         newAlbums = newAlbums.map((x) => (x.folder === a.folder ? { ...x, status: "added", title: "Sunday Paper", artist: "Mio" } : x));
         return newView();
       case "dismiss_new_songs": newAlbums = []; return undefined;
-      case "album_candidates": return [candidate("c1", "Sunday Paper", "Mio", "2023", "JP", 12), candidate("c2", "Sunday Paper (Deluxe)", "Mio", "2024", "JP", 15)];
-      case "set_album_cover_from": case "set_album_image": return undefined;
+      case "album_match": return {
+        files: Array.from({ length: 12 }, (_, i) => ({ id: `m/${i}`, file: `Track${String(i + 1).padStart(2, "0")}.flac`, duration_ms: LEN[i] * 1000 })),
+        candidates: (a.query
+          ? [candidate("c4", String(a.query), "Mio", "2023", "JP", 12)]
+          : [candidate("c1", "Sunday Paper", "Mio", "2023", "JP", 12), candidate("c2", "Sunday Paper (Deluxe)", "Mio", "2024", "JP", 15)]
+        ).map((c) => ({ ...c, folder: `D:\\Music\\${c.artist}\\${c.title}` })),
+        lookup_error: null,
+      };
+      case "album_paste_plan": return {
+        files: Array.from({ length: 12 }, (_, i) => ({ id: `m/${i}`, file: `${String(i + 1).padStart(2, "0")} Track ${String(i + 1).padStart(2, "0")}.flac`, duration_ms: LEN[i] * 1000 })),
+        folder: (a.titles as string[]).length && a.title && a.artist ? `D:\\Music\\${a.artist}\\${a.title}` : "",
+      };
+      case "album_apply": case "album_paste_apply": case "set_album_image": return undefined;
       case "cd_search": {
         if (disc.state !== "ready") return [];
         disc = { ...disc, releases: [{
@@ -408,10 +425,44 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         return settings;
       }
       case "ignore_device": settings.ignored = [...settings.ignored, a.stableId as string]; return { ...settings };
+      case "device_only_albums":
+        return [
+          { key: "Music/Lumen/Glass Garden", title: "Glass Garden", artist: "Lumen", songs: 10, bytes: 412e6, format: "FLAC", converted: false, cover: cover(["#9ad0c8", "#4a8a90", "#1a3a40"]) },
+          { key: "Music/Aoi Kana/Shiosai", title: "潮騒", artist: "Aoi Kana", songs: 8, bytes: 92e6, format: "MP3 320 kbps", converted: true, cover: cover(["#e8b0a0", "#a06a70", "#402a3a"]) },
+          { key: "Music/Unknown/Rec 2019", title: "Rec 2019", artist: "不明なアーティスト", songs: 4, bytes: 38e6, format: "AAC", converted: false, cover: null },
+        ];
+      case "import_from_device": return settings;
       case "update_device": case "set_scope": case "unignore_device": case "remove_device": return settings;
       case "device_status": return status();
       case "estimate_presets": return { original: 31.2e9, flac: 24.8e9, mp3: 6.1e9, opus: 3.9e9 };
       case "start_sync": return runSync(!!a.now);
+      // 裏側の見張り（background.rs）の代わり：起動したら一覧を送り、つながっている機器の欄を出す。
+      case "bg_state":
+        setTimeout(() => {
+          const ds = devices();
+          emit("bg", { kind: "devices", devices: ds });
+          const d = ds.find((x) => x.connected && x.settings);
+          if (d?.id) emit("bg", { kind: "show", key: d.id, preview: d.settings?.on_connect !== "auto" });
+        }, 50);
+        return { sync: bgSync, queue: [], pending: [] };
+      case "bg_sync": {
+        const d = devices().find((x) => (x.id ?? x.info?.target) === a.key);
+        const carry = a.resume && bgSync?.deviceKey === a.key ? bgSync : null;
+        bgSync = {
+          deviceKey: String(a.key), deviceName: d?.settings?.name ?? "", albums: [], totalTracks: carry?.totalTracks ?? 0, totalBytes: carry?.totalBytes ?? 0,
+          index: 0, finished: carry?.okCount ?? 0, okCount: carry?.okCount ?? 0, bytesDone: carry?.bytesDone ?? 0, curBytes: 0, doneByAlbum: {},
+          currentAlbum: null, currentTitle: null, encoding: null, outcome: null, error: null, endedAt: null, carriedOk: carry?.okCount ?? 0, carriedBytes: carry?.bytesDone ?? 0,
+        };
+        emit("bg", { kind: "sync", sync: bgSync, queue: [] });
+        runSync(!!a.now).then(
+          (o) => (bgSync = bgSync && { ...bgSync, outcome: o, endedAt: Date.now() / 1000 }),
+          (e) => (bgSync = bgSync && { ...bgSync, error: String(e), endedAt: Date.now() / 1000 }),
+        ).then(() => emit("bg", { kind: "sync", sync: bgSync, queue: [] }));
+        return undefined;
+      }
+      case "bg_close_sync": bgSync = null; return undefined;
+      case "bg_unqueue": case "bg_ui_busy": return undefined;
+      case "set_background": settings = { ...settings, background: a.background as BackgroundSettings }; return settings;
       case "cancel_sync": syncCancel = true; return undefined;
       case "ffmpeg_info": return { path: "C:\\Program Files\\Music Take-Out\\ffmpeg.exe", version: "7.1", is_gpl: false };
       case "app_version": return "0.1.0";
@@ -437,6 +488,10 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "playlist_create_auto": case "playlist_update_auto": case "playlist_refresh":
         return playlists[0];
       case "player_state": return player;
+      case "player_restore": return player;
+      case "import_dropped": return { added: (a.paths as string[]).length * 4, already: 0 };
+      case "eject_device": return undefined;
+      case "delete_songs": return ((a.albums as string[]).length + (a.ids as string[]).length);
       case "player_queue": return queueView();
       case "player_queue_remove": {
         const i = a.index as number;

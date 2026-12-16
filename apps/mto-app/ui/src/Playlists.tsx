@@ -11,6 +11,9 @@ export const ruleIcon: Record<AutoRule["kind"], IconName> = {
   recent: "schedule",
   forgotten: "history",
   "sync-added": "sync",
+  played: "queue_music",
+  "most-played": "favorite",
+  artist: "person",
 };
 
 function Mix({ p, covers, onOpen, onMenu }: { p: PlaylistSummary; covers: Record<string, string | null>; onOpen: () => void; onMenu: (e: React.MouseEvent) => void }) {
