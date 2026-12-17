@@ -18,6 +18,14 @@ class FileOpException(val kind: ErrorKind, message: String) : Exception(message)
 data class Entry(val name: String, val isDir: Boolean, val size: Long, val own: Boolean)
 
 /**
+ * A file opened for reading: its length when it was opened, and its bytes. The body is sent
+ * in pieces from [stream], so a large song is never held in memory as a whole.
+ */
+class Opened(val size: Long, val stream: java.io.InputStream) : java.io.Closeable {
+    override fun close() = stream.close()
+}
+
+/**
  * A file being written: the body arrives in pieces, then [finish] checks the length and
  * SHA-256 and makes the file visible, or [abort] throws it away.
  */
@@ -73,7 +81,7 @@ interface Store {
     fun list(dir: List<String>): List<Entry>
     fun mkdir(dir: List<String>)
     fun beginWrite(path: List<String>, size: Long, sha256: String): Writer
-    fun read(path: List<String>): java.io.InputStream
+    fun read(path: List<String>): Opened
     fun remove(path: List<String>)
 }
 

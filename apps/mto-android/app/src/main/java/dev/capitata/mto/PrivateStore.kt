@@ -77,10 +77,10 @@ class PrivateStore(filesDir: File) : Store {
         }
     }
 
-    override fun read(path: List<String>): java.io.InputStream {
+    override fun read(path: List<String>): Opened {
         val f = file(path)
         if (!f.isFile) throw FileOpException(ErrorKind.NotFound, "no such file")
-        return FileInputStream(f)
+        return Opened(f.length(), FileInputStream(f))
     }
 
     override fun remove(path: List<String>) {
