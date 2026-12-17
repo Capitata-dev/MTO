@@ -733,6 +733,35 @@ impl AoaStorage {
     }
 }
 
+/// `read` の答えの `size` と、届いた中身の大きさを比べる。スマホは中身を少しずつ送るので、
+/// 読み出しが途中で失敗すると、見出しの大きさより短いまま終わる。そのまま使うと壊れたファイルになる。
+fn check_read_size(answer: &Value, got: usize) -> io::Result<()> {
+    match answer["size"].as_u64() {
+        Some(want) if want != got as u64 => Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            mto_core::msg!(
+                "スマホから読んだファイルが途中で切れました（{got} / {want} バイト）",
+                "The file read from the phone was cut short ({got} of {want} bytes)"
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// 6 桁の数字（000000〜999999）を偏りなく作る。`u32 % 1_000_000` のままだと、
+/// 2^32 が 1_000_000 で割り切れないぶん、小さい数字がわずかに出やすくなる。
+fn pairing_code() -> io::Result<String> {
+    // 1_000_000 の倍数のうち、u32 に収まる最大のもの。これ以上の値は捨てて引き直す。
+    const LIMIT: u32 = u32::MAX - (u32::MAX % 1_000_000);
+    loop {
+        let r = random(4)?;
+        let v = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+        if v < LIMIT {
+            return Ok(format!("{:06}", v % 1_000_000));
+        }
+    }
+}
+
 fn hex(d: &[u8]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -894,11 +923,7 @@ impl AoaStorage {
         // 鍵と数字を作ってスマホに渡す。スマホは入力された数字が合ったときだけ鍵を保存する。
         let begin = || -> io::Result<(String, String)> {
             let key = hex(&random(32)?);
-            let r = random(4)?;
-            let code = format!(
-                "{:06}",
-                u32::from_le_bytes([r[0], r[1], r[2], r[3]]) % 1_000_000
-            );
+            let code = pairing_code()?;
             let check = hex(&Sha256::digest(format!("mto-pair:{code}:{key}")));
             self.call(
                 json!({"op": "pair_begin", "pc_id": pc_id, "pc": pc_name, "key": key, "check": check}),
@@ -1081,12 +1106,13 @@ impl DeviceStorage for AoaStorage {
     }
 
     fn read_file(&self, path: &[String]) -> io::Result<Vec<u8>> {
-        self.call(
+        let (a, data) = self.call(
             json!({"op": "read", "path": path}),
             Body::None,
             ANSWER_TIMEOUT,
-        )
-        .map(|(_, d)| d)
+        )?;
+        check_read_size(&a, data.len())?;
+        Ok(data)
     }
 
     fn remove(&self, path: &[String]) -> io::Result<()> {
@@ -1185,6 +1211,28 @@ mod tests {
             )),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    #[test]
+    fn read_size_is_checked() {
+        assert!(check_read_size(&json!({"ok": true, "size": 3}), 3).is_ok());
+        assert_eq!(
+            check_read_size(&json!({"ok": true, "size": 5}), 3)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        // 古いスマホ側アプリが size を返さなくても、読めたものは使う。
+        assert!(check_read_size(&json!({"ok": true}), 3).is_ok());
+    }
+
+    #[test]
+    fn pairing_code_has_six_digits() {
+        for _ in 0..100 {
+            let c = pairing_code().unwrap();
+            assert_eq!(c.len(), 6);
+            assert!(c.bytes().all(|b| b.is_ascii_digit()));
+        }
     }
 
     #[test]
