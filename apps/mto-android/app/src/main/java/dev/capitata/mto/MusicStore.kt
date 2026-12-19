@@ -174,9 +174,12 @@ class MusicStore(private val resolver: ContentResolver, private val ownPackage: 
         }
     }
 
-    override fun read(path: List<String>): java.io.InputStream {
+    override fun read(path: List<String>): Opened {
         val row = findFile(path) ?: throw FileOpException(ErrorKind.NotFound, "no such file")
-        return resolver.openInputStream(row.uri) ?: throw FileOpException(ErrorKind.Io, "could not open")
+        val fd = resolver.openFileDescriptor(row.uri, "r") ?: throw FileOpException(ErrorKind.Io, "could not open")
+        // The file's own length; MediaStore's SIZE column can lag behind the file.
+        val size = fd.statSize.takeIf { it >= 0 } ?: row.size
+        return Opened(size, android.os.ParcelFileDescriptor.AutoCloseInputStream(fd))
     }
 
     override fun remove(path: List<String>) {
