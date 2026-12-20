@@ -52,15 +52,19 @@ class FileServer(
 
     /** Runs until the PC says BYE. Throws when the link breaks. */
     fun serve() {
-        while (true) {
-            when (val e = link.receive()) {
-                is Event.Data -> data(e.stream, e.payload)
-                is Event.End -> end(e.stream)
-                is Event.Bye -> {
-                    current?.writer?.abort()
-                    return
+        try {
+            while (true) {
+                when (val e = link.receive()) {
+                    is Event.Data -> data(e.stream, e.payload)
+                    is Event.End -> end(e.stream)
+                    is Event.Bye -> return
                 }
             }
+        } finally {
+            // A write cut off by BYE, a pulled cable or a broken link: throw the unfinished
+            // file away, so no pending MediaStore entry or `.mtopart` file is left behind.
+            current?.writer?.abort()
+            current = null
         }
     }
 
@@ -80,6 +84,12 @@ class FileServer(
             val req = Request(stream, header)
             current = req
             if (header.optString("op") == "write") {
+                // Check pairing before touching storage: beginWrite replaces a file of the
+                // same name, and the body would be written, before handle() sees the request.
+                if (!trusted) {
+                    req.error = FileOpException(ErrorKind.Denied, "not paired")
+                    return
+                }
                 try {
                     val path = path(header)
                     onActivity(path.joinToString("/"))
@@ -128,13 +138,36 @@ class FileServer(
             // answer it, so the PC does not wait for nothing.
             error(FileOpException(ErrorKind.Io, "${e.javaClass.simpleName}: ${e.message}")) to null
         }
-        link.send(stream, header.toString().toByteArray())
-        if (body != null) link.send(stream, body)
-        link.end(stream)
+        // A write that was refused or failed (for example not paired) leaves nothing behind.
+        if (!header.optBoolean("ok")) req.writer?.abort()
+        try {
+            link.send(stream, header.toString().toByteArray())
+            if (body != null) sendBody(stream, body)
+            link.end(stream)
+        } finally {
+            body?.close()
+        }
     }
 
-    /** Returns the answer header (with `ok`) and, for `read`, the body. */
-    private fun handle(req: Request): Pair<JSONObject, ByteArray?> {
+    /**
+     * Sends a file's bytes in pieces. If reading fails part way, the stream simply ends: the
+     * header already went out, and the PC sees that fewer bytes than `size` arrived.
+     */
+    private fun sendBody(stream: UInt, body: Opened) {
+        val buf = ByteArray(BODY_CHUNK)
+        while (true) {
+            val n = try {
+                body.stream.read(buf)
+            } catch (e: Exception) {
+                return
+            }
+            if (n < 0) return
+            if (n > 0) link.send(stream, if (n == buf.size) buf else buf.copyOf(n))
+        }
+    }
+
+    /** Returns the answer header (with `ok`) and, for `read`, the opened file to send. */
+    private fun handle(req: Request): Pair<JSONObject, Opened?> {
         val h = req.header
         if (!trusted && h.optString("op") !in open) throw FileOpException(ErrorKind.Denied, "not paired")
         return when (h.optString("op")) {
@@ -201,8 +234,8 @@ class FileServer(
             }
             "read" -> {
                 val path = path(h)
-                val bytes = store(path).read(path).use { it.readBytes() }
-                ok(JSONObject().put("size", bytes.size)) to bytes
+                val opened = store(path).read(path)
+                ok(JSONObject().put("size", opened.size)) to opened
             }
             "remove" -> {
                 val path = path(h)
@@ -275,5 +308,7 @@ class FileServer(
         const val MARKER_DIR = ".mto"
         /** 4: pairing (`auth_*`, `pair_*`); nothing else answers before it. */
         const val PROTOCOL = 4
+        /** Piece size when sending a file's bytes; aoa-link splits larger sends anyway. */
+        private const val BODY_CHUNK = 64 * 1024
     }
 }

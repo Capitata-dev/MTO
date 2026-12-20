@@ -50,7 +50,7 @@ class LegacyMusicStoreTest {
         val one = "one".toByteArray()
         put("a.m3u8", one)
         assertEquals(listOf("a.m3u8"), store.list(dir).map { it.name })
-        assertEquals("one", store.read(dir + "a.m3u8").use { String(it.readBytes()) })
+        assertEquals("one", store.read(dir + "a.m3u8").use { String(it.stream.readBytes()) })
 
         val two = "second".toByteArray()
         put("a.m3u8", two)
