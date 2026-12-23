@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8   # cargo writes UTF-8
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 

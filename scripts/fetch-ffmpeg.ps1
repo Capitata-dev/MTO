@@ -25,7 +25,7 @@ $dest = Join-Path $root 'ffmpeg'
 $exe = Join-Path $dest 'ffmpeg.exe'
 $stamp = Join-Path $dest 'SOURCE.txt'
 
-if (-not $Force -and (Test-Path $exe) -and (Test-Path $stamp) -and
+if (-not $Force -and (Test-Path $exe) -and (Test-Path $stamp) -and (Test-Path (Join-Path $dest 'GPL-3.0.txt')) -and
     ((Get-Content $stamp -Raw) -match [regex]::Escape($zip))) {
     Write-Host "FFmpeg is already there: $exe"
     exit 0
@@ -56,11 +56,12 @@ try {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $top 'bin\ffmpeg.exe') $exe -Force
     Copy-Item (Join-Path $top 'LICENSE.txt') (Join-Path $dest 'LICENSE.txt') -Force
+    Copy-Item (Join-Path $root 'third_party\licenses\GPL-3.0.txt') (Join-Path $dest 'GPL-3.0.txt') -Force
     @"
 FFmpeg (https://ffmpeg.org), shipped with Music Take-Out as a separate program.
-It is licensed under the GNU Lesser General Public License 2.1 or later; see
-LICENSE.txt. Music Take-Out does not link to it, and you may replace
-ffmpeg.exe with your own build.
+It is licensed under the GNU Lesser General Public License 3.0 or later; see
+LICENSE.txt, and GPL-3.0.txt for the GPL that it refers to. Music Take-Out does
+not link to it, and you may replace ffmpeg.exe with your own build.
 
 Build:  $zip
 From:   https://github.com/BtbN/FFmpeg-Builds/releases/tag/$tag
