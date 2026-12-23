@@ -138,13 +138,14 @@ Music Take-Out converts audio by running FFmpeg (https://ffmpeg.org) as a
 separate program. FFmpeg is not part of this repository and Music Take-Out
 does not link to it. Only LGPL builds are used: FFmpeg built without
 `--enable-gpl` and `--enable-nonfree`, under the GNU Lesser General Public
-License 3.0 or later (they are built with `--enable-version3`), such as the `win64-lgpl` builds from
-https://github.com/BtbN/FFmpeg-Builds. These include the LAME MP3 encoder
+License 3.0 or later (they are built with `--enable-version3`), such as the
+`win64-lgpl` builds from https://github.com/BtbN/FFmpeg-Builds. These include the LAME MP3 encoder
 (LGPL) and libopus (BSD).
 
 Music Take-Out ships with FFmpeg 9.1, the build that
 `scripts\fetch-ffmpeg.ps1` names and checks, in `ffmpeg\` next to the
 program. With it come FFmpeg's license (`LICENSE.txt`, the LGPL 3.0), the GPL 3.0
-that the LGPL 3.0 refers to (`GPL-3.0.txt`), and `SOURCE.txt`, which
-says where the exact FFmpeg source and the build scripts can be had. You may
+that the LGPL 3.0 refers to (`GPL-3.0.txt`), the licenses of the libraries inside
+that build (`LIBRARIES.txt`, collected by `scripts/ffmpeg-licenses.py` from the
+sources it was built from), and `SOURCE.txt`, which says where the exact FFmpeg source and the build scripts can be had. You may
 replace `ffmpeg.exe` with your own build.

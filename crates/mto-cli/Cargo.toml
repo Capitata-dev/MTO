@@ -11,5 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 lofty = "0.26.0"
-mto-core = { version = "0.1.3", path = "../mto-core" }
-mto-device = { version = "0.1.3", path = "../mto-device" }
+mto-core = { version = "0.1.4", path = "../mto-core" }
+mto-device = { version = "0.1.4", path = "../mto-device" }
