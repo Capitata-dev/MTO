@@ -1,9 +1,11 @@
 # Third-Party Notices
 
 Music Take-Out includes or builds with the following third-party components.
-This file is a release inventory, not a replacement for the original license
-texts, which come with each component's source. The complete lists, with every
-version, are generated from the lock files:
+This file says what each is used for; it does not replace the original license
+texts. The installer puts those in `THIRD_PARTY_LICENSES.txt` next to the
+program (`scripts\license-texts.ps1` collects them from each component's source),
+and MTO Link carries its own in `assets/licenses/`. The complete lists, with
+every version, are generated from the lock files:
 
 - [third_party/crates.md](third_party/crates.md): every Rust crate
 - [third_party/npm.md](third_party/npm.md): every npm package bundled into the window
@@ -40,6 +42,13 @@ with wry and tao, as the window does.
 Music Take-Out talks to drives and to MTP devices (Windows Portable Devices)
 through Microsoft's `windows` crate (Copyright Microsoft Corporation, MIT
 License or Apache License 2.0).
+
+## aoa-link, winusb-swap and nusb
+
+Music Take-Out talks to MTO Link through aoa-link, and winusb-swap lends the
+phone Windows' own WinUSB driver while they talk. Both are made by Capitata,
+under the Apache License 2.0, and are in `third_party/` as submodules. aoa-link
+reaches USB through nusb (MIT License or Apache License 2.0).
 
 ## lofty, walkdir, serde_json, uuid
 
@@ -119,18 +128,23 @@ Its icons are shapes from Material Symbols Sharp (Copyright Google LLC, Apache
 License 2.0), kept as vector drawables in `app/src/main/res/drawable/`. It talks to
 the PC with aoa-link (`third_party/aoa-link`, Apache License 2.0).
 
+The app includes the Kotlin standard library and the JetBrains annotations
+(Copyright JetBrains s.r.o. and Kotlin Programming Language contributors, Apache
+License 2.0).
+
 ## FFmpeg
 
 Music Take-Out converts audio by running FFmpeg (https://ffmpeg.org) as a
 separate program. FFmpeg is not part of this repository and Music Take-Out
 does not link to it. Only LGPL builds are used: FFmpeg built without
 `--enable-gpl` and `--enable-nonfree`, under the GNU Lesser General Public
-License 2.1 or later, such as the `win64-lgpl` builds from
+License 3.0 or later (they are built with `--enable-version3`), such as the `win64-lgpl` builds from
 https://github.com/BtbN/FFmpeg-Builds. These include the LAME MP3 encoder
 (LGPL) and libopus (BSD).
 
 Music Take-Out ships with FFmpeg 9.1, the build that
 `scripts\fetch-ffmpeg.ps1` names and checks, in `ffmpeg\` next to the
-program. With it come FFmpeg's license (`LICENSE.txt`) and `SOURCE.txt`, which
+program. With it come FFmpeg's license (`LICENSE.txt`, the LGPL 3.0), the GPL 3.0
+that the LGPL 3.0 refers to (`GPL-3.0.txt`), and `SOURCE.txt`, which
 says where the exact FFmpeg source and the build scripts can be had. You may
 replace `ffmpeg.exe` with your own build.
