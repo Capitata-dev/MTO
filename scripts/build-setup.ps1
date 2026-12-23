@@ -34,6 +34,7 @@ $files = [ordered]@{
     'ffmpeg\ffmpeg.exe'                                         = 'ffmpeg/ffmpeg.exe'
     'ffmpeg\LICENSE.txt'                                        = 'ffmpeg/LICENSE.txt'
     'ffmpeg\GPL-3.0.txt'                                        = 'ffmpeg/GPL-3.0.txt'
+    'ffmpeg\LIBRARIES.txt'                                      = 'ffmpeg/LIBRARIES.txt'
     'ffmpeg\SOURCE.txt'                                         = 'ffmpeg/SOURCE.txt'
     'third_party\winusb-swap\target\release\winusb-swap.exe'    = 'winusb-swap/winusb-swap.exe'
     'third_party\licenses\Apache-2.0.txt'                       = 'winusb-swap/LICENSE.txt'

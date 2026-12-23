@@ -14,7 +14,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-# To move to a newer FFmpeg, change these four lines together.
+# To move to a newer FFmpeg, change these four lines together, then run
+# scripts\ffmpeg-licenses.py for the licenses of the libraries inside it.
 $tag = 'autobuild-2026-11-30-12-45'
 $zip = 'ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip'
 $sha256 = 'b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536'
@@ -25,8 +26,19 @@ $dest = Join-Path $root 'ffmpeg'
 $exe = Join-Path $dest 'ffmpeg.exe'
 $stamp = Join-Path $dest 'SOURCE.txt'
 
-if (-not $Force -and (Test-Path $exe) -and (Test-Path $stamp) -and (Test-Path (Join-Path $dest 'GPL-3.0.txt')) -and
+$licenses = Join-Path $root 'third_party\licenses'
+$libraries = Join-Path $licenses 'ffmpeg-libraries.txt'
+if ((Get-Content $libraries -TotalCount 5) -notcontains "Build: $zip") {
+    throw "$libraries is not for ${zip}: run python -I scripts\ffmpeg-licenses.py"
+}
+function Copy-Licenses {
+    Copy-Item (Join-Path $licenses 'GPL-3.0.txt') (Join-Path $dest 'GPL-3.0.txt') -Force
+    Copy-Item $libraries (Join-Path $dest 'LIBRARIES.txt') -Force
+}
+
+if (-not $Force -and (Test-Path $exe) -and (Test-Path $stamp) -and
     ((Get-Content $stamp -Raw) -match [regex]::Escape($zip))) {
+    Copy-Licenses
     Write-Host "FFmpeg is already there: $exe"
     exit 0
 }
@@ -56,12 +68,13 @@ try {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $top 'bin\ffmpeg.exe') $exe -Force
     Copy-Item (Join-Path $top 'LICENSE.txt') (Join-Path $dest 'LICENSE.txt') -Force
-    Copy-Item (Join-Path $root 'third_party\licenses\GPL-3.0.txt') (Join-Path $dest 'GPL-3.0.txt') -Force
+    Copy-Licenses
     @"
 FFmpeg (https://ffmpeg.org), shipped with Music Take-Out as a separate program.
 It is licensed under the GNU Lesser General Public License 3.0 or later; see
-LICENSE.txt, and GPL-3.0.txt for the GPL that it refers to. Music Take-Out does
-not link to it, and you may replace ffmpeg.exe with your own build.
+LICENSE.txt, and GPL-3.0.txt for the GPL that it refers to. The licenses of the
+libraries inside it are in LIBRARIES.txt. Music Take-Out does not link to it, and
+you may replace ffmpeg.exe with your own build.
 
 Build:  $zip
 From:   https://github.com/BtbN/FFmpeg-Builds/releases/tag/$tag
