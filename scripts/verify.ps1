@@ -90,5 +90,9 @@ foreach ($key in $lock['packages'].Keys) {
 & (Join-Path $PSScriptRoot 'third-party.ps1') -Check
 if ($LASTEXITCODE -ne 0) { $failed = $true }
 
+# Every component in the programs we ship has a license text to go with it.
+try { & (Join-Path $PSScriptRoot 'license-texts.ps1') -Out 'target\THIRD_PARTY_LICENSES.txt' }
+catch { Write-Host "  $_" -ForegroundColor Red; $failed = $true }
+
 if ($failed) { Write-Host 'FAILED: Rules' -ForegroundColor Red; exit 1 }
 Write-Host 'All checks passed.' -ForegroundColor Green

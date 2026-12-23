@@ -27,11 +27,16 @@ function Run($name, [scriptblock]$body) {
 $version = (Get-Content apps\mto-app\tauri.conf.json -Raw | ConvertFrom-Json).version
 $files = [ordered]@{
     'target\release\music-take-out.exe'                         = 'music-take-out.exe'
+    'LICENSE.md'                                                = 'LICENSE.md'
+    'NOTICE'                                                    = 'NOTICE'
     'THIRD_PARTY_NOTICES.md'                                    = 'THIRD_PARTY_NOTICES.md'
+    'target\setup\THIRD_PARTY_LICENSES.txt'                     = 'THIRD_PARTY_LICENSES.txt'
     'ffmpeg\ffmpeg.exe'                                         = 'ffmpeg/ffmpeg.exe'
     'ffmpeg\LICENSE.txt'                                        = 'ffmpeg/LICENSE.txt'
+    'ffmpeg\GPL-3.0.txt'                                        = 'ffmpeg/GPL-3.0.txt'
     'ffmpeg\SOURCE.txt'                                         = 'ffmpeg/SOURCE.txt'
     'third_party\winusb-swap\target\release\winusb-swap.exe'    = 'winusb-swap/winusb-swap.exe'
+    'third_party\licenses\Apache-2.0.txt'                       = 'winusb-swap/LICENSE.txt'
 }
 foreach ($f in $files.Keys) {
     if ($f -notlike 'target\*' -and -not (Test-Path $f)) { throw "$f is missing" }
@@ -44,6 +49,7 @@ Run 'Window pages' {
         if ($LASTEXITCODE -eq 0) { npm run build }
     } finally { Pop-Location }
 }
+Run 'License texts' { .\scripts\license-texts.ps1 -Out target\setup\THIRD_PARTY_LICENSES.txt }
 # tauri build puts the window's page into the program (a plain cargo build would load it from the dev server).
 Run 'App' {
     Push-Location apps\mto-app

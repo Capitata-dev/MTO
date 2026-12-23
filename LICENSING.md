@@ -6,9 +6,10 @@ this repository come under different terms.
 | Part | Terms | Where |
 | --- | --- | --- |
 | Source code, build scripts and documentation | Functional Source License 1.1, Apache 2.0 future license (FSL-1.1-ALv2) | `LICENSE.md` |
-| Builds published by Capitata | Not published yet. Their terms will be added here before the first release. | — |
+| Builds published by Capitata (the installer, MTO Link and MTO Link Retro) | The same terms as the source code; the third-party software in them keeps its own licenses | `LICENSE.md`, `THIRD_PARTY_NOTICES.md` |
+| aoa-link and winusb-swap, the submodules in `third_party/` | Apache License 2.0 | `LICENSE` in each repository |
 | Third-party software | The license of each | `THIRD_PARTY_NOTICES.md` |
-| FFmpeg | Not part of this repository. Music Take-Out runs an LGPL build of FFmpeg as a separate program; FFmpeg keeps its own license | `THIRD_PARTY_NOTICES.md` |
+| FFmpeg | Not part of this repository. Music Take-Out runs an LGPL build of FFmpeg (LGPL 3.0 or later) as a separate program; FFmpeg keeps its own license | `THIRD_PARTY_NOTICES.md` |
 | Contributions from others | Their authors keep the copyright and license them to Capitata under the Contributor License Agreement; Capitata distributes them under the terms above | `CLA.md`, `CONTRIBUTORS.md` |
 
 ## The source code
@@ -59,5 +60,6 @@ Music Take-Out converts audio by running FFmpeg as a separate program. No
 FFmpeg code is in this repository, and Music Take-Out does not link to it.
 Only LGPL builds of FFmpeg are used and, when bundled, shipped; builds with
 `--enable-gpl` or `--enable-nonfree` are not. When a build of Music Take-Out
-includes FFmpeg, it includes FFmpeg's license and says where its source can be
-had, as the LGPL asks.
+includes FFmpeg, it includes the texts of the LGPL 3.0 and of the GPL 3.0, which
+the LGPL 3.0 builds on, and says where FFmpeg's source can be had, as the LGPL
+asks. That does not put FFmpeg or Music Take-Out under the GPL.
