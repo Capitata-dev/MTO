@@ -297,6 +297,9 @@ pub struct CdSettings {
     /// 取り込み済みの CD をもう一度取り込むか（false なら飛ばす）。連続取り込みのとき。
     #[serde(default)]
     pub reimport: bool,
+    /// MusicBrainz にない CD を照合する CDDB サーバー（`cddb.cgi`）の URL。None なら使わない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cddb_url: Option<String>,
 }
 
 impl Default for CdSettings {
@@ -307,6 +310,7 @@ impl Default for CdSettings {
             lookup: true,
             covers: true,
             reimport: false,
+            cddb_url: None,
         }
     }
 }
@@ -516,5 +520,22 @@ mod tests {
         assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
         assert!(path.with_extension("json.broken").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cddb_url_defaults_to_none_and_round_trips() {
+        let def = Settings::default();
+        assert_eq!(def.cd.cddb_url, None);
+        let json = serde_json::to_string(&def).unwrap();
+        assert!(!json.contains("cddb_url"), "{json}");
+
+        let mut with_cddb = def;
+        with_cddb.cd.cddb_url = Some("http://example.invalid:80/~cddb/cddb.cgi".into());
+        let saved = serde_json::to_string(&with_cddb).unwrap();
+        let loaded: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            loaded.cd.cddb_url.as_deref(),
+            Some("http://example.invalid:80/~cddb/cddb.cgi")
+        );
     }
 }

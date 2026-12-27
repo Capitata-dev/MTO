@@ -5,7 +5,7 @@ import { openDialog } from "./host";
 import { api, type CacheSettings, type CdSettings, type DeviceView, type FfmpegInfo, type RipFormat, type Settings } from "./api";
 import { bytesText } from "./format";
 import { langPref, motionPref, reducedMotion, setLangPref, setMotionPref, type LangPref, type MotionPref } from "./prefs";
-import { Button, Check, Icon, Select, Seg, Switch } from "./ui";
+import { Button, Check, Field, Icon, Select, Seg, Switch } from "./ui";
 import { kindIcon, t } from "./text";
 
 export type Tab = "library" | "cd" | "playback" | "sync" | "devices" | "display" | "about";
@@ -19,6 +19,16 @@ const CONT_KEY = "mto.cdContinuous";
 function ffmpegVersion(line: string): string {
   const m = line.match(/version\s+n?([0-9][0-9.]*)/i);
   return m ? m[1].replace(/\.$/, "") : line;
+}
+
+/** 設定された CDDB サーバーの URL からホスト名を取り出す（送信先の表示用）。 */
+function cddbHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname || null;
+  } catch {
+    return null;
+  }
 }
 
 function ReadField({ text }: { text: string }) {
@@ -95,6 +105,12 @@ export function SettingsPage(props: {
   const [lang] = useState<LangPref>(langPref);
   const [motion, setMotion] = useState<MotionPref>(motionPref);
   const [continuous, setContinuous] = useState(() => localStorage.getItem(CONT_KEY) === "1");
+  const [cddbDraft, setCddbDraft] = useState(settings.cd.cddb_url ?? "");
+  const [cddbError, setCddbError] = useState<string | null>(null);
+  useEffect(() => {
+    setCddbDraft(settings.cd.cddb_url ?? "");
+    setCddbError(null);
+  }, [settings.cd.cddb_url]);
   const refs = useRef<Partial<Record<Tab, HTMLElement | null>>>({});
   const col = useRef<HTMLDivElement>(null);
 
@@ -139,6 +155,18 @@ export function SettingsPage(props: {
   const registered = props.devices.filter((d) => d.settings && d.id);
   const cd = settings.cd;
   const setCd = async (c: Partial<CdSettings>) => props.onChange(await api.setCdSettings({ ...cd, ...c }));
+  const cddbSaved = cd.cddb_url ?? "";
+  const cddbDirty = cddbDraft.trim() !== cddbSaved;
+  const saveCddbUrl = async (raw: string) => {
+    setCddbError(null);
+    try {
+      await setCd({ cddb_url: raw.trim() || null });
+    } catch (e) {
+      setCddbError(String(e));
+    }
+  };
+  const extraHost = cddbHost(cd.cddb_url);
+  const lookupSub = extraHost ? t.cdLookupSubCddb(extraHost) : t.cdLookupSub;
   const setCache = async (c: Partial<CacheSettings>) => props.onChange(await api.setCache({ ...settings.cache, ...c }));
   const scan = settings.scan ?? { on_start: true, lookup_new: true };
   const setScan = async (n: Partial<NonNullable<Settings["scan"]>>) => props.onChange(await api.setScan({ ...scan, ...n }));
@@ -221,7 +249,7 @@ export function SettingsPage(props: {
           <Row label={t.rescanOnStart}>
             <Switch checked={scan.on_start} label={t.rescanOnStart} stateText={[t.on, t.off]} onChange={(on_start) => void setScan({ on_start })} />
           </Row>
-          <Row label={t.lookupNew} sub={t.cdLookupSub}>
+          <Row label={t.lookupNew} sub={lookupSub}>
             <Switch checked={scan.lookup_new} label={t.lookupNew} stateText={[t.on, t.off]} onChange={(lookup_new) => void setScan({ lookup_new })} />
           </Row>
           </>,
@@ -261,10 +289,34 @@ export function SettingsPage(props: {
             <Row label={t.alreadyCds}>
               <Seg<"skip" | "again"> value={cd.reimport ? "again" : "skip"} label={t.alreadyCds} onChange={(v) => void setCd({ reimport: v === "again" })} options={[["skip", t.skipCd], ["again", t.importAgain]]} />
             </Row>
-            <Row label={t.cdLookup} sub={t.cdLookupSub}>
+            <Row label={t.cdLookup} sub={lookupSub}>
               <span className="v16" style={{ gap: 0 }}>
                 <Check checked={cd.lookup} onChange={(lookup) => void setCd({ lookup })}>{t.cdLookupNames}</Check>
                 <Check checked={cd.covers} onChange={(covers) => void setCd({ covers })}>{t.cdLookupCovers}</Check>
+              </span>
+            </Row>
+            <Row label={t.cdCddb} sub={t.cdCddbSub}>
+              <span className="v16" style={{ gap: 6 }}>
+                <span className="h8">
+                  <Field
+                    width="w2"
+                    value={cddbDraft}
+                    label={t.cdCddb}
+                    placeholder={t.off}
+                    error={!!cddbError}
+                    onEnter={() => void saveCddbUrl(cddbDraft)}
+                    onChange={(v) => {
+                      setCddbDraft(v);
+                      setCddbError(null);
+                    }}
+                  />
+                  {cddbDirty && <Button className="w1" onClick={() => void saveCddbUrl(cddbDraft)}>{t.save}</Button>}
+                  {!cddbDirty && !!cd.cddb_url && <Button className="w1" onClick={() => void saveCddbUrl("")}>{t.off}</Button>}
+                </span>
+                {cddbError && <span className="rd err">{cddbError}</span>}
+                <span>
+                  <Button kind="text" className="bare" onClick={() => void api.openDoc("cddb")}>{t.cdCddbGuide}</Button>
+                </span>
               </span>
             </Row>
             <Row label={t.cdFileNames}>
@@ -424,7 +476,7 @@ export function SettingsPage(props: {
               <span><Button className="w1" onClick={() => void api.openDoc("third-party")}>{t.licenses}</Button></span>
             </Row>
             <Row label={t.sentToRow} sub={t.sentToSub}>
-              <span className="t-sub val">{t.sentToValue}</span>
+              <span className="t-sub val">{extraHost ? t.sentToCddb(extraHost) : t.sentToValue}</span>
             </Row>
           </>,
         )}

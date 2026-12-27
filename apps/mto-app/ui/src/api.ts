@@ -48,6 +48,8 @@ export interface NewAlbum { folder: string; path?: string; title: string; artist
 /** discs: 曲名の分からない盤で、まだ調べていないものがある。applied: この調べで曲名を当てはめた。 */
 export interface NewSongs { root: string; albums: NewAlbum[]; songs: number; discs: boolean; applied: boolean }
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
+/** CDDB サーバーの候補か。Disc ID が 8 桁で別の CD と重なることがあるので、曲名を確かめてもらう。 */
+export const isCddb = (releaseId: string) => releaseId.startsWith("cddb:");
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
 /** folder: 当てはめたときにアルバムが入るフォルダー。 */
@@ -102,7 +104,7 @@ export interface BgState { sync: SyncState | null; queue: string[]; pending: BgE
 export interface ScanSettings { on_start: boolean; lookup_new: boolean }
 
 export type RipFormat = "flac" | "wav";
-export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean; reimport?: boolean }
+export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean; reimport?: boolean; cddb_url?: string | null }
 export interface NotifySettings { connect: boolean; sync_done: boolean }
 export interface CacheSettings { enabled: boolean; max_gb: number }
 
@@ -266,7 +268,7 @@ export const api = {
   setCache: (cache: CacheSettings) => invoke<Settings>("set_cache", { cache }),
   cacheSize: () => invoke<number>("cache_size"),
   cacheClear: () => invoke<number>("cache_clear"),
-  openDoc: (which: "license" | "third-party" | "privacy" | "github" | "ffmpeg" | "capitata") => invoke<void>("open_doc", { which }),
+  openDoc: (which: "license" | "third-party" | "privacy" | "cddb" | "github" | "ffmpeg" | "capitata") => invoke<void>("open_doc", { which }),
   loadLibrary: (force: boolean) => invoke<LibraryView>("load_library", { force }),
   albumCover: (key: string) => invoke<string | null>("album_cover", { key }),
   listDevices: () => invoke<DeviceView[]>("list_devices"),

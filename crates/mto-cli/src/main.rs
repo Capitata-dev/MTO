@@ -726,11 +726,11 @@ fn cleanup(args: &[String]) -> Res<()> {
     Ok(())
 }
 
-/// `mto cd drives | info [ドライブ] [--no-lookup] | rip <ライブラリ> [--drive A:] [--release 番号] [--tracks 1,3] [--no-lookup]`
+/// `mto cd drives | info [ドライブ] [--cddb <URL>] [--no-lookup] | rip <ライブラリ> [--drive A:] [--release 番号] [--tracks 1,3] [--cddb <URL>] [--no-lookup]`
 #[cfg(windows)]
 fn cd_cmd(args: &[String]) -> Res<()> {
-    use mto_core::musicbrainz;
     use mto_core::rip::{self, RipMeta};
+    use mto_core::{cddb, musicbrainz};
     use mto_device::cdrom::{self, CdReader};
 
     let pick_drive = |given: Option<&str>| -> Res<String> {
@@ -744,17 +744,36 @@ fn cd_cmd(args: &[String]) -> Res<()> {
             .ok_or_else(|| "CD ドライブが見つかりません".into())
     };
     let no_lookup = args.iter().any(|a| a == "--no-lookup");
+    let cddb_url: Option<String> = match flag_value(args, "--cddb") {
+        Some(u) => cddb::normalize_url(u)?,
+        None => Settings::load_from(&Settings::default_path())
+            .ok()
+            .and_then(|s| s.cd.cddb_url)
+            .and_then(|u| cddb::normalize_url(&u).ok().flatten()),
+    };
     let lookup = |toc: &mto_core::discid::Toc| -> Vec<musicbrainz::CdRelease> {
         if no_lookup {
             return Vec::new();
         }
-        match musicbrainz::lookup(toc) {
+        let mut out = match musicbrainz::lookup(toc) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("{e}");
                 Vec::new()
             }
+        };
+        if !out.iter().any(|r| r.exact)
+            && let Some(url) = cddb_url.as_deref()
+        {
+            match cddb::lookup(toc, url) {
+                Ok(extra) => {
+                    out.extend(extra);
+                    out.sort_by_key(|r| !r.exact);
+                }
+                Err(e) => eprintln!("{e}"),
+            }
         }
+        out
     };
     let mmss = |secs: f64| format!("{}:{:02}", secs as u32 / 60, secs as u32 % 60);
 
@@ -776,17 +795,22 @@ fn cd_cmd(args: &[String]) -> Res<()> {
             );
             let found = lookup(&toc);
             if found.is_empty() && !no_lookup {
-                println!("MusicBrainz に見つかりませんでした");
+                if cddb_url.is_some() {
+                    println!("MusicBrainz と CDDB サーバーに見つかりませんでした");
+                } else {
+                    println!("MusicBrainz に見つかりませんでした");
+                }
             }
             for (i, r) in found.iter().enumerate() {
                 println!(
-                    "\n[{}] {} / {}  {}{}{}",
+                    "\n[{}] {} / {}  {}{}{}{}",
                     i + 1,
                     r.artist,
                     r.title,
                     r.date.as_deref().unwrap_or("日付なし"),
                     r.country.as_deref().map(|c| format!("  {c}")).unwrap_or_default(),
                     if r.disc_total > 1 { format!("  {}/{} 枚目", r.disc_number, r.disc_total) } else { String::new() },
+                    if cddb::is_cddb_id(&r.release_id) { "  （CDDB）" } else { "" },
                 );
                 if !r.exact {
                     println!("    （Disc ID は未登録。長さの近い盤）");

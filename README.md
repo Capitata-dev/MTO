@@ -137,7 +137,8 @@ and artist mixes built from what you listen to.
 Import CDs into your library as FLAC. Song titles and covers are fetched
 from MusicBrainz and the Cover Art Archive automatically. If no titles are
 found, copy a track list from a web page and paste it into **Paste titles**
-to apply them all at once; numbers and lengths are removed for you.
+to apply them all at once (numbers and lengths are removed for you), or
+configure an optional [CDDB-compatible server](docs/cddb.md).
 
 Drag songs or folders from File Explorer to copy them into your library.
 Songs and albums you no longer need go to the Recycle Bin with **Delete…**
@@ -156,12 +157,13 @@ in the right-click menu.
 
 ## Privacy
 
-Music Take-Out requires no account and does not send usage data. It
-connects to the internet only to retrieve song titles and covers from
-MusicBrainz and the Cover Art Archive. When you import a CD, it sends the
-CD's disc ID and table of contents, which do not identify you. When it looks
-up an album, it sends the album title and artist. The data Music
-Take-Out stores, and where, is described in [the privacy notice](PRIVACY.md).
+Music Take-Out requires no account and does not send usage data. By default,
+it connects to the internet only to retrieve song titles and covers from
+MusicBrainz and the Cover Art Archive (plus any [CDDB server](docs/cddb.md)
+you choose to configure). When you import a CD, it sends the CD's disc ID and
+table of contents, which do not identify you. When it looks up an album, it
+sends the album title and artist. The data Music Take-Out stores, and where,
+is described in [the privacy notice](PRIVACY.md).
 
 ## Install
 

@@ -108,6 +108,43 @@ impl Toc {
         parts.extend(self.starts.iter().map(|s| (s + PREGAP).to_string()));
         parts.join(" ")
     }
+
+    /// CDDB（freedb）の Disc ID（8 桁の 16 進小文字）。
+    pub fn cddb_id(&self) -> String {
+        let sum: u32 = self
+            .starts
+            .iter()
+            .map(|&s| digit_sum((s + PREGAP) / SECTORS_PER_SECOND))
+            .sum();
+        let first_sec = self
+            .starts
+            .first()
+            .map(|&s| (s + PREGAP) / SECTORS_PER_SECOND)
+            .unwrap_or(0);
+        let lead_sec = (self.lead_out + PREGAP) / SECTORS_PER_SECOND;
+        let total = lead_sec.saturating_sub(first_sec);
+        let id = ((sum % 0xff) << 24) | (total << 8) | (self.starts.len() as u32);
+        format!("{id:08x}")
+    }
+
+    /// CDDB の `cddb query` に渡す引数（`<discid> <曲数> <開始フレーム…> <全体の秒数>`）。
+    pub fn cddb_query(&self) -> String {
+        let mut parts = Vec::with_capacity(self.starts.len() + 3);
+        parts.push(self.cddb_id());
+        parts.push(self.starts.len().to_string());
+        parts.extend(self.starts.iter().map(|&s| (s + PREGAP).to_string()));
+        parts.push(((self.lead_out + PREGAP) / SECTORS_PER_SECOND).to_string());
+        parts.join(" ")
+    }
+}
+
+fn digit_sum(mut n: u32) -> u32 {
+    let mut sum = 0;
+    while n > 0 {
+        sum += n % 10;
+        n /= 10;
+    }
+    sum
 }
 
 #[cfg(test)]
@@ -139,6 +176,27 @@ mod tests {
                 .musicbrainz_toc()
                 .starts_with("1 10 206535 150 18901 ")
         );
+    }
+
+    #[test]
+    fn cddb_disc_id_and_query_match_spec() {
+        // cd-discid の既知の出力例:
+        // 7c0b8b0b 11 150 23115 42165 60015 79512 101560 118757 136605 159492 176067 198875 2957
+        let offsets = [
+            150, 23115, 42165, 60015, 79512, 101560, 118757, 136605, 159492, 176067, 198875,
+        ];
+        let toc = Toc {
+            first_track: 1,
+            last_track: 11,
+            starts: offsets.iter().map(|o| o - PREGAP).collect(),
+            lead_out: 2957 * SECTORS_PER_SECOND - PREGAP,
+        };
+        assert_eq!(toc.cddb_id(), "7c0b8b0b");
+        assert_eq!(
+            toc.cddb_query(),
+            "7c0b8b0b 11 150 23115 42165 60015 79512 101560 118757 136605 159492 176067 198875 2957"
+        );
+        assert_eq!(sample().cddb_id(), "830abf0a");
     }
 
     #[test]

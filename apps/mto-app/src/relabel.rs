@@ -112,6 +112,12 @@ pub async fn album_match(
 ) -> Res<AlbumMatch> {
     let (lib, albums) = ensure_library(&state, false).await?;
     let roots = library_roots(&state);
+    let cddb_url = state
+        .snapshot()
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     blocking(move || {
         let tracks = album_tracks(&lib, &albums, &key)?;
         let (title, artist) = albums
@@ -123,7 +129,7 @@ pub async fn album_match(
         let query = query.filter(|q| !q.trim().is_empty());
         let found = match &query {
             // 曲名の分からないまま取り込んだ盤は、まず Disc ID で。
-            None => disc_candidates(&tracks)
+            None => disc_candidates(&tracks, cddb_url.as_deref())
                 .map(|r| r.map(|v| v.into_iter().map(|(_, c)| c).collect::<Vec<_>>())),
             Some(_) => None,
         };
@@ -174,6 +180,12 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
     let (lib, albums) = ensure_library(&state, false).await?;
     let roots = library_roots(&state);
     let covers = state.covers.clone();
+    let cddb_url = state
+        .snapshot()
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     blocking(move || {
         let tracks = album_tracks(&lib, &albums, &key)?;
         if !tracks.iter().all(|t| props::editable(t.format)) {
@@ -183,11 +195,18 @@ pub async fn album_apply(state: State<'_, AppState>, key: String, release_id: St
             ));
         }
         // Disc ID で見つけた盤は、2 枚組でもこの CD にあたる 1 枚の曲を当てはめる。
-        let by_disc = disc_candidates(&tracks)
+        let by_disc = disc_candidates(&tracks, cddb_url.as_deref())
             .and_then(Result::ok)
             .and_then(|cs| cs.into_iter().find(|(_, c)| c.release_id == release_id));
         let c = match by_disc {
             Some((_, c)) => c,
+            None if mto_core::cddb::is_cddb_id(&release_id) => {
+                let url = cddb_url.as_deref().ok_or(mto_core::msg!(
+                    "CDDB サーバーの URL が設定されていません",
+                    "CDDB server URL is not set"
+                ))?;
+                mto_core::cddb::release_candidate(url, &release_id).map_err(err)?
+            }
             None => musicbrainz::release_candidate(&release_id).map_err(err)?,
         };
         apply(&tracks, &c, &roots, covers.as_deref())
@@ -246,7 +265,7 @@ fn apply(
             ch.insert("track".to_string(), ct.number.to_string());
             ch.insert("track_total".to_string(), per_disc(ct.disc).to_string());
             ch.insert("disc".to_string(), ct.disc.to_string());
-            if !c.release_id.is_empty() {
+            if !c.release_id.is_empty() && !mto_core::cddb::is_cddb_id(&c.release_id) {
                 ch.insert("mb_release".to_string(), c.release_id.clone());
             }
             if let Some(d) = &c.date {

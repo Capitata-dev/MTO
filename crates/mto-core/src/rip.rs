@@ -64,7 +64,8 @@ impl RipMeta {
             disc: r.disc_number,
             disc_total: r.disc_total,
             date: r.date.clone(),
-            release_id: Some(r.release_id.clone()),
+            release_id: (!r.release_id.is_empty() && !crate::cddb::is_cddb_id(&r.release_id))
+                .then(|| r.release_id.clone()),
             recording_id: t.and_then(|t| t.recording_id.clone()),
             artist_sort: t.and_then(|t| t.artist_sort.clone()),
             album_artist_sort: (!r.multiple_artists)
@@ -860,5 +861,24 @@ mod tests {
         assert_eq!(toc_from_rip("Audio CD AAAAAAAA", &refs), None);
         assert_eq!(toc_from_rip("盤", &refs), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cddb_release_does_not_write_musicbrainz_release_id() {
+        let xmcd = "\
+210 misc 830abf01 OK\r\n\
+DTITLE=Hikari / 夜明けの手前\r\n\
+DYEAR=2024\r\n\
+DGENRE=J-Pop\r\n\
+TTITLE0=はじまりの音\r\n\
+.\r\n";
+        let rel = crate::cddb::parse_xmcd(xmcd, "misc", "830abf01", true).unwrap();
+        let meta = RipMeta::from_release(&rel, 1);
+        assert_eq!(meta.album, "夜明けの手前");
+        assert_eq!(meta.album_artist, "Hikari");
+        assert_eq!(meta.title, "はじまりの音");
+        assert_eq!(meta.date.as_deref(), Some("2024"));
+        assert_eq!(meta.genre.as_deref(), Some("J-Pop"));
+        assert_eq!(meta.release_id, None);
     }
 }

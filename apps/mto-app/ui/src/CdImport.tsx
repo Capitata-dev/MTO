@@ -4,9 +4,9 @@
 // 読めない曲は、連続取り込みのときは 3 回読んで飛ばし、そうでなければ「もう一度読む / 飛ばす」を出す。
 // デザイン案の NewCdImport / NewCdBatch / NewCdStates / NewCdReadError の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, osNotify, type DiscView, type RipEvent } from "./api";
+import { api, isCddb, osNotify, type DiscView, type RipEvent } from "./api";
 import { count, duration, lengthText } from "./format";
-import { Button, Check, Icon, Message, Select, Switch, ttlClass } from "./ui";
+import { Button, Check, Dialog, Field, Icon, Message, Select, Switch, ttlClass } from "./ui";
 import { t } from "./text";
 
 type RowState = "done" | "reading" | "waiting" | "error";
@@ -93,6 +93,9 @@ export function CdImport(props: {
   product: string;
   hasLibrary: boolean;
   lookup: boolean;
+  /** 設定されている CDDB サーバーの URL（未設定なら null）。 */
+  cddbUrl: string | null;
+  onSaveCddbUrl: (url: string | null) => Promise<void>;
   /** 連続取り込みで、取り込み済みの CD ももう一度取り込む。 */
   reimport: boolean;
   onImported: () => void;
@@ -122,6 +125,33 @@ export function CdImport(props: {
   /** 見つからない CD を名前で探す（null なら欄を閉じている）。 */
   const [query, setQuery] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  /** MusicBrainz で見つからないときに開く、CDDB サーバーの確認・設定ダイアログ。 */
+  const [cddbOpen, setCddbOpen] = useState(false);
+  const [cddbDraft, setCddbDraft] = useState("");
+  const [cddbSaving, setCddbSaving] = useState(false);
+  const [cddbErr, setCddbErr] = useState<string | null>(null);
+  const openCddb = () => {
+    setCddbDraft(props.cddbUrl ?? "");
+    setCddbErr(null);
+    setCddbOpen(true);
+  };
+  const saveCddb = async () => {
+    setCddbSaving(true);
+    setCddbErr(null);
+    try {
+      await props.onSaveCddbUrl(cddbDraft.trim() || null);
+      setCddbOpen(false);
+      const d = await api.cdInfo(props.drive);
+      setDisc(d);
+      if (d.state === "ready") {
+        setRelease(d.releases[0]?.release_id ?? null);
+      }
+    } catch (e) {
+      setCddbErr(String(e));
+    } finally {
+      setCddbSaving(false);
+    }
+  };
   const discId = disc?.state === "ready" ? disc.disc_id : null;
   const running = !!run && !run.ended;
   const runningRef = useRef(false);
@@ -275,7 +305,8 @@ export function CdImport(props: {
     if (disc?.state === "ready") {
       const rel = disc.releases.find((r) => r.release_id === relId) ?? null;
       const tracks = order.length - skipped.length;
-      props.onFinished({ title: rel?.title ?? null, tracks, review: !rel || skipped.length > 0 });
+      const review = !rel || isCddb(rel.release_id) || skipped.length > 0;
+      props.onFinished({ title: rel?.title ?? null, tracks, review });
       addToday({
         id: disc.disc_id,
         release: relId,
@@ -283,7 +314,7 @@ export function CdImport(props: {
         artist: rel?.artist ?? null,
         tracks: order.length - skipped.length,
         secs: order.filter((n) => !skipped.includes(n)).reduce((s, n) => s + secsOf(n), 0),
-        state: !rel || skipped.length > 0 ? "review" : "done",
+        state: review ? "review" : "done",
       });
     }
     if (contRef.current) void eject();
@@ -532,7 +563,7 @@ export function CdImport(props: {
         <div className={ttlClass(rel?.title ?? t.unknownAlbum)}>{rel?.title ?? t.unknownAlbum}</div>
         {rel && <div className="art">{rel.artist}</div>}
         <span className="t-sub tnum sub1">
-          {!rel && <><span className="mk" />{t.needsReview} · </>}
+          {(!rel || isCddb(rel.release_id)) && <><span className="mk" />{t.needsReview} · </>}
           {t.cdMeta(meta)}
         </span>
         {disc.releases.length > 1 && !running && (
@@ -544,17 +575,22 @@ export function CdImport(props: {
               label={t.whichRelease}
               title={t.whichRelease}
               options={disc.releases.map((r) => [r.release_id, r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title])}
-              subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, r.exact ? t.exactMatch : t.similarLength]))}
+              subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, isCddb(r.release_id) ? (r.exact ? t.cddbExact : t.cddbSimilar) : (r.exact ? t.exactMatch : t.similarLength)]))}
               onChange={setRelease}
             />
           </div>
         )}
         {disc.releases.length > 0 && !exact && <span className="t-sub sub1">{t.noExactMatch}</span>}
-        {disc.lookup_error && <span className="t-sub sub1 err">{t.mbOffline}</span>}
-        {!rel && !running && (
+        {rel && isCddb(rel.release_id) && exact && <span className="t-sub sub1">{t.cddbCheck}</span>}
+        {disc.lookup_error && <span className="t-sub sub1 err" title={disc.lookup_error}>{disc.lookup_error.includes("CDDB") ? t.cddbOffline : t.mbOffline}</span>}
+        {/* CDDB の候補は別の CD のことがあるので、探し直せるようにしておく。 */}
+        {(!rel || isCddb(rel.release_id)) && !running && (
           <div className="cds">
             {query === null ? (
-              <button type="button" className="c-btn text" onClick={() => setQuery("")}>{t.searchMore}</button>
+              <div className="h8" style={{ flexWrap: "wrap" }}>
+                <button type="button" className="c-btn text" onClick={() => setQuery("")}>{t.searchMore}</button>
+                <button type="button" className="c-btn text" onClick={openCddb}>{props.cddbUrl ? t.cdCddbChange : t.cdCddbUse}</button>
+              </div>
             ) : (
               <label className="c-field">
               <Icon name="search" size={20} />
@@ -628,6 +664,44 @@ export function CdImport(props: {
           {sw}
         </div>
       </div>
+      {cddbOpen && (
+        <Dialog
+          title={t.cdCddbTitle}
+          width={560}
+          busy={cddbSaving}
+          onClose={() => setCddbOpen(false)}
+          foot={
+            <>
+              <Button kind="text" onClick={() => void api.openDoc("cddb")}>{t.cdCddbGuide}</Button>
+              <div className="h8">
+                <Button large className="w1" disabled={cddbSaving} onClick={() => setCddbOpen(false)}>{t.cancel}</Button>
+                <Button kind="primary" large className="w1" disabled={cddbSaving} onClick={() => void saveCddb()}>{t.save}</Button>
+              </div>
+            </>
+          }
+        >
+          <div className="v16" style={{ gap: 12 }}>
+            <span className="t-sub">{t.cdCddbNote}</span>
+            <div className="v16" style={{ gap: 6 }}>
+              <span className="t-sub">{t.cdCddbUrl}</span>
+              <Field
+                width="w3"
+                autoFocus
+                value={cddbDraft}
+                label={t.cdCddbUrl}
+                placeholder={t.off}
+                error={!!cddbErr}
+                onEnter={() => void saveCddb()}
+                onChange={(v) => {
+                  setCddbDraft(v);
+                  setCddbErr(null);
+                }}
+              />
+            </div>
+            {cddbErr && <Message error>{cddbErr}</Message>}
+          </div>
+        </Dialog>
+      )}
     </>,
     <>
       <section className="tc" aria-label={t.songsTable}>
