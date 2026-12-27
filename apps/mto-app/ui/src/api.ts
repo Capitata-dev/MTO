@@ -48,6 +48,8 @@ export interface NewAlbum { folder: string; path?: string; title: string; artist
 /** discs: 曲名の分からない盤で、まだ調べていないものがある。applied: この調べで曲名を当てはめた。 */
 export interface NewSongs { root: string; albums: NewAlbum[]; songs: number; discs: boolean; applied: boolean }
 export interface CandidateTrack { disc: number; number: number; title: string; artist: string; length_ms: number | null }
+/** CDDB サーバーの候補か。Disc ID が 8 桁で別の CD と重なることがあるので、曲名を確かめてもらう。 */
+export const isCddb = (releaseId: string) => releaseId.startsWith("cddb:");
 export interface AlbumCandidate { release_id: string; title: string; artist: string; date: string | null; country: string | null; track_count: number; tracks: CandidateTrack[] }
 export interface ReviewFile { id: string; file: string; duration_ms: number }
 /** folder: 当てはめたときにアルバムが入るフォルダー。 */

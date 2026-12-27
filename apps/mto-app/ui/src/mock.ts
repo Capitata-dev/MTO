@@ -180,13 +180,14 @@ function makeDisc(i: number): DiscView {
     tracks: nums.map((k) => ({ number: k, seconds: 200 + k * 13 })),
     total_seconds: nums.reduce((s, k) => s + 200 + k * 13, 0),
     releases: artist ? [{
-      release_id: `rel-${i}`, title, artist, date: "2025", country: "JP", exact: true, disc_number: 1, disc_total: 1,
+      release_id: `${flag("cddb", "0") === "1" ? "cddb:misc/" : "rel-"}${i}`, title, artist, date: "2025", country: "JP", exact: true, disc_number: 1, disc_total: 1,
       tracks: nums.map((k) => ({ number: k, title: SONGS[(k + i) % SONGS.length], artist })),
       folder: `D:\Music\${artist}\${title}`, existing: kind === "existing" ? nums : [],
     }] : [],
     unknown_folder: "D:\Music\Unknown Artist\Unknown Album", unknown_existing: [], lookup_error: null,
   };
 }
+// ?cddb=1 で、CDDB サーバーの候補にする。
 // ?cd=1 で 1 枚目、?cd=4 で読めない曲のある盤から始める。
 let discNo = Math.max(0, Number(flag("cd", "0")) - 1);
 let trayOpen = false;

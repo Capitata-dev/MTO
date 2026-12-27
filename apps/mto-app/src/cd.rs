@@ -265,7 +265,8 @@ pub async fn cd_info(
                                 }
                             }
                             Err(e) => {
-                                if releases.is_empty() && lookup_error.is_none() {
+                                // 長さの近い盤が MusicBrainz にあっても伝える（時間をおいて照合し直すため）。
+                                if lookup_error.is_none() {
                                     lookup_error = Some(e.to_string());
                                 }
                             }

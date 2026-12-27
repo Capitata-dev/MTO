@@ -4,7 +4,7 @@
 // 読めない曲は、連続取り込みのときは 3 回読んで飛ばし、そうでなければ「もう一度読む / 飛ばす」を出す。
 // デザイン案の NewCdImport / NewCdBatch / NewCdStates / NewCdReadError の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, osNotify, type DiscView, type RipEvent } from "./api";
+import { api, isCddb, osNotify, type DiscView, type RipEvent } from "./api";
 import { count, duration, lengthText } from "./format";
 import { Button, Check, Dialog, Field, Icon, Message, Select, Switch, ttlClass } from "./ui";
 import { t } from "./text";
@@ -305,7 +305,8 @@ export function CdImport(props: {
     if (disc?.state === "ready") {
       const rel = disc.releases.find((r) => r.release_id === relId) ?? null;
       const tracks = order.length - skipped.length;
-      props.onFinished({ title: rel?.title ?? null, tracks, review: !rel || skipped.length > 0 });
+      const review = !rel || isCddb(rel.release_id) || skipped.length > 0;
+      props.onFinished({ title: rel?.title ?? null, tracks, review });
       addToday({
         id: disc.disc_id,
         release: relId,
@@ -313,7 +314,7 @@ export function CdImport(props: {
         artist: rel?.artist ?? null,
         tracks: order.length - skipped.length,
         secs: order.filter((n) => !skipped.includes(n)).reduce((s, n) => s + secsOf(n), 0),
-        state: !rel || skipped.length > 0 ? "review" : "done",
+        state: review ? "review" : "done",
       });
     }
     if (contRef.current) void eject();
@@ -562,7 +563,7 @@ export function CdImport(props: {
         <div className={ttlClass(rel?.title ?? t.unknownAlbum)}>{rel?.title ?? t.unknownAlbum}</div>
         {rel && <div className="art">{rel.artist}</div>}
         <span className="t-sub tnum sub1">
-          {!rel && <><span className="mk" />{t.needsReview} · </>}
+          {(!rel || isCddb(rel.release_id)) && <><span className="mk" />{t.needsReview} · </>}
           {t.cdMeta(meta)}
         </span>
         {disc.releases.length > 1 && !running && (
@@ -574,12 +575,13 @@ export function CdImport(props: {
               label={t.whichRelease}
               title={t.whichRelease}
               options={disc.releases.map((r) => [r.release_id, r.disc_total > 1 ? `${r.title}（${r.disc_number}/${r.disc_total}）` : r.title])}
-              subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, r.release_id.startsWith("cddb:") ? (r.exact ? t.cddbExact : t.cddbSimilar) : (r.exact ? t.exactMatch : t.similarLength)]))}
+              subs={Object.fromEntries(disc.releases.map((r) => [r.release_id, isCddb(r.release_id) ? (r.exact ? t.cddbExact : t.cddbSimilar) : (r.exact ? t.exactMatch : t.similarLength)]))}
               onChange={setRelease}
             />
           </div>
         )}
         {disc.releases.length > 0 && !exact && <span className="t-sub sub1">{t.noExactMatch}</span>}
+        {rel && isCddb(rel.release_id) && exact && <span className="t-sub sub1">{t.cddbCheck}</span>}
         {disc.lookup_error && <span className="t-sub sub1 err" title={disc.lookup_error}>{disc.lookup_error.includes("CDDB") ? t.cddbOffline : t.mbOffline}</span>}
         {!rel && !running && (
           <div className="cds">

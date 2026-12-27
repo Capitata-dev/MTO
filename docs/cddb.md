@@ -17,6 +17,10 @@ configured by default.
   is turned off).
 - A CDDB server provides the album title, artist, track titles, year and
   genre. It does not provide cover art.
+- A CDDB disc ID is short, so different CDs can share one. Check the track
+  titles before you import. Titles from a CDDB server are never applied to
+  songs already in your library without your confirmation, and in continuous
+  import the CD is marked **Needs review**.
 - Responses encoded in UTF-8 (protocol level 6) as well as legacy encodings
   such as Shift_JIS are detected and decoded automatically.
 

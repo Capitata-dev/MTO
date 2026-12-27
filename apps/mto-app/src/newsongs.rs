@@ -165,7 +165,13 @@ pub(crate) fn disc_candidates(
         .collect()))
 }
 
-/// 曲名の分からない盤を Disc ID で調べ、そのまま登録されている盤があれば当てはめる。
+/// 確認なしで当てはめてよい盤か。MusicBrainz の Disc ID が一致したものだけ。
+/// CDDB の Disc ID は 8 桁で、別の CD と重なることがあるので、人に確かめてもらう。
+fn trusted(exact: bool, c: &AlbumCandidate) -> bool {
+    exact && !mto_core::cddb::is_cddb_id(&c.release_id)
+}
+
+/// 曲名の分からない盤を Disc ID で調べ、MusicBrainz にそのまま登録されている盤があれば当てはめる。
 /// 曲名の分からない盤でなければ None。
 fn apply_disc(
     tracks: &[&library::Track],
@@ -175,7 +181,7 @@ fn apply_disc(
     has_cover: bool,
 ) -> Option<Status> {
     match disc_candidates(tracks, cddb_url)? {
-        Ok(cands) => match cands.into_iter().find(|(exact, _)| *exact) {
+        Ok(cands) => match cands.into_iter().find(|(exact, c)| trusted(*exact, c)) {
             Some((_, c)) => {
                 set_overrides(ov, tracks, &c);
                 if !has_cover {
@@ -649,4 +655,25 @@ fn album_dir(lib: &Library, albums: &[library::AlbumInfo], key: &str) -> Res<Pat
         .and_then(|a| a.track_indexes.first())
         .and_then(|&i| lib.tracks[i].path.parent().map(Path::to_path_buf))
         .ok_or_else(|| mto_core::msg!("アルバムが見つかりません", "Album not found").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_exact_musicbrainz_disc_is_applied_without_asking() {
+        let c = |id: &str| AlbumCandidate {
+            release_id: id.into(),
+            title: "A".into(),
+            artist: "B".into(),
+            date: None,
+            country: None,
+            track_count: 0,
+            tracks: Vec::new(),
+        };
+        assert!(trusted(true, &c("0b1c5a9e-0000-4000-8000-000000000000")));
+        assert!(!trusted(false, &c("0b1c5a9e-0000-4000-8000-000000000000")));
+        assert!(!trusted(true, &c("cddb:misc/830abf0a")));
+    }
 }

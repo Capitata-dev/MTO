@@ -141,13 +141,18 @@ pub fn lookup(toc: &Toc, server_url: &str) -> Result<Vec<CdRelease>, LookupError
     matches.sort_by_key(|m| !m.exact);
 
     let mut out = Vec::new();
+    let mut failed = None;
     for m in matches.into_iter().take(MAX_READS) {
         if !valid_token(&m.category) || !valid_token(&m.disc_id) {
             continue;
         }
         let read_cmd = format!("cddb+read+{}+{}", m.category, m.disc_id);
-        let Ok(xmcd) = cgi_call(server_url, &read_cmd) else {
-            continue;
+        let xmcd = match cgi_call(server_url, &read_cmd) {
+            Ok(x) => x,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
         };
         if let Ok(release) = parse_xmcd(&xmcd, &m.category, &m.disc_id, m.exact)
             && release.tracks.len() == toc.track_count()
@@ -155,7 +160,11 @@ pub fn lookup(toc: &Toc, server_url: &str) -> Result<Vec<CdRelease>, LookupError
             out.push(release);
         }
     }
-    Ok(out)
+    // 該当はあるのに 1 件も読めなかったときは、「見つからない」と区別する。
+    match failed {
+        Some(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
 }
 
 /// `cddb:<category>/<discid>` の候補を 1 件読み直す（「増えた曲の確認」「照合」の適用時）。
@@ -310,6 +319,9 @@ pub fn parse_xmcd(
         Some((a, b)) => (a.trim(), b.trim()),
         None => (dtitle, dtitle),
     };
+    if raw_album.is_empty() || raw_artist.is_empty() {
+        return Err(cddb_fmt_err("no DTITLE"));
+    }
     let is_various = is_various_artist(raw_artist);
     let album_artist = if is_various {
         crate::layout::VARIOUS_ARTISTS.to_string()
@@ -335,6 +347,12 @@ pub fn parse_xmcd(
                 (ta.trim().to_string(), tt.trim().to_string())
             } else {
                 (album_artist.clone(), trimmed.to_string())
+            };
+            // 曲名が空のまま登録されていることがある。
+            let title = if title.is_empty() {
+                format!("Track {:02}", i + 1)
+            } else {
+                title
             };
             distinct_artists.insert(artist.clone());
             CdTrackInfo {
@@ -482,6 +500,20 @@ PLAYORDER=\r\n\
         assert_eq!(r.tracks[0].title, "はじまりの音");
         assert_eq!(r.tracks[1].artist, "歌手B");
         assert_eq!(r.tracks[1].title, "夜の手紙");
+    }
+
+    #[test]
+    fn blank_titles_get_a_number_and_blank_albums_are_refused() {
+        let r = parse_xmcd(
+            "210 x\nDTITLE=A / B\nTTITLE0=\nTTITLE1=C\n.\n",
+            "misc",
+            "0",
+            true,
+        )
+        .unwrap();
+        assert_eq!(r.tracks[0].title, "Track 01");
+        assert_eq!(r.tracks[1].title, "C");
+        assert!(parse_xmcd("210 x\nDTITLE=\nTTITLE0=C\n.\n", "misc", "0", true).is_err());
     }
 
     #[test]

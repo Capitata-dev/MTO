@@ -1,7 +1,7 @@
 // 増えた曲の確認（右半分）。自動で当てはめられなかったフォルダーを1枚ずつ、
 // MusicBrainz の候補から選んでもらう。デザイン案の NewFolderReview の板と同じ。
 import { useEffect, useRef, useState } from "react";
-import { api, type AlbumCandidate, type NewAlbum, type NewSongs, type Review, type ReviewFile } from "./api";
+import { api, isCddb, type AlbumCandidate, type NewAlbum, type NewSongs, type Review, type ReviewFile } from "./api";
 import { count, duration } from "./format";
 import { Icon } from "./ui";
 import { t } from "./text";
@@ -179,7 +179,7 @@ export function Candidate({ c, on, right, onClick }: { c: AlbumCandidate; on: bo
       alive = false;
     };
   }, [c.release_id]);
-  const meta = [c.artist, c.date?.slice(0, 4), t.songsN(count(c.track_count)), c.country].filter(Boolean).join(" · ");
+  const meta = [isCddb(c.release_id) && "CDDB", c.artist, c.date?.slice(0, 4), t.songsN(count(c.track_count)), c.country].filter(Boolean).join(" · ");
   return (
     <button type="button" role="option" aria-selected={on} className={on ? "on" : undefined} onClick={onClick}>
       <i style={cover ? { backgroundImage: `url(${cover})` } : undefined} />
