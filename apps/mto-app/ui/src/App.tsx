@@ -1179,6 +1179,11 @@ export function App() {
                 product={cdDrive.name}
                 hasLibrary={!!settings?.library}
                 lookup={settings?.cd.lookup !== false}
+                cddbUrl={settings?.cd.cddb_url ?? null}
+                onSaveCddbUrl={async (cddb_url) => {
+                  const base = settingsRef.current?.cd ?? { dir: null, format: "flac", lookup: true, covers: true };
+                  setSettings(await api.setCdSettings({ ...base, cddb_url }));
+                }}
                 reimport={!!settings?.cd.reimport}
                 onImported={() => void loadLibrary(true, true)}
                 onReview={() => { home(); setReviewAt(0); }}

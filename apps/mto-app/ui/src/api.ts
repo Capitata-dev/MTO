@@ -102,7 +102,7 @@ export interface BgState { sync: SyncState | null; queue: string[]; pending: BgE
 export interface ScanSettings { on_start: boolean; lookup_new: boolean }
 
 export type RipFormat = "flac" | "wav";
-export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean; reimport?: boolean }
+export interface CdSettings { dir: string | null; format: RipFormat; lookup: boolean; covers: boolean; reimport?: boolean; cddb_url?: string | null }
 export interface NotifySettings { connect: boolean; sync_done: boolean }
 export interface CacheSettings { enabled: boolean; max_gb: number }
 
@@ -266,7 +266,7 @@ export const api = {
   setCache: (cache: CacheSettings) => invoke<Settings>("set_cache", { cache }),
   cacheSize: () => invoke<number>("cache_size"),
   cacheClear: () => invoke<number>("cache_clear"),
-  openDoc: (which: "license" | "third-party" | "privacy" | "github" | "ffmpeg" | "capitata") => invoke<void>("open_doc", { which }),
+  openDoc: (which: "license" | "third-party" | "privacy" | "cddb" | "github" | "ffmpeg" | "capitata") => invoke<void>("open_doc", { which }),
   loadLibrary: (force: boolean) => invoke<LibraryView>("load_library", { force }),
   albumCover: (key: string) => invoke<string | null>("album_cover", { key }),
   listDevices: () => invoke<DeviceView[]>("list_devices"),

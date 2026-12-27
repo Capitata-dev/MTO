@@ -505,6 +505,9 @@ pub fn release_for_disc(
 
 /// 小さなジャケット（250px 程度）。候補の一覧に出す。
 pub fn small_cover(release_id: &str) -> Option<Vec<u8>> {
+    if release_id.is_empty() || crate::cddb::is_cddb_id(release_id) {
+        return None;
+    }
     let url = format!("https://coverartarchive.org/release/{release_id}/front-250");
     let mut resp = agent().get(&url).call().ok()?;
     resp.body_mut()
@@ -516,6 +519,9 @@ pub fn small_cover(release_id: &str) -> Option<Vec<u8>> {
 
 /// 表のジャケット（500px 程度）。なければ None。
 pub fn front_cover(release_id: &str) -> Option<Vec<u8>> {
+    if release_id.is_empty() || crate::cddb::is_cddb_id(release_id) {
+        return None;
+    }
     let url = format!("https://coverartarchive.org/release/{release_id}/front-500");
     let mut resp = agent().get(&url).call().ok()?;
     resp.body_mut()

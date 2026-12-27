@@ -132,29 +132,49 @@ fn disc_candidate(r: &CdRelease, tracks: &[&library::Track]) -> AlbumCandidate {
 }
 
 /// 曲名の分からないまま取り込んだ盤なら、Disc ID で調べた候補（Disc ID がそのまま登録されている盤が先）。
+/// MusicBrainz に完全一致する盤がなく `cddb_url` が指定されていれば、CDDB サーバーにも照合する。
 /// そうでなければ None。
 pub(crate) fn disc_candidates(
     tracks: &[&library::Track],
+    cddb_url: Option<&str>,
 ) -> Option<Result<Vec<(bool, AlbumCandidate)>, LookupError>> {
     let toc = rip_toc(tracks)?;
-    Some(musicbrainz::lookup(&toc).map(|mut rs| {
-        rs.sort_by_key(|r| !r.exact);
-        rs.iter()
-            .filter(|r| r.tracks.len() == tracks.len())
-            .map(|r| (r.exact, disc_candidate(r, tracks)))
-            .collect()
-    }))
+    let (mut rs, mb_err) = match musicbrainz::lookup(&toc) {
+        Ok(r) => (r, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    if !rs.iter().any(|r| r.exact)
+        && let Some(url) = cddb_url
+    {
+        match mto_core::cddb::lookup(&toc, url) {
+            Ok(extra) => rs.extend(extra),
+            Err(e) if rs.is_empty() && mb_err.is_none() => return Some(Err(e)),
+            Err(_) => {}
+        }
+    }
+    if rs.is_empty()
+        && let Some(e) = mb_err
+    {
+        return Some(Err(e));
+    }
+    rs.sort_by_key(|r| !r.exact);
+    Some(Ok(rs
+        .iter()
+        .filter(|r| r.tracks.len() == tracks.len())
+        .map(|r| (r.exact, disc_candidate(r, tracks)))
+        .collect()))
 }
 
 /// 曲名の分からない盤を Disc ID で調べ、そのまま登録されている盤があれば当てはめる。
 /// 曲名の分からない盤でなければ None。
 fn apply_disc(
     tracks: &[&library::Track],
+    cddb_url: Option<&str>,
     ov: &mut Overrides,
     covers: Option<&mto_core::covers::CoverCache>,
     has_cover: bool,
 ) -> Option<Status> {
-    match disc_candidates(tracks)? {
+    match disc_candidates(tracks, cddb_url)? {
         Ok(cands) => match cands.into_iter().find(|(exact, _)| *exact) {
             Some((_, c)) => {
                 set_overrides(ov, tracks, &c);
@@ -255,7 +275,13 @@ pub async fn new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
 pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
     let (lib, albums) = ensure_library(&state, false).await?;
     let added = added_list(&state);
-    let lookup = state.snapshot().scan.lookup_new;
+    let snap = state.snapshot();
+    let lookup = snap.scan.lookup_new;
+    let cddb_url = snap
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     let covers = state.covers.clone();
     let todo: Vec<(String, Vec<usize>)> = {
         let status = STATUS.lock().unwrap();
@@ -284,7 +310,14 @@ pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
         for (_, idx) in discs {
             let tracks: Vec<&library::Track> = idx.iter().map(|&i| &l.tracks[i]).collect();
             // ジャケットは取り込みのときに付かなかったはずなので、見つかれば付ける。
-            if apply_disc(&tracks, &mut ov, covers.as_deref(), false) == Some(Status::Added) {
+            if apply_disc(
+                &tracks,
+                cddb_url.as_deref(),
+                &mut ov,
+                covers.as_deref(),
+                false,
+            ) == Some(Status::Added)
+            {
                 changed = true;
             }
         }
@@ -309,7 +342,13 @@ pub async fn lookup_new_songs(state: State<'_, AppState>) -> Res<NewSongsView> {
                 Status::Review
             } else if let Some(st) = {
                 DISCS_TRIED.lock().unwrap().insert(folder.clone());
-                apply_disc(&tracks, &mut ov, covers.as_deref(), has_cover)
+                apply_disc(
+                    &tracks,
+                    cddb_url.as_deref(),
+                    &mut ov,
+                    covers.as_deref(),
+                    has_cover,
+                )
             } {
                 changed |= st == Status::Added;
                 st
@@ -366,6 +405,8 @@ fn all_match(tracks: &[&library::Track], c: &AlbumCandidate) -> bool {
 }
 
 fn set_overrides(ov: &mut Overrides, tracks: &[&library::Track], c: &AlbumCandidate) {
+    let release_id = (!c.release_id.is_empty() && !mto_core::cddb::is_cddb_id(&c.release_id))
+        .then(|| c.release_id.clone());
     for (t, ct) in tracks.iter().zip(&c.tracks) {
         ov.set(
             &t.path,
@@ -378,7 +419,7 @@ fn set_overrides(ov: &mut Overrides, tracks: &[&library::Track], c: &AlbumCandid
                 disc: Some(ct.disc),
                 date: c.date.clone(),
                 genre: None,
-                release_id: Some(c.release_id.clone()),
+                release_id: release_id.clone(),
             },
         );
     }
@@ -455,6 +496,12 @@ pub async fn review_candidates(
     query: Option<String>,
 ) -> Res<ReviewView> {
     let (lib, _) = ensure_library(&state, false).await?;
+    let cddb_url = state
+        .snapshot()
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     let added = added_list(&state);
     let idx = groups(&lib, &added).remove(&folder).ok_or(mto_core::msg!(
         "このフォルダーの曲が見つかりません",
@@ -467,7 +514,7 @@ pub async fn review_candidates(
         let mut lookup_error = None;
         // 曲名の分からない盤は、まず Disc ID で。見つからなければ名前で探してもらう。
         let by_disc = match query {
-            None => match disc_candidates(&tracks).transpose() {
+            None => match disc_candidates(&tracks, cddb_url.as_deref()).transpose() {
                 Ok(v) => v.unwrap_or_default(),
                 Err(e) => {
                     lookup_error = Some(e.to_string());
@@ -535,16 +582,29 @@ pub async fn apply_candidate(
         "No songs found in this folder"
     ))?;
     let covers = state.covers.clone();
+    let cddb_url = state
+        .snapshot()
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     let l = lib.clone();
     let f = folder.clone();
     blocking(move || {
         let tracks: Vec<&library::Track> = idx.iter().map(|&i| &l.tracks[i]).collect();
         // Disc ID で見つけた盤は、2 枚組でもこの CD にあたる 1 枚の曲を当てはめる。
-        let by_disc = disc_candidates(&tracks)
+        let by_disc = disc_candidates(&tracks, cddb_url.as_deref())
             .and_then(Result::ok)
             .and_then(|cs| cs.into_iter().find(|(_, c)| c.release_id == release_id));
         let c = match by_disc {
             Some((_, c)) => c,
+            None if mto_core::cddb::is_cddb_id(&release_id) => {
+                let url = cddb_url.as_deref().ok_or(mto_core::msg!(
+                    "CDDB サーバーの URL が設定されていません",
+                    "CDDB server URL is not set"
+                ))?;
+                mto_core::cddb::release_candidate(url, &release_id).map_err(err)?
+            }
             None => musicbrainz::release_candidate(&release_id).map_err(err)?,
         };
         let mut ov = Overrides::load_from(&Overrides::default_path());

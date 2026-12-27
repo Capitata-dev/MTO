@@ -21,6 +21,13 @@ Like any website, both services see your IP address. Their privacy terms are
 at https://metabrainz.org/privacy. `--no-lookup` imports without looking
 anything up; the songs are then named by track number.
 
+If you set a CDDB server URL in Settings (none is set by default), Music
+Take-Out also queries that server when MusicBrainz has no exact match for a
+CD. It sends the CD's CDDB disc ID, track offsets, total length in seconds,
+the User-Agent above and the greeting `anonymous localhost MusicTakeOut` with
+its version. A server reached over `http://` uses an unencrypted connection,
+and is governed by its operator's own terms.
+
 ## Searching by album title
 
 In these cases Music Take-Out searches MusicBrainz by words, and asks the

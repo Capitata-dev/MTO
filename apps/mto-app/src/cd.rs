@@ -22,6 +22,8 @@ struct Looked {
     lookup_error: Option<String>,
     /// MusicBrainz で調べたか（設定で調べないときは false）。
     looked_up: bool,
+    /// 照合に使った CDDB サーバーの URL。設定が変わったら調べ直す。
+    cddb_url: Option<String>,
     at: Instant,
 }
 
@@ -29,9 +31,10 @@ struct Looked {
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 impl Looked {
-    fn reusable(&self, disc_id: &str, lookup: bool) -> bool {
+    fn reusable(&self, disc_id: &str, lookup: bool, cddb_url: Option<&str>) -> bool {
         self.disc_id == disc_id
             && self.looked_up == lookup
+            && self.cddb_url.as_deref() == cddb_url
             && (self.lookup_error.is_none() || self.at.elapsed() < RETRY_AFTER)
     }
 }
@@ -195,6 +198,11 @@ pub async fn cd_info(
     let settings = state.snapshot();
     let library = settings.cd.dir.clone().or(settings.library.clone());
     let lookup = settings.cd.lookup;
+    let cddb_url = settings
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     let format = settings.cd.format;
     let known = loaded_library(&state);
     let last = cd.last.clone();
@@ -213,15 +221,16 @@ pub async fn cd_info(
             last.lock()
                 .unwrap()
                 .clone()
-                .filter(|l| l.reusable(&disc_id, lookup))
+                .filter(|l| l.reusable(&disc_id, lookup, cddb_url.as_deref()))
         };
         let looked = match cached() {
             Some(l) => l,
-            None if !lookup => Arc::new(Looked {
+            None if !lookup && cddb_url.is_none() => Arc::new(Looked {
                 disc_id: disc_id.clone(),
                 releases: Vec::new(),
                 lookup_error: None,
                 looked_up: false,
+                cddb_url: None,
                 at: Instant::now(),
             }),
             None => {
@@ -230,20 +239,44 @@ pub async fn cd_info(
                 if let Some(l) = cached() {
                     l
                 } else {
-                    let (mut releases, lookup_error) = match musicbrainz::lookup(&toc) {
-                        Ok(r) => (r, None),
-                        Err(e) => (Vec::new(), Some(e.to_string())),
+                    let (mut releases, mut lookup_error) = if lookup {
+                        match musicbrainz::lookup(&toc) {
+                            Ok(r) => (r, None),
+                            Err(e) => (Vec::new(), Some(e.to_string())),
+                        }
+                    } else {
+                        (Vec::new(), None)
                     };
                     // 作曲者などは候補ごとにもう1回問い合わせる（間隔は musicbrainz が守る）。
                     // 取れなくても取り込みはできるので、失敗は無視する。
                     for r in releases.iter_mut().take(4) {
                         let _ = musicbrainz::add_details(r);
                     }
+                    // MusicBrainz に完全一致する盤がないときだけ、設定された CDDB サーバーにも照合する。
+                    if !releases.iter().any(|r| r.exact)
+                        && let Some(url) = cddb_url.as_deref()
+                    {
+                        match mto_core::cddb::lookup(&toc, url) {
+                            Ok(extra) => {
+                                if !extra.is_empty() {
+                                    releases.extend(extra);
+                                    releases.sort_by_key(|r| !r.exact);
+                                    lookup_error = None;
+                                }
+                            }
+                            Err(e) => {
+                                if releases.is_empty() && lookup_error.is_none() {
+                                    lookup_error = Some(e.to_string());
+                                }
+                            }
+                        }
+                    }
                     let l = Arc::new(Looked {
                         disc_id: disc_id.clone(),
                         releases,
                         lookup_error,
-                        looked_up: true,
+                        looked_up: lookup,
+                        cddb_url: cddb_url.clone(),
                         at: Instant::now(),
                     });
                     *last.lock().unwrap() = Some(l.clone());
@@ -308,7 +341,19 @@ pub async fn cd_info(
 /// 見つからなかった CD を、名前で MusicBrainz から探す（「検索…」）。
 /// 曲数が合う盤を候補に足し、足した候補の ID を返す。
 #[tauri::command]
-pub async fn cd_search(cd: State<'_, CdState>, drive: String, query: String) -> Res<Vec<String>> {
+pub async fn cd_search(
+    state: State<'_, AppState>,
+    cd: State<'_, CdState>,
+    drive: String,
+    query: String,
+) -> Res<Vec<String>> {
+    let settings = state.snapshot();
+    let lookup = settings.cd.lookup;
+    let cddb_url = settings
+        .cd
+        .cddb_url
+        .as_deref()
+        .and_then(|u| mto_core::cddb::normalize_url(u).ok().flatten());
     let looked = cd.last.lock().unwrap().clone();
     let found = blocking(move || {
         let reader = CdReader::open(&drive).map_err(err)?;
@@ -340,7 +385,8 @@ pub async fn cd_search(cd: State<'_, CdState>, drive: String, query: String) -> 
         disc_id,
         releases: all,
         lookup_error: None,
-        looked_up: true,
+        looked_up: lookup,
+        cddb_url,
         at: Instant::now(),
     }));
     Ok(ids)

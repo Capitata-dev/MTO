@@ -2,6 +2,7 @@
 
 pub mod audio_key;
 pub mod browse;
+pub mod cddb;
 pub mod covers;
 pub mod discid;
 pub mod format;

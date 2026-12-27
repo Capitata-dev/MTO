@@ -400,7 +400,11 @@ fn set_ffmpeg(state: State<'_, AppState>, path: Option<String>) -> Res<Settings>
 }
 
 #[tauri::command]
-fn set_cd_settings(state: State<'_, AppState>, cd: CdSettings) -> Res<Settings> {
+fn set_cd_settings(state: State<'_, AppState>, mut cd: CdSettings) -> Res<Settings> {
+    cd.cddb_url = match cd.cddb_url.as_deref() {
+        Some(raw) => mto_core::cddb::normalize_url(raw)?,
+        None => None,
+    };
     state.update(|s| s.cd = cd)
 }
 
@@ -448,6 +452,13 @@ fn open_doc(which: String) -> Res<()> {
         "license" => format!("{REPO}/blob/main/LICENSE.md"),
         "third-party" => format!("{REPO}/blob/main/THIRD_PARTY_NOTICES.md"),
         "privacy" => format!("{REPO}/blob/main/PRIVACY.md"),
+        "cddb" => {
+            if mto_core::lang::english() {
+                format!("{REPO}/blob/main/docs/cddb.md")
+            } else {
+                format!("{REPO}/blob/main/docs/cddb-ja.md")
+            }
+        }
         "github" => REPO.to_string(),
         "capitata" => "https://capitata.dev".to_string(),
         "ffmpeg" => "https://ffmpeg.org/download.html".to_string(),
