@@ -63,6 +63,8 @@ pub struct CdTrackInfo {
 pub enum LookupError {
     Network(String),
     Format(String),
+    /// CDDB サーバーのエラー。文はそのまま見せる（MusicBrainz のせいにしない）。
+    Cddb(String),
 }
 
 impl std::fmt::Display for LookupError {
@@ -76,6 +78,7 @@ impl std::fmt::Display for LookupError {
                 "MusicBrainz の答えを読めません: {e}",
                 "Can’t read the MusicBrainz response: {e}"
             )),
+            LookupError::Cddb(e) => f.write_str(e),
         }
     }
 }

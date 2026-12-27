@@ -28,10 +28,8 @@ MusicBrainz に登録されていない CD を取り込む場合は、CDDB（fre
   ```text
   http://freedbtest.dyndns.org:80/~cddb/cddb.cgi
   ```
-- **gnudb**（旧 freedb.org のデータを引き継いだ公開サーバー）
-  ```text
-  http://gnudb.gnudb.org:80/~cddb/cddb.cgi
-  ```
+
+gnudb は、登録されたアプリ以外からの照合を受け付けないため、Music Take-Out では使用できません。
 
 ## 設定手順
 

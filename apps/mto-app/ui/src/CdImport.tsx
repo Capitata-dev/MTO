@@ -582,7 +582,7 @@ export function CdImport(props: {
         )}
         {disc.releases.length > 0 && !exact && <span className="t-sub sub1">{t.noExactMatch}</span>}
         {rel && isCddb(rel.release_id) && exact && <span className="t-sub sub1">{t.cddbCheck}</span>}
-        {disc.lookup_error && <span className="t-sub sub1 err" title={disc.lookup_error}>{disc.lookup_error.includes("CDDB") ? t.cddbOffline : t.mbOffline}</span>}
+        {disc.lookup_error && <span className="t-sub sub1 err" title={disc.lookup_error}>{disc.lookup_error.includes("CDDB") ? disc.lookup_error.split(": ")[0] : t.mbOffline}</span>}
         {/* CDDB の候補は別の CD のことがあるので、探し直せるようにしておく。 */}
         {(!rel || isCddb(rel.release_id)) && !running && (
           <div className="cds">

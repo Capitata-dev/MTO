@@ -59,8 +59,9 @@ pub fn normalize_url(raw: &str) -> Result<Option<String>, String> {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent(USER_AGENT)
-        // 個人運営のサーバーが一時的に応答しないときも長く待たせない。
-        .timeout_global(Some(Duration::from_secs(10)))
+        // 個人運営のサーバーが一時的に応答しないときも長く待たせない。登録のないアプリへの
+        // 断りを 10 秒ほど遅らせて返すサーバー（gnudb）があるので、それは受け取れる長さにする。
+        .timeout_global(Some(Duration::from_secs(15)))
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
@@ -76,9 +77,9 @@ fn agent() -> ureq::Agent {
 /// `proto=6` を受け付けないサーバー（500 / 501）には `proto=5` で一度だけやり直す。
 fn cgi_call(server_url: &str, cmd_plus: &str) -> Result<String, LookupError> {
     let base = normalize_url(server_url)
-        .map_err(LookupError::Format)?
+        .map_err(LookupError::Cddb)?
         .ok_or_else(|| {
-            LookupError::Format(crate::msg!(
+            LookupError::Cddb(crate::msg!(
                 "CDDB サーバーの URL が空です",
                 "CDDB server URL is empty"
             ))
@@ -108,17 +109,30 @@ fn cgi_call(server_url: &str, cmd_plus: &str) -> Result<String, LookupError> {
 }
 
 fn cddb_net_err(detail: &str) -> LookupError {
-    LookupError::Network(crate::msg!(
+    LookupError::Cddb(crate::msg!(
         "CDDB サーバーに接続できません: {detail}",
         "Can’t reach the CDDB server: {detail}"
     ))
 }
 
 fn cddb_fmt_err(detail: &str) -> LookupError {
-    LookupError::Format(crate::msg!(
+    LookupError::Cddb(crate::msg!(
         "CDDB サーバーの答えを読めません: {detail}",
         "Can’t read the CDDB server response: {detail}"
     ))
+}
+
+/// サーバーがこのアプリを受け付けないという返事か。gnudb は、エラーの番号ではなく
+/// `210` の一覧の 1 件（`data da117216 500 Unknown application / developer email …`）として返す。
+fn refusal(line: &str) -> Option<LookupError> {
+    line.to_ascii_lowercase()
+        .contains("unknown application")
+        .then(|| {
+            LookupError::Cddb(crate::msg!(
+                "この CDDB サーバーは、登録されていないアプリを受け付けません",
+                "This CDDB server doesn’t accept apps that aren’t registered with it"
+            ))
+        })
 }
 
 fn status_code(text: &str) -> Option<u16> {
@@ -219,6 +233,9 @@ pub fn parse_query(text: &str) -> Result<Vec<QueryMatch>, LookupError> {
         .get(..3)
         .and_then(|s| s.parse::<u16>().ok())
         .ok_or_else(|| cddb_fmt_err(head))?;
+    if let Some(e) = text.lines().find_map(refusal) {
+        return Err(e);
+    }
     match code {
         // 200 <category> <discid> <dtitle>
         200 => {
@@ -500,6 +517,14 @@ PLAYORDER=\r\n\
         assert_eq!(r.tracks[0].title, "はじまりの音");
         assert_eq!(r.tracks[1].artist, "歌手B");
         assert_eq!(r.tracks[1].title, "夜の手紙");
+    }
+
+    #[test]
+    fn a_refusal_is_an_error_not_an_album() {
+        let r = "210 Found exact matches, list follows (until terminating `.')\r\n\
+data da117216 500 Unknown application / developer email for MusicTakeOut 0.1.4\r\n.\r\n";
+        let e = parse_query(r).unwrap_err().to_string();
+        assert!(e.contains("CDDB") && !e.contains("MusicBrainz"), "{e}");
     }
 
     #[test]

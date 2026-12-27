@@ -38,19 +38,18 @@ configured by default.
 - Volunteer-run servers may occasionally be unavailable due to maintenance or
   network conditions.
 
-## Examples of public CDDB servers
+## Example of a public CDDB server
 
-The following public servers accept `cddb.cgi` requests (they are independent
-services, not operated or guaranteed by Music Take-Out or Capitata):
+The following public server accepts `cddb.cgi` requests (it is an independent
+service, not operated or guaranteed by Music Take-Out or Capitata):
 
-- **gnudb** (public archive continuing the former freedb.org database)
-  ```text
-  http://gnudb.gnudb.org:80/~cddb/cddb.cgi
-  ```
 - **freedb Nihongo** (volunteer-run server focused on Japanese releases)
   ```text
   http://freedbtest.dyndns.org:80/~cddb/cddb.cgi
   ```
+
+gnudb accepts only applications registered with it, so it cannot be used with
+Music Take-Out.
 
 ## Setup
 
